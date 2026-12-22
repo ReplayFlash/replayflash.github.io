@@ -1,0 +1,27 @@
+{
+  "name": "replay-flash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "dev:http": "vite --mode http",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "preview:http": "vite preview --mode http",
+    "check": "tsc -p jsconfig.json"
+  },
+  "dependencies": {
+    "@ui5/webcomponents": "^2.29.0",
+    "@ui5/webcomponents-fiori": "^2.29.0",
+    "@ui5/webcomponents-icons": "^2.29.0",
+    "mp4-muxer": "^5.2.2"
+  },
+  "devDependencies": {
+    "@vite-pwa/assets-generator": "^2.0.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

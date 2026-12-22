@@ -1,0 +1,11 @@
+node_modules/
+.claude/settings.local.json
+.claude/.cache/
+.env
+.env.*
+default-env.json
+.cdsrc-private.json
+dist/
+dev-dist/
+.claude/
+.mcp.json

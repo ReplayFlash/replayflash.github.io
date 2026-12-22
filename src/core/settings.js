@@ -1,0 +1,112 @@
+// @ts-check
+import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, SETTINGS_STORAGE_KEY } from "../config/constants.js";
+
+/**
+ * @typedef {{
+ *   beforeSeconds: number,
+ *   afterSeconds: number,
+ *   resolution: "480p" | "720p" | "1080p",
+ *   frameRate: number,
+ *   facingMode: "environment" | "user",
+ *   engine: "auto" | "mediarecorder",
+ *   keyboardEnabled: boolean,
+ *   gamepadEnabled: boolean,
+ *   mediaSessionEnabled: boolean,
+ *   triggerTokens: string[],
+ *   theme: "sap_horizon_dark" | "sap_horizon"
+ * }} Settings
+ */
+
+const DEFAULTS = /** @type {Settings} */ (/** @type {unknown} */ (DEFAULT_SETTINGS));
+const RESOLUTION_KEYS = /** @type {const} */ (["480p", "720p", "1080p"]);
+const FACING_MODES = /** @type {const} */ (["environment", "user"]);
+const ENGINES = /** @type {const} */ (["auto", "mediarecorder"]);
+const THEMES = /** @type {const} */ (["sap_horizon_dark", "sap_horizon"]);
+
+/**
+ * @param {unknown} value
+ * @param {{ min: number, max: number }} range
+ * @param {number} fallback
+ * @returns {number}
+ */
+function clampNumber(value, range, fallback) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        return fallback;
+    }
+    return Math.min(range.max, Math.max(range.min, Math.round(value)));
+}
+
+/**
+ * @template T
+ * @param {unknown} value
+ * @param {readonly T[]} allowed
+ * @param {T} fallback
+ * @returns {T}
+ */
+function pickAllowed(value, allowed, fallback) {
+    return allowed.find((option) => option === value) ?? fallback;
+}
+
+/**
+ * @param {unknown} value
+ * @param {boolean} fallback
+ * @returns {boolean}
+ */
+function asBoolean(value, fallback) {
+    return typeof value === "boolean" ? value : fallback;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function normalizeTokens(value) {
+    if (!Array.isArray(value)) {
+        return [...DEFAULTS.triggerTokens];
+    }
+    const tokens = value.filter((token) => typeof token === "string" && token.length > 0);
+    return [...new Set(tokens)];
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Settings}
+ */
+export function normalizeSettings(raw) {
+    const source = typeof raw === "object" && raw !== null ? /** @type {Record<string, unknown>} */ (raw) : {};
+    return {
+        beforeSeconds: clampNumber(source.beforeSeconds, LIMITS.beforeSeconds, DEFAULTS.beforeSeconds),
+        afterSeconds: clampNumber(source.afterSeconds, LIMITS.afterSeconds, DEFAULTS.afterSeconds),
+        resolution: pickAllowed(source.resolution, RESOLUTION_KEYS, DEFAULTS.resolution),
+        frameRate: pickAllowed(source.frameRate, FRAME_RATES, DEFAULTS.frameRate),
+        facingMode: pickAllowed(source.facingMode, FACING_MODES, DEFAULTS.facingMode),
+        engine: pickAllowed(source.engine, ENGINES, DEFAULTS.engine),
+        keyboardEnabled: asBoolean(source.keyboardEnabled, DEFAULTS.keyboardEnabled),
+        gamepadEnabled: asBoolean(source.gamepadEnabled, DEFAULTS.gamepadEnabled),
+        mediaSessionEnabled: asBoolean(source.mediaSessionEnabled, DEFAULTS.mediaSessionEnabled),
+        triggerTokens: normalizeTokens(source.triggerTokens),
+        theme: pickAllowed(source.theme, THEMES, DEFAULTS.theme)
+    };
+}
+
+/**
+ * @returns {Settings}
+ */
+export function loadSettings() {
+    try {
+        const stored = localStorage.getItem(SETTINGS_STORAGE_KEY);
+        return normalizeSettings(stored === null ? null : JSON.parse(stored));
+    } catch {
+        return normalizeSettings(null);
+    }
+}
+
+/**
+ * @param {Settings} settings
+ * @returns {Settings}
+ */
+export function saveSettings(settings) {
+    const normalized = normalizeSettings(settings);
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+    return normalized;
+}
