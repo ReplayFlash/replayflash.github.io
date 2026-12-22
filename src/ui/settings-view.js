@@ -121,6 +121,7 @@ export function createSettingsView(ctx) {
     const keyboardSwitch = createSwitch((checked) => ctx.updateSettings({ keyboardEnabled: checked }));
     const gamepadSwitch = createSwitch((checked) => ctx.updateSettings({ gamepadEnabled: checked }));
     const mediaSessionSwitch = createSwitch((checked) => ctx.updateSettings({ mediaSessionEnabled: checked }));
+    const audioSwitch = createSwitch((checked) => ctx.updateSettings({ audioEnabled: checked }));
     const triggerList = h("div", { class: "trigger-list" });
     const learnButton = h("ui5-button", { icon: "add" }, [t("settings.learn")]);
     const restoreButton = h("ui5-button", { design: "Transparent" }, [t("settings.restoreTriggers")]);
@@ -153,6 +154,7 @@ export function createSettingsView(ctx) {
         keyboardSwitch.toggleAttribute("checked", settings.keyboardEnabled);
         gamepadSwitch.toggleAttribute("checked", settings.gamepadEnabled);
         mediaSessionSwitch.toggleAttribute("checked", settings.mediaSessionEnabled);
+        audioSwitch.toggleAttribute("checked", settings.audioEnabled);
         renderTriggers(settings.triggerTokens);
     }
 
@@ -196,7 +198,8 @@ export function createSettingsView(ctx) {
         formItem(t("settings.resolution"), [resolutionSelect]),
         formItem(t("settings.fps"), [frameRateSelect]),
         formItem(t("settings.facing"), [facingSelect]),
-        formItem(t("settings.engine"), [engineSelect, engineHelp])
+        formItem(t("settings.engine"), [engineSelect, engineHelp]),
+        formItem(t("settings.audio"), [audioSwitch, h("ui5-text", {}, [t("settings.audio.help")])])
     ]);
     const triggerGroup = h("ui5-form-group", { "header-text": t("settings.section.triggers") }, [
         formItem(t("settings.keyboard"), [keyboardSwitch, h("ui5-text", {}, [t("settings.keyboard.help")])]),

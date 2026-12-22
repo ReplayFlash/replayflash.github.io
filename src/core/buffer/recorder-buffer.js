@@ -1,5 +1,5 @@
 // @ts-check
-import { RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
+import { AUDIO_BITRATE, RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
 
 /** @typedef {import("./types.js").ReplayClip} ReplayClip */
 /** @typedef {import("./types.js").BufferOptions} BufferOptions */
@@ -10,6 +10,14 @@ const MIME_CANDIDATES = Object.freeze([
     "video/mp4",
     "video/webm;codecs=vp9",
     "video/webm;codecs=vp8",
+    "video/webm"
+]);
+const AUDIO_MIME_CANDIDATES = Object.freeze([
+    "video/mp4;codecs=avc1,mp4a.40.2",
+    "video/mp4;codecs=avc1,opus",
+    "video/mp4",
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
     "video/webm"
 ]);
 const SEGMENT_TIMESLICE_MS = 1000;
@@ -25,10 +33,12 @@ function wait(ms) {
 }
 
 /**
+ * @param {boolean} hasAudio
  * @returns {string | null}
  */
-function pickMimeType() {
-    return MIME_CANDIDATES.find((candidate) => MediaRecorder.isTypeSupported(candidate)) ?? null;
+function pickMimeType(hasAudio) {
+    const candidates = hasAudio ? AUDIO_MIME_CANDIDATES : MIME_CANDIDATES;
+    return candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate)) ?? null;
 }
 
 /**
@@ -75,6 +85,9 @@ export class RecorderReplayBuffer {
     /** @type {string | null} */
     #mimeType;
 
+    /** @type {boolean} */
+    #hasAudio;
+
     /** @type {RecorderSegment[]} */
     #segments = [];
 
@@ -91,7 +104,8 @@ export class RecorderReplayBuffer {
     constructor(stream, options) {
         this.#stream = stream;
         this.#options = options;
-        this.#mimeType = pickMimeType();
+        this.#hasAudio = stream.getAudioTracks().length > 0;
+        this.#mimeType = pickMimeType(this.#hasAudio);
     }
 
     /**
@@ -161,9 +175,18 @@ export class RecorderReplayBuffer {
         }
     }
 
+    /**
+     * @returns {MediaRecorderOptions}
+     */
+    #recorderOptions() {
+        const { bitrate } = RESOLUTIONS[this.#options.resolution];
+        const audioOptions = this.#hasAudio ? { audioBitsPerSecond: AUDIO_BITRATE } : {};
+        const mimeOptions = this.#mimeType ? { mimeType: this.#mimeType } : {};
+        return { videoBitsPerSecond: bitrate, ...audioOptions, ...mimeOptions };
+    }
+
     #startSegment() {
-        const options = { videoBitsPerSecond: RESOLUTIONS[this.#options.resolution].bitrate };
-        const recorder = new MediaRecorder(this.#stream, this.#mimeType ? { ...options, mimeType: this.#mimeType } : options);
+        const recorder = new MediaRecorder(this.#stream, this.#recorderOptions());
         /** @type {RecorderSegment} */
         const segment = { recorder, startedAt: performance.now(), chunks: [] };
         recorder.addEventListener("dataavailable", (event) => {
@@ -213,7 +236,8 @@ export class RecorderReplayBuffer {
             mimeType,
             durationMs: performance.now() - segment.startedAt,
             width: settings?.width ?? 0,
-            height: settings?.height ?? 0
+            height: settings?.height ?? 0,
+            hasAudio: this.#hasAudio
         };
     }
 }

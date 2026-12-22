@@ -44,7 +44,7 @@ function routeFromHash() {
 export function mountApp(root, updates) {
     const events = new EventTarget();
     let settings = loadSettings();
-    const toast = h("ui5-toast", { placement: "TopCenter" });
+    const toast = h("ui5-toast", { placement: "MiddleCenter", duration: 2500 });
     events.addEventListener("camera-state", (event) => {
         updates.setCameraBusy(/** @type {CustomEvent<{ running: boolean }>} */ (event).detail.running);
     });

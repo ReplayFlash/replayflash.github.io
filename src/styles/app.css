@@ -24,6 +24,12 @@ body {
     display: none !important;
 }
 
+/* Aviso (toast) não pode bloquear os botões por baixo dele */
+
+ui5-toast {
+    pointer-events: none;
+}
+
 .app-shell {
     display: flex;
     flex-direction: column;

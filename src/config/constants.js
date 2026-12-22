@@ -1,6 +1,7 @@
 // @ts-check
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
+/** @typedef {{ codec: string, muxCodec: "aac" | "opus" }} AudioCodecOption */
 
 export const DEFAULT_SETTINGS = Object.freeze({
     beforeSeconds: 30,           // segundos antes do botão
@@ -9,6 +10,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     frameRate: 30,               // 30 | 60
     facingMode: "environment",   // "environment" | "user"
     engine: "auto",              // "auto" | "mediarecorder"
+    audioEnabled: true,          // microfone gravado junto com o vídeo
     keyboardEnabled: true,
     gamepadEnabled: true,
     mediaSessionEnabled: false,
@@ -28,6 +30,12 @@ export const LEARN_TIMEOUT_MS = 10000;
 export const KEYFRAME_INTERVAL_US = 1_000_000;
 export const BUFFER_MARGIN_SECONDS = 2;
 export const RECORDER_SEGMENT_SECONDS = 10;
+export const AUDIO_BITRATE = 128_000;
+/** @type {readonly AudioCodecOption[]} */
+export const AUDIO_CODECS = Object.freeze([
+    { codec: "mp4a.40.2", muxCodec: "aac" },
+    { codec: "opus", muxCodec: "opus" }
+]);
 export const SETTINGS_STORAGE_KEY = "replay-flash.settings";
 export const DB_NAME = "replay-flash";
 export const DB_VERSION = 2;

@@ -28,7 +28,7 @@ const COUNTDOWN_TICK_MS = 200;
 const RESTART_DELAY_MS = 400;
 const VIBRATION_MS = 80;
 /** @type {(keyof Settings)[]} */
-const LAUNCH_FIELDS = ["beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "engine"];
+const LAUNCH_FIELDS = ["beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "engine", "audioEnabled"];
 
 /**
  * Campos que exigem reiniciar câmera e buffer.
@@ -76,6 +76,17 @@ function createLayout() {
         root, stage, video, badge, toolbar, switchButton, fullscreenButton, stopButton,
         startPanel, errorStrip, startButton, replayButton, countdown
     };
+}
+
+/**
+ * Mensagem de sucesso; avisa quando o usuário quer áudio mas o clipe saiu sem ele.
+ * @param {Settings} settings
+ * @param {{ durationMs: number, hasAudio: boolean }} clip
+ * @returns {string}
+ */
+function savedMessage(settings, clip) {
+    const seconds = Math.round(clip.durationMs / 1000);
+    return settings.audioEnabled && !clip.hasAudio ? t("camera.savedNoAudio", seconds) : t("camera.saved", seconds);
 }
 
 /**
@@ -197,12 +208,25 @@ export function createCameraView(ctx) {
     }
 
     /**
+     * Avisa quando o áudio foi pedido mas o microfone não entrou no stream (openCamera cai para só vídeo).
+     * @param {Settings} settings
+     * @param {MediaStream} openedStream
+     * @returns {void}
+     */
+    function warnIfAudioMissing(settings, openedStream) {
+        if (settings.audioEnabled && openedStream.getAudioTracks().length === 0) {
+            ctx.showToast(t("camera.audioUnavailable"));
+        }
+    }
+
+    /**
      * Abre câmera e buffer. Não mexe nos gatilhos (quem chama decide).
      * @returns {Promise<void>}
      */
     async function startCamera() {
         const settings = ctx.getSettings();
         stream = await openCamera(settings);
+        warnIfAudioMissing(settings, stream);
         layout.video.srcObject = stream;
         buffer = await createAndStartReplayBuffer(stream, settings);
         await wakeLock.enable();
@@ -366,7 +390,7 @@ export function createCameraView(ctx) {
             const thumbnail = await createThumbnail(clip.blob);
             const summary = await saveReplay({ ...clip, thumbnail });
             void rememberPersistence();
-            ctx.showToast(t("camera.saved", Math.round(clip.durationMs / 1000)));
+            ctx.showToast(savedMessage(settings, clip));
             emit(ctx.events, "replay-saved", summary);
         } catch {
             ctx.showToast(t("camera.saveError"));
