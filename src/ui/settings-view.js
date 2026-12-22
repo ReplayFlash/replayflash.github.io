@@ -8,12 +8,17 @@ import "@ui5/webcomponents/dist/Switch.js";
 import "@ui5/webcomponents-icons/dist/add.js";
 import { DEFAULT_SETTINGS, LIMITS, RESOLUTIONS, FRAME_RATES } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
+import { listMediaDevices } from "../core/camera.js";
 import { t } from "../i18n/i18n.js";
-import { asUiInput, h } from "./dom.js";
+import { asUiInput, h, setVisible } from "./dom.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ value: string, text: string }} Option */
+/** @typedef {Awaited<ReturnType<typeof listMediaDevices>>} DeviceLists */
+
+const DEVICE_PREFIX = "device:";
+const FACING_PREFIX = "facing:";
 
 /**
  * @param {string} labelText
@@ -23,14 +28,22 @@ import { asUiInput, h } from "./dom.js";
  */
 function createSelect(labelText, options, onChange) {
     const select = h("ui5-select", { "accessible-name": labelText });
-    for (const option of options) {
-        select.append(h("ui5-option", { value: option.value }, [option.text]));
-    }
+    setOptions(select, options);
     select.addEventListener("change", (event) => {
         const { selectedOption } = /** @type {CustomEvent<{ selectedOption: HTMLElement }>} */ (event).detail;
         onChange(selectedOption.getAttribute("value") ?? "");
     });
     return select;
+}
+
+/**
+ * Troca as opções de um select (o listener de change continua o mesmo).
+ * @param {HTMLElement} select
+ * @param {Option[]} options
+ * @returns {void}
+ */
+function setOptions(select, options) {
+    select.replaceChildren(...options.map((option) => h("ui5-option", { value: option.value }, [option.text])));
 }
 
 /**
@@ -78,6 +91,86 @@ function describeToken(token) {
 }
 
 /**
+ * Nome do dispositivo; sem label (antes da permissão) usa "Câmera N" / "Microfone N".
+ * @param {string} label
+ * @param {number} index
+ * @param {string} fallbackKey
+ * @returns {string}
+ */
+function deviceName(label, index, fallbackKey) {
+    return label || t(fallbackKey, index + 1);
+}
+
+/**
+ * Opções da câmera: traseira e frontal automáticas, depois uma opção por câmera física.
+ * @param {DeviceLists["videoInputs"]} devices
+ * @returns {Option[]}
+ */
+function videoOptions(devices) {
+    return [
+        { value: `${FACING_PREFIX}environment`, text: t("settings.facing.environment") },
+        { value: `${FACING_PREFIX}user`, text: t("settings.facing.user") },
+        ...devices.map((device, index) => ({
+            value: `${DEVICE_PREFIX}${device.deviceId}`,
+            text: deviceName(device.label, index, "settings.deviceName.video")
+        }))
+    ];
+}
+
+/**
+ * Opções do microfone: padrão do sistema e uma opção por microfone.
+ * @param {DeviceLists["audioInputs"]} devices
+ * @returns {Option[]}
+ */
+function audioOptions(devices) {
+    return [
+        { value: "", text: t("settings.mic.default") },
+        ...devices.map((device, index) => ({
+            value: device.deviceId,
+            text: deviceName(device.label, index, "settings.deviceName.audio")
+        }))
+    ];
+}
+
+/**
+ * Valor do select da câmera: o dispositivo escolhido, ou a opção automática se ele não existir mais.
+ * @param {Settings} settings
+ * @param {DeviceLists["videoInputs"]} devices
+ * @returns {string}
+ */
+function cameraSelectValue(settings, devices) {
+    const known = devices.some((device) => device.deviceId === settings.videoDeviceId);
+    return settings.videoDeviceId !== "" && known
+        ? `${DEVICE_PREFIX}${settings.videoDeviceId}`
+        : `${FACING_PREFIX}${settings.facingMode}`;
+}
+
+/**
+ * Converte a opção escolhida no select da câmera em alteração de configurações.
+ * @param {string} value
+ * @returns {Partial<Settings>}
+ */
+function cameraPatch(value) {
+    if (value.startsWith(DEVICE_PREFIX)) {
+        return { videoDeviceId: value.slice(DEVICE_PREFIX.length) };
+    }
+    return {
+        facingMode: /** @type {Settings["facingMode"]} */ (value.slice(FACING_PREFIX.length)),
+        videoDeviceId: ""
+    };
+}
+
+/**
+ * Sem nenhum nome liberado pelo navegador: a ajuda pede para iniciar a câmera uma vez.
+ * @param {DeviceLists} lists
+ * @returns {boolean}
+ */
+function lacksDeviceLabels(lists) {
+    const devices = [...lists.videoInputs, ...lists.audioInputs];
+    return devices.length > 0 && devices.every((device) => device.label === "");
+}
+
+/**
  * Linha de ajuste: rótulo e ajuda à esquerda, controle à direita (abaixo, em telas estreitas).
  * @param {string} labelText
  * @param {HTMLElement[]} controls
@@ -106,9 +199,12 @@ function settingsCard(titleText, children) {
 }
 
 /**
- * Controles de captura: tempos, resolução, fps, câmera e áudio.
+ * Controles de captura: tempos, resolução, fps, câmera, microfone, áudio e enquadramento da prévia.
  * @param {AppContext} ctx
- * @returns {{ beforeInput: HTMLElement, afterInput: HTMLElement, resolutionSelect: HTMLElement, frameRateSelect: HTMLElement, facingSelect: HTMLElement, audioSwitch: HTMLElement }}
+ * @returns {{
+ *   beforeInput: HTMLElement, afterInput: HTMLElement, resolutionSelect: HTMLElement, frameRateSelect: HTMLElement,
+ *   cameraSelect: HTMLElement, micSelect: HTMLElement, audioSwitch: HTMLElement, previewFitSwitch: HTMLElement
+ * }}
  */
 function createCaptureControls(ctx) {
     return {
@@ -124,11 +220,10 @@ function createCaptureControls(ctx) {
             FRAME_RATES.map((rate) => ({ value: String(rate), text: String(rate) })),
             (value) => ctx.updateSettings({ frameRate: Number(value) })
         ),
-        facingSelect: createSelect(t("settings.facing"), [
-            { value: "environment", text: t("settings.facing.environment") },
-            { value: "user", text: t("settings.facing.user") }
-        ], (value) => ctx.updateSettings({ facingMode: /** @type {Settings["facingMode"]} */ (value) })),
-        audioSwitch: createSwitch(t("settings.audio"), (checked) => ctx.updateSettings({ audioEnabled: checked }))
+        cameraSelect: createSelect(t("settings.facing"), [], (value) => ctx.updateSettings(cameraPatch(value))),
+        micSelect: createSelect(t("settings.mic"), [], (value) => ctx.updateSettings({ audioDeviceId: value })),
+        audioSwitch: createSwitch(t("settings.audio"), (checked) => ctx.updateSettings({ audioEnabled: checked })),
+        previewFitSwitch: createSwitch(t("settings.previewFit"), (checked) => ctx.updateSettings({ previewFit: checked ? "cover" : "contain" }))
     };
 }
 
@@ -156,6 +251,9 @@ function createTriggerControls(ctx) {
 export function createSettingsView(ctx) {
     const capture = createCaptureControls(ctx);
     const triggers = createTriggerControls(ctx);
+    const deviceHelp = h("p", { class: "card-note" }, [t("settings.devices.help")]);
+    /** @type {DeviceLists} */
+    let devices = { videoInputs: [], audioInputs: [] };
     const engineSelect = createSelect(t("settings.engine"), [
         { value: "auto", text: t("settings.engine.auto") },
         { value: "mediarecorder", text: t("settings.engine.mediarecorder") }
@@ -188,14 +286,33 @@ export function createSettingsView(ctx) {
         capture.afterInput.setAttribute("value", String(settings.afterSeconds));
         capture.resolutionSelect.setAttribute("value", settings.resolution);
         capture.frameRateSelect.setAttribute("value", String(settings.frameRate));
-        capture.facingSelect.setAttribute("value", settings.facingMode);
+        capture.cameraSelect.setAttribute("value", cameraSelectValue(settings, devices.videoInputs));
+        capture.micSelect.setAttribute("value", settings.audioDeviceId);
+        capture.micSelect.toggleAttribute("disabled", !settings.audioEnabled);
         capture.audioSwitch.toggleAttribute("checked", settings.audioEnabled);
+        capture.previewFitSwitch.toggleAttribute("checked", settings.previewFit === "cover");
         engineSelect.setAttribute("value", settings.engine);
         themeSelect.setAttribute("value", settings.theme);
         triggers.keyboardSwitch.toggleAttribute("checked", settings.keyboardEnabled);
         triggers.gamepadSwitch.toggleAttribute("checked", settings.gamepadEnabled);
         triggers.mediaSessionSwitch.toggleAttribute("checked", settings.mediaSessionEnabled);
         renderTriggers(settings.triggerTokens);
+    }
+
+    /**
+     * Relê câmeras e microfones (sem permissão, os nomes vêm vazios) e atualiza as opções.
+     * @returns {Promise<void>}
+     */
+    async function refreshDevices() {
+        try {
+            devices = await listMediaDevices();
+        } catch {
+            return;
+        }
+        setOptions(capture.cameraSelect, videoOptions(devices.videoInputs));
+        setOptions(capture.micSelect, audioOptions(devices.audioInputs));
+        setVisible(deviceHelp, lacksDeviceLabels(devices));
+        syncControls();
     }
 
     /**
@@ -231,14 +348,18 @@ export function createSettingsView(ctx) {
         ctx.showToast(t("settings.restored"));
     });
     ctx.events.addEventListener("settings-changed", syncControls);
+    navigator.mediaDevices?.addEventListener("devicechange", () => void refreshDevices());
 
     const captureCard = settingsCard(t("settings.section.capture"), [
         settingRow(t("settings.before"), [capture.beforeInput]),
         settingRow(t("settings.after"), [capture.afterInput]),
         settingRow(t("settings.resolution"), [capture.resolutionSelect]),
         settingRow(t("settings.fps"), [capture.frameRateSelect]),
-        settingRow(t("settings.facing"), [capture.facingSelect]),
-        settingRow(t("settings.audio"), [capture.audioSwitch], t("settings.audio.help"))
+        settingRow(t("settings.facing"), [capture.cameraSelect]),
+        settingRow(t("settings.audio"), [capture.audioSwitch], t("settings.audio.help")),
+        settingRow(t("settings.mic"), [capture.micSelect]),
+        settingRow(t("settings.previewFit"), [capture.previewFitSwitch], t("settings.previewFit.help")),
+        deviceHelp
     ]);
     const triggerCard = settingsCard(t("settings.section.triggers"), [
         settingRow(t("settings.keyboard"), [triggers.keyboardSwitch], t("settings.keyboard.help")),
@@ -259,6 +380,7 @@ export function createSettingsView(ctx) {
     ]);
     const root = h("section", { class: "view settings-view" }, [captureCard, triggerCard, appearanceCard, advancedCard]);
 
+    setVisible(deviceHelp, false);
     syncControls();
 
     return {
@@ -266,6 +388,7 @@ export function createSettingsView(ctx) {
         onShow() {
             syncControls();
             void refreshEngineHelp();
+            void refreshDevices();
         },
         onHide() {}
     };

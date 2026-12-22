@@ -81,8 +81,388 @@ html[data-theme] {
     --sapButton_Handle_Selected_BorderColor: var(--rf-on-yellow);
 }
 
+/* Azuis do Horizon sobrescritos pela paleta (gerado a partir de css_variables.css). */
+
+html[data-theme="dark"] {
+    /* Campos: linha de hover e de informação em cinza/amarelo, sem o contorno azul */
+    --sapField_Hover_BackgroundStyle: 0 100% / 100% .0625rem no-repeat linear-gradient(0deg, var(--rf-text-muted), var(--rf-text-muted)) border-box;
+    --sapField_Hover_Shadow: inset 0 0 0 .0625rem var(--rf-text-muted);
+    --sapField_InformationBackgroundStyle: 0 100% / 100% .125rem no-repeat linear-gradient(0deg, var(--rf-focus), var(--rf-focus)) border-box;
+    --sapField_InformationShadow: inset 0 0 0 .0625rem var(--rf-focus);
+    --sapField_Hover_InformationShadow: inset 0 0 0 .0625rem var(--rf-focus);
+
+    /* Vermelho: estados Emphasized (ação principal e destrutiva) */
+    --sapButton_Emphasized_Active_BorderColor: var(--rf-red-strong);
+    --sapButton_Emphasized_Active_TextColor: #ffffff;
+
+    /* Amarelo: seleção, foco, links, progresso e informação */
+    --sapButton_Active_BorderColor: var(--rf-focus);
+    --sapButton_Active_TextColor: var(--rf-focus);
+    --sapButton_Handle_Selected_Hover_BorderColor: var(--rf-focus);
+    --sapButton_Handle_Selected_TextColor: var(--rf-focus);
+    --sapButton_Information_Active_BorderColor: var(--rf-focus);
+    --sapButton_Information_Active_TextColor: var(--rf-focus);
+    --sapButton_Information_BorderColor: var(--rf-focus);
+    --sapButton_Information_Hover_BorderColor: var(--rf-focus);
+    --sapButton_Information_Hover_TextColor: var(--rf-focus);
+    --sapButton_Information_TextColor: var(--rf-focus);
+    --sapButton_Lite_Active_BorderColor: var(--rf-focus);
+    --sapButton_Neutral_Active_BorderColor: var(--rf-focus);
+    --sapButton_Neutral_Active_TextColor: var(--rf-focus);
+    --sapButton_Selected_Hover_BorderColor: var(--rf-focus);
+    --sapButton_Track_Selected_Hover_BorderColor: var(--rf-focus);
+    --sapContent_DragAndDropActiveColor: var(--rf-focus);
+    --sapContent_Selected_ForegroundColor: var(--rf-focus);
+    --sapContent_Selected_MeasureIndicatorColor: var(--rf-focus);
+    --sapContent_Selected_TextColor: var(--rf-focus);
+    --sapField_Active_BorderColor: var(--rf-focus);
+    --sapField_InformationColor: var(--rf-focus);
+    --sapIndicationColor_5_Active_BorderColor: var(--rf-focus);
+    --sapIndicationColor_5_Active_TextColor: var(--rf-focus);
+    --sapIndicationColor_5_Selected_BorderColor: var(--rf-focus);
+    --sapIndicationColor_5_Selected_TextColor: var(--rf-focus);
+    --sapInformationBorderColor: var(--rf-focus);
+    --sapInformationColor: var(--rf-focus);
+    --sapInformativeColor: var(--rf-focus);
+    --sapInformativeElementColor: var(--rf-focus);
+    --sapInformativeTextColor: var(--rf-focus);
+    --sapLink_Active_Color: var(--rf-focus);
+    --sapLink_Hover_Color: var(--rf-focus);
+    --sapLink_InvertedColor: var(--rf-focus);
+    --sapLink_Visited_Color: var(--rf-focus);
+    --sapList_SelectionBorderColor: var(--rf-focus);
+    --sapMessage_InformationBorderColor: var(--rf-focus);
+    --sapProgress_InformationBorderColor: var(--rf-focus);
+    --sapProgress_Value_InformationBorderColor: var(--rf-focus);
+    --sapProgress_Value_InformationTextColor: var(--rf-focus);
+    --sapShell_Active_TextColor: var(--rf-focus);
+    --sapShell_InformativeColor: var(--rf-focus);
+    --sapShell_Navigation_Active_TextColor: var(--rf-focus);
+    --sapShell_Navigation_Selected_TextColor: var(--rf-focus);
+    --sapShell_Navigation_SelectedColor: var(--rf-focus);
+    --sapShell_Selected_TextColor: var(--rf-focus);
+    --sapShell_SubBrand_TextColor: var(--rf-focus);
+    --sapSlider_Active_HandleBorderColor: var(--rf-focus);
+    --sapSlider_Selected_BorderColor: var(--rf-focus);
+    --sapTab_Selected_TextColor: var(--rf-focus);
+
+    /* Tom amarelo suave: fundos de seleção */
+    --sapButton_Handle_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Information_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Information_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Track_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapContent_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapField_InformationBackground: rgba(245, 180, 0, 0.16);
+    --sapInformationBackground: rgba(245, 180, 0, 0.16);
+    --sapList_Hover_SelectionBackground: rgba(245, 180, 0, 0.16);
+    --sapProgress_InformationBackground: rgba(245, 180, 0, 0.16);
+    --sapProgress_Value_InformationBackground: rgba(245, 180, 0, 0.16);
+    --sapSlider_Selected_Background: rgba(245, 180, 0, 0.16);
+    --sapTab_Selected_Background: rgba(245, 180, 0, 0.16);
+
+    /* Neutros da paleta: fundos, bordas e textos que eram azuis */
+    --sapAccentBackgroundColor6: var(--rf-surface-2);
+    --sapAccentColor6: var(--rf-text-muted);
+    --sapAvatar_6_Background: var(--rf-surface-2);
+    --sapAvatar_6_BorderColor: var(--rf-border);
+    --sapAvatar_6_Hover_Background: var(--rf-surface-2);
+    --sapAvatar_6_TextColor: var(--rf-text);
+    --sapButton_Hover_TextColor: var(--rf-text);
+    --sapButton_IconColor: var(--rf-text);
+    --sapButton_Lite_Hover_TextColor: var(--rf-text);
+    --sapButton_Neutral_Background: var(--rf-surface-2);
+    --sapButton_Neutral_BorderColor: var(--rf-border);
+    --sapButton_Neutral_Hover_Background: var(--rf-surface-2);
+    --sapButton_Neutral_Hover_BorderColor: var(--rf-text-muted);
+    --sapButton_Neutral_Hover_TextColor: var(--rf-text);
+    --sapButton_Neutral_TextColor: var(--rf-text);
+    --sapChart_ChoroplethRegion_BorderColor: var(--rf-border);
+    --sapChart_OrderedColor_1: var(--rf-text-muted);
+    --sapChart_OrderedColor_7: var(--rf-text-muted);
+    --sapChart_Sequence_1: var(--rf-text-muted);
+    --sapChart_Sequence_1_BorderColor: var(--rf-border);
+    --sapChart_Sequence_1_Minus1: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus2: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus3: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus4: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus5: var(--rf-text-muted);
+    --sapChart_Sequence_1_Plus1: var(--rf-text-muted);
+    --sapChart_Sequence_1_Plus2: var(--rf-text-muted);
+    --sapChart_Sequence_1_Plus3: var(--rf-text-muted);
+    --sapChart_Sequence_7: var(--rf-text-muted);
+    --sapChart_Sequence_7_BorderColor: var(--rf-border);
+    --sapChart_Sequence_7_Minus1: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus2: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus3: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus4: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus5: var(--rf-text-muted);
+    --sapChart_Sequence_7_Plus1: var(--rf-text-muted);
+    --sapChart_Sequence_7_Plus2: var(--rf-text-muted);
+    --sapChart_Sequence_7_Plus3: var(--rf-text-muted);
+    --sapContent_BusyColor: var(--rf-text-muted);
+    --sapContent_Illustrative_Color10: var(--rf-text-muted);
+    --sapContent_Illustrative_Color13: var(--rf-text-muted);
+    --sapContent_Illustrative_Color14: var(--rf-text-muted);
+    --sapContent_Illustrative_Color18: var(--rf-text-muted);
+    --sapContent_Illustrative_Color19: var(--rf-text-muted);
+    --sapContent_Illustrative_Color2: var(--rf-text-muted);
+    --sapContent_Illustrative_Color22: var(--rf-text-muted);
+    --sapContent_Illustrative_Color4: var(--rf-text-muted);
+    --sapField_Selector_Hover_Background: var(--rf-surface-2);
+    --sapIndicationColor_5: var(--rf-text-muted);
+    --sapIndicationColor_5_Background: var(--rf-surface-2);
+    --sapIndicationColor_5_BorderColor: var(--rf-border);
+    --sapIndicationColor_5_Hover_Background: var(--rf-surface-2);
+    --sapIndicationColor_5b: var(--rf-text-muted);
+    --sapIndicationColor_5b_Background: var(--rf-surface-2);
+    --sapIndicationColor_5b_BorderColor: var(--rf-border);
+    --sapIndicationColor_5b_Hover_Background: var(--rf-surface-2);
+    --sapIndicationColor_5b_TextColor: var(--rf-text);
+    --sapLegendBackgroundColor16: var(--rf-surface-2);
+    --sapLegendBackgroundColor19: var(--rf-surface-2);
+    --sapLegendBackgroundColor20: var(--rf-surface-2);
+    --sapLegendBackgroundColor6: var(--rf-surface-2);
+    --sapLegendBackgroundColor7: var(--rf-surface-2);
+    --sapLegendColor16: var(--rf-text-muted);
+    --sapLegendColor19: var(--rf-text-muted);
+    --sapLegendColor6: var(--rf-text-muted);
+    --sapScrollBar_SymbolColor: var(--rf-text-muted);
+    --sapShell_Category_1_Background: var(--rf-surface-2);
+    --sapShell_Category_1_BorderColor: var(--rf-border);
+    --sapShell_Category_12_Background: var(--rf-surface-2);
+    --sapShell_Category_12_BorderColor: var(--rf-border);
+    --sapShell_Category_9_Background: var(--rf-surface-2);
+    --sapShell_Category_9_BorderColor: var(--rf-border);
+    --sapShell_HeroBanner_Background: var(--rf-surface-2);
+    --sapSlider_HandleBorderColor: var(--rf-border);
+    --sapSlider_Hover_HandleBackground: var(--rf-surface-2);
+    --sapSlider_Hover_HandleBorderColor: var(--rf-text-muted);
+    --sapSlider_Hover_RangeHandleBackground: var(--rf-surface-2);
+    --sapTab_ForegroundColor: var(--rf-text);
+    --sapTab_IconColor: var(--rf-text);
+}
+
+html[data-theme="light"] {
+    /* Campos: linha de hover e de informação em cinza/amarelo, sem o contorno azul */
+    --sapField_Hover_BackgroundStyle: 0 100% / 100% .0625rem no-repeat linear-gradient(0deg, var(--rf-text-muted), var(--rf-text-muted)) border-box;
+    --sapField_Hover_Shadow: inset 0 0 0 .0625rem var(--rf-text-muted);
+    --sapField_InformationBackgroundStyle: 0 100% / 100% .125rem no-repeat linear-gradient(0deg, var(--rf-focus), var(--rf-focus)) border-box;
+    --sapField_InformationShadow: inset 0 0 0 .0625rem var(--rf-focus);
+    --sapField_Hover_InformationShadow: inset 0 0 0 .0625rem var(--rf-focus);
+    /* Sombras de conteúdo: o tema claro usa azul-marinho (rgba(34,53,72)); aqui vira preto com a mesma opacidade */
+    --sapContent_Shadow1: 0 0 0 0.0625rem rgba(0,0,0,0.48), 0 0.125rem 0.5rem 0 rgba(0,0,0,0.3);
+    --sapContent_Shadow3: 0 0 0 0.0625rem rgba(0,0,0,0.48), 0 1.25rem 5rem 0 rgba(0,0,0,0.25);
+
+    /* Vermelho: estados Emphasized (ação principal e destrutiva) */
+    --sapButton_Emphasized_Active_BorderColor: var(--rf-red-strong);
+    --sapButton_Emphasized_Active_TextColor: #ffffff;
+
+    /* Amarelo: seleção, foco, links, progresso e informação */
+    --sapButton_Active_BorderColor: var(--rf-focus);
+    --sapButton_Active_TextColor: var(--rf-focus);
+    --sapButton_Handle_Selected_Hover_BorderColor: var(--rf-focus);
+    --sapButton_Handle_Selected_TextColor: var(--rf-focus);
+    --sapButton_Information_Active_BorderColor: var(--rf-focus);
+    --sapButton_Information_Active_TextColor: var(--rf-focus);
+    --sapButton_Information_BorderColor: var(--rf-focus);
+    --sapButton_Information_Hover_BorderColor: var(--rf-focus);
+    --sapButton_Information_Hover_TextColor: var(--rf-focus);
+    --sapButton_Information_TextColor: var(--rf-focus);
+    --sapButton_Lite_Active_BorderColor: var(--rf-focus);
+    --sapButton_Neutral_Active_BorderColor: var(--rf-focus);
+    --sapButton_Neutral_Active_TextColor: var(--rf-focus);
+    --sapButton_Selected_Hover_BorderColor: var(--rf-focus);
+    --sapButton_Track_Selected_Hover_BorderColor: var(--rf-focus);
+    --sapContent_DragAndDropActiveColor: var(--rf-focus);
+    --sapContent_Selected_ForegroundColor: var(--rf-focus);
+    --sapContent_Selected_MeasureIndicatorColor: var(--rf-focus);
+    --sapContent_Selected_TextColor: var(--rf-focus);
+    --sapField_Active_BorderColor: var(--rf-focus);
+    --sapField_InformationColor: var(--rf-focus);
+    --sapIndicationColor_5_Active_BorderColor: var(--rf-focus);
+    --sapIndicationColor_5_Active_TextColor: var(--rf-focus);
+    --sapIndicationColor_5_Selected_BorderColor: var(--rf-focus);
+    --sapIndicationColor_5_Selected_TextColor: var(--rf-focus);
+    --sapIndicationColor_9_Active_TextColor: var(--rf-focus);
+    --sapIndicationColor_9_Selected_TextColor: var(--rf-focus);
+    --sapInformationBorderColor: var(--rf-focus);
+    --sapInformationColor: var(--rf-focus);
+    --sapInformativeColor: var(--rf-focus);
+    --sapInformativeElementColor: var(--rf-focus);
+    --sapInformativeTextColor: var(--rf-focus);
+    --sapLink_Active_Color: var(--rf-focus);
+    --sapLink_Hover_Color: var(--rf-focus);
+    --sapLink_InvertedColor: var(--rf-focus);
+    --sapLink_SubtleColor: var(--rf-focus);
+    --sapLink_Visited_Color: var(--rf-focus);
+    --sapList_Active_TextColor: var(--rf-focus);
+    --sapList_SelectionBorderColor: var(--rf-focus);
+    --sapMessage_InformationBorderColor: var(--rf-focus);
+    --sapProgress_InformationBorderColor: var(--rf-focus);
+    --sapProgress_InformationTextColor: var(--rf-focus);
+    --sapProgress_TextColor: var(--rf-focus);
+    --sapProgress_Value_InformationBorderColor: var(--rf-focus);
+    --sapProgress_Value_InformationTextColor: var(--rf-focus);
+    --sapShell_Active_TextColor: var(--rf-focus);
+    --sapShell_InformativeColor: var(--rf-focus);
+    --sapShell_Navigation_Active_TextColor: var(--rf-focus);
+    --sapShell_Navigation_Selected_TextColor: var(--rf-focus);
+    --sapShell_Navigation_SelectedColor: var(--rf-focus);
+    --sapShell_Selected_TextColor: var(--rf-focus);
+    --sapShell_SubBrand_TextColor: var(--rf-focus);
+    --sapSlider_Active_HandleBorderColor: var(--rf-focus);
+    --sapSlider_Selected_BorderColor: var(--rf-focus);
+    --sapTab_Neutral_Selected_TextColor: var(--rf-focus);
+    --sapTab_Selected_TextColor: var(--rf-focus);
+
+    /* Tom amarelo suave: fundos de seleção */
+    --sapButton_Handle_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Information_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Information_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapButton_Track_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapContent_Selected_Hover_Background: rgba(245, 180, 0, 0.16);
+    --sapField_InformationBackground: rgba(245, 180, 0, 0.16);
+    --sapInformationBackground: rgba(245, 180, 0, 0.16);
+    --sapList_Hover_SelectionBackground: rgba(245, 180, 0, 0.16);
+    --sapProgress_InformationBackground: rgba(245, 180, 0, 0.16);
+    --sapProgress_Value_InformationBackground: rgba(245, 180, 0, 0.16);
+    --sapSlider_Selected_Background: rgba(245, 180, 0, 0.16);
+    --sapTab_Selected_Background: rgba(245, 180, 0, 0.16);
+
+    /* Neutros da paleta: fundos, bordas e textos que eram azuis */
+    --sapAccentBackgroundColor6: var(--rf-surface-2);
+    --sapAccentColor6: var(--rf-text-muted);
+    --sapAssistant_Answer_TextColor: var(--rf-text);
+    --sapAssistant_Question_TextColor: var(--rf-text);
+    --sapAvatar_6_Background: var(--rf-surface-2);
+    --sapAvatar_6_BorderColor: var(--rf-border);
+    --sapAvatar_6_Hover_Background: var(--rf-surface-2);
+    --sapAvatar_6_TextColor: var(--rf-text);
+    --sapButton_Handle_TextColor: var(--rf-text);
+    --sapButton_Hover_TextColor: var(--rf-text);
+    --sapButton_IconColor: var(--rf-text);
+    --sapButton_Lite_Hover_TextColor: var(--rf-text);
+    --sapButton_Neutral_Background: var(--rf-surface-2);
+    --sapButton_Neutral_BorderColor: var(--rf-border);
+    --sapButton_Neutral_Hover_Background: var(--rf-surface-2);
+    --sapButton_Neutral_Hover_BorderColor: var(--rf-text-muted);
+    --sapButton_Neutral_Hover_TextColor: var(--rf-text);
+    --sapButton_Neutral_TextColor: var(--rf-text);
+    --sapChart_Data_InteractiveColor: var(--rf-text-muted);
+    --sapChart_IBCS_Actual: var(--rf-text-muted);
+    --sapChart_LineColor_3: var(--rf-text-muted);
+    --sapChart_OrderedColor_1: var(--rf-text-muted);
+    --sapChart_OrderedColor_7: var(--rf-text-muted);
+    --sapChart_Sequence_1: var(--rf-text-muted);
+    --sapChart_Sequence_1_BorderColor: var(--rf-border);
+    --sapChart_Sequence_1_Minus1: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus2: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus3: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus4: var(--rf-text-muted);
+    --sapChart_Sequence_1_Minus5: var(--rf-text-muted);
+    --sapChart_Sequence_1_Plus1: var(--rf-text-muted);
+    --sapChart_Sequence_1_Plus2: var(--rf-text-muted);
+    --sapChart_Sequence_1_Plus3: var(--rf-text-muted);
+    --sapChart_Sequence_7: var(--rf-text-muted);
+    --sapChart_Sequence_7_BorderColor: var(--rf-border);
+    --sapChart_Sequence_7_Minus1: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus2: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus3: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus4: var(--rf-text-muted);
+    --sapChart_Sequence_7_Minus5: var(--rf-text-muted);
+    --sapChart_Sequence_7_Plus1: var(--rf-text-muted);
+    --sapChart_Sequence_7_Plus2: var(--rf-text-muted);
+    --sapChart_Sequence_7_Plus3: var(--rf-text-muted);
+    --sapChart_Sequence_Neutral_Minus4: var(--rf-text-muted);
+    --sapContent_BusyColor: var(--rf-text-muted);
+    --sapContent_DisabledTextColor: var(--rf-text);
+    --sapContent_ForegroundTextColor: var(--rf-text);
+    --sapContent_IconColor: var(--rf-text);
+    --sapContent_Illustrative_Color10: var(--rf-text-muted);
+    --sapContent_Illustrative_Color13: var(--rf-text-muted);
+    --sapContent_Illustrative_Color14: var(--rf-text-muted);
+    --sapContent_Illustrative_Color18: var(--rf-text-muted);
+    --sapContent_Illustrative_Color19: var(--rf-text-muted);
+    --sapContent_Illustrative_Color2: var(--rf-text-muted);
+    --sapContent_Illustrative_Color20: var(--rf-text-muted);
+    --sapContent_Illustrative_Color21: var(--rf-text-muted);
+    --sapContent_Illustrative_Color22: var(--rf-text-muted);
+    --sapContent_Illustrative_Color4: var(--rf-text-muted);
+    --sapContent_Illustrative_Color7: var(--rf-text-muted);
+    --sapContent_ShadowColor: var(--rf-text-muted);
+    --sapField_Selector_Hover_Background: var(--rf-surface-2);
+    --sapField_TextColor: var(--rf-text);
+    --sapGroup_TitleTextColor: var(--rf-text);
+    --sapIndicationColor_5: var(--rf-text-muted);
+    --sapIndicationColor_5_Background: var(--rf-surface-2);
+    --sapIndicationColor_5_BorderColor: var(--rf-border);
+    --sapIndicationColor_5_Hover_Background: var(--rf-surface-2);
+    --sapIndicationColor_5b: var(--rf-text-muted);
+    --sapIndicationColor_5b_Background: var(--rf-surface-2);
+    --sapIndicationColor_5b_BorderColor: var(--rf-border);
+    --sapIndicationColor_5b_Hover_Background: var(--rf-surface-2);
+    --sapIndicationColor_5b_TextColor: var(--rf-text);
+    --sapIndicationColor_9: var(--rf-text-muted);
+    --sapIndicationColor_9_Background: var(--rf-surface-2);
+    --sapIndicationColor_9_BorderColor: var(--rf-border);
+    --sapIndicationColor_9_Hover_Background: var(--rf-surface-2);
+    --sapLegendBackgroundColor16: var(--rf-surface-2);
+    --sapLegendBackgroundColor19: var(--rf-surface-2);
+    --sapLegendBackgroundColor20: var(--rf-surface-2);
+    --sapLegendBackgroundColor6: var(--rf-surface-2);
+    --sapLegendColor16: var(--rf-text-muted);
+    --sapLegendColor19: var(--rf-text-muted);
+    --sapLegendColor6: var(--rf-text-muted);
+    --sapList_FooterTextColor: var(--rf-text);
+    --sapList_GroupHeaderTextColor: var(--rf-text);
+    --sapList_HeaderTextColor: var(--rf-text);
+    --sapList_TableGroupHeaderTextColor: var(--rf-text);
+    --sapList_TextColor: var(--rf-text);
+    --sapObjectHeader_Title_TextColor: var(--rf-text);
+    --sapPageFooter_TextColor: var(--rf-text);
+    --sapPageHeader_TextColor: var(--rf-text);
+    --sapScrollBar_SymbolColor: var(--rf-text-muted);
+    --sapShell_Category_1_Background: var(--rf-surface-2);
+    --sapShell_Category_1_BorderColor: var(--rf-border);
+    --sapShell_Category_15_Background: var(--rf-surface-2);
+    --sapShell_Category_15_BorderColor: var(--rf-border);
+    --sapShell_Category_9_Background: var(--rf-surface-2);
+    --sapShell_Category_9_BorderColor: var(--rf-border);
+    --sapShell_GroupTitleTextColor: var(--rf-text);
+    --sapShell_HeroBanner_Background: var(--rf-surface-2);
+    --sapShell_InteractiveTextColor: var(--rf-text);
+    --sapShell_Navigation_TextColor: var(--rf-text);
+    --sapShell_TextColor: var(--rf-text);
+    --sapSlider_HandleBorderColor: var(--rf-border);
+    --sapSlider_Hover_HandleBackground: var(--rf-surface-2);
+    --sapSlider_Hover_HandleBorderColor: var(--rf-text-muted);
+    --sapSlider_Hover_RangeHandleBackground: var(--rf-surface-2);
+    --sapTab_ForegroundColor: var(--rf-text);
+    --sapTab_IconColor: var(--rf-text);
+    --sapTab_Neutral_TextColor: var(--rf-text);
+    --sapTab_TextColor: var(--rf-text);
+    --sapTile_OverlayForegroundColor: var(--rf-text);
+    --sapTile_TitleTextColor: var(--rf-text);
+}
+
 :root {
     color-scheme: dark;
+}
+
+/* Sem o retângulo azul do toque (iOS/Android) em nada que é clicável */
+
+html,
+button,
+a,
+ui5-button,
+ui5-switch,
+ui5-select,
+ui5-option,
+ui5-step-input,
+ui5-icon {
+    -webkit-tap-highlight-color: transparent;
 }
 
 html,
@@ -191,6 +571,10 @@ ui5-button {
     color: var(--rf-yellow-text);
 }
 
+.app-tab:active {
+    background: var(--rf-surface-2);
+}
+
 .app-tab[aria-current="page"]::before {
     content: "";
     position: absolute;
@@ -259,6 +643,16 @@ ui5-button {
     background: #000;
 }
 
+/* Prévia: cover preenche a tela (corta as bordas); contain mostra o quadro inteiro. A gravação não muda. */
+
+.camera-stage.fit-cover video {
+    object-fit: cover;
+}
+
+.camera-stage.fit-contain video {
+    object-fit: contain;
+}
+
 .camera-stage:fullscreen,
 .camera-stage.pseudo-fullscreen {
     background: #000;
@@ -273,7 +667,7 @@ ui5-button {
 .camera-badge {
     position: absolute;
     top: calc(12px + env(safe-area-inset-top));
-    left: 12px;
+    left: calc(12px + env(safe-area-inset-left));
     display: flex;
     align-items: center;
     gap: 8px;
@@ -304,20 +698,42 @@ ui5-button {
 .camera-toolbar {
     position: absolute;
     top: calc(8px + env(safe-area-inset-top));
-    right: 8px;
+    right: calc(8px + env(safe-area-inset-right));
     z-index: 2;
     display: flex;
     gap: 8px;
 }
 
 .camera-tool {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
     width: 44px;
     height: 44px;
-    --sapButton_BorderCornerRadius: 22px;
-    --sapButton_TextColor: #ffffff;
-    background: rgba(0, 0, 0, 0.55);
+    padding: 0;
+    border: none;
     border-radius: 50%;
-    font-size: 20px;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #ffffff;
+    cursor: pointer;
+}
+
+.camera-tool ui5-icon {
+    width: 20px;
+    height: 20px;
+    color: #ffffff;
+}
+
+.camera-tool:active {
+    background: rgba(255, 255, 255, 0.25);
+}
+
+.camera-tool:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
 }
 
 .camera-start-panel {
@@ -457,6 +873,71 @@ ui5-button {
     animation: camera-flash 120ms ease-out forwards;
 }
 
+/* Botão de foto: à esquerda do REPLAY, centralizado com ele (bottom = 24 + (96 - 56) / 2) */
+
+.photo-button {
+    position: absolute;
+    bottom: 44px;
+    right: calc(50% + 64px);
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border: 2px solid #ffffff;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #ffffff;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+    cursor: pointer;
+    transition: transform 150ms ease, opacity 150ms ease;
+}
+
+.photo-button ui5-icon {
+    width: 24px;
+    height: 24px;
+    color: #ffffff;
+}
+
+.photo-button:active:not(:disabled) {
+    transform: scale(0.94);
+}
+
+.photo-button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.photo-button:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+/* Flash da foto: branco, 0.7 para 0 em 180 ms */
+
+.camera-stage.photo-flash::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    background: #ffffff;
+    pointer-events: none;
+    animation: photo-flash 180ms ease-out forwards;
+}
+
+@keyframes photo-flash {
+    from {
+        opacity: 0.7;
+    }
+    to {
+        opacity: 0;
+    }
+}
+
 @keyframes camera-flash {
     from {
         opacity: 0.85;
@@ -539,6 +1020,7 @@ ui5-button {
 
 .replay-card:active {
     transform: scale(0.98);
+    background: var(--rf-surface-2);
 }
 
 .replay-card:focus-visible {
@@ -606,6 +1088,27 @@ ui5-button {
 .card-date {
     padding: 12px 14px 0;
     font-weight: 600;
+}
+
+.card-kind {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #ffffff;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.card-kind ui5-icon {
+    width: 14px;
+    height: 14px;
+    color: #ffffff;
 }
 
 .card-meta {
@@ -689,7 +1192,8 @@ ui5-button {
     background: #000;
 }
 
-.replay-player video {
+.replay-player video,
+.replay-player .player-image {
     display: block;
     width: 100%;
     max-height: 70dvh;
@@ -698,7 +1202,8 @@ ui5-button {
     background: #000;
 }
 
-.replay-dialog[stretch] .replay-player video {
+.replay-dialog[stretch] .replay-player video,
+.replay-dialog[stretch] .replay-player .player-image {
     flex: 1 1 auto;
     max-height: 100%;
 }
@@ -747,6 +1252,12 @@ ui5-button {
 
 .player-action:active {
     transform: scale(0.97);
+    background: var(--rf-surface);
+}
+
+.player-action:disabled {
+    opacity: 0.45;
+    cursor: default;
 }
 
 .player-action:focus-visible {
@@ -762,6 +1273,60 @@ ui5-button {
 
 .player-action--danger:active {
     background: var(--rf-red-strong);
+}
+
+/* Filtro Todos / Vídeos / Fotos: grupo segmentado; ativo com fundo da superfície e sublinhado amarelo */
+
+.kind-filter {
+    display: flex;
+    gap: 4px;
+    margin-top: 12px;
+    padding: 4px;
+    border: 1px solid var(--rf-border);
+    border-radius: 14px;
+    background: var(--rf-surface);
+}
+
+.kind-filter-option {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--rf-text-muted);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
+}
+
+.kind-filter-option.is-active {
+    background: var(--rf-surface-2);
+    color: var(--rf-text);
+    box-shadow: inset 0 -3px 0 var(--rf-focus);
+}
+
+.kind-filter-option:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+/* Ações em lote da aba Replays: mesmo estilo do player, com espaçamento menor para caber em 375px */
+
+.batch-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.batch-actions .player-action {
+    gap: 6px;
+    padding: 0 6px;
+    font-size: 0.9rem;
 }
 
 @media (max-width: 359px) {
@@ -900,8 +1465,14 @@ ui5-button {
         transition: none;
     }
 
-    .camera-stage.flash::after {
+    .camera-stage.flash::after,
+    .camera-stage.photo-flash::after {
         animation: none;
         opacity: 0;
+    }
+
+    .photo-button,
+    .kind-filter-option {
+        transition: none;
     }
 }

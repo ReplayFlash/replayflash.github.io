@@ -2,21 +2,25 @@
 import { DB_NAME, DB_VERSION, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/constants.js";
 
 /**
- * @typedef {{ id: string, createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null }} ReplaySummary
+ * @typedef {{ id: string, kind: "video" | "photo", createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null }} ReplaySummary
  */
 
 /**
- * Registro gravado antes do campo `targetDurationMs` existir.
- * @typedef {Omit<ReplaySummary, "targetDurationMs"> & { targetDurationMs?: number }} StoredReplaySummary
+ * Registro gravado antes dos campos `targetDurationMs` e `kind` existirem.
+ * @typedef {Omit<ReplaySummary, "targetDurationMs" | "kind"> & { targetDurationMs?: number, kind?: "video" | "photo" }} StoredReplaySummary
  */
 
 /**
- * @typedef {{ blob: Blob, mimeType: string, durationMs: number, targetDurationMs: number, width: number, height: number, thumbnail: Blob | null }} SaveReplayInput
+ * @typedef {{ kind?: "video" | "photo", blob: Blob, mimeType: string, durationMs: number, targetDurationMs: number, width: number, height: number, thumbnail: Blob | null }} SaveReplayInput
  */
 
 /**
  * Registro da store de vídeos, separado dos metadados para que a lista não carregue os Blobs.
  * @typedef {{ id: string, blob: Blob }} ReplayBlobRecord
+ */
+
+/**
+ * @typedef {"all" | "video" | "photo"} MediaKindFilter
  */
 
 /** @type {Promise<IDBDatabase> | null} */
@@ -112,6 +116,7 @@ export async function saveReplay(input) {
     /** @type {ReplaySummary} */
     const summary = {
         id: crypto.randomUUID(),
+        kind: input.kind ?? "video",
         createdAt: Date.now(),
         durationMs: input.durationMs,
         targetDurationMs: input.targetDurationMs,
@@ -131,11 +136,25 @@ export async function saveReplay(input) {
 }
 
 /**
+ * Preenche os campos de registros antigos: sem `targetDurationMs` vale a duração gravada; sem `kind` é vídeo.
  * @param {StoredReplaySummary} stored
  * @returns {ReplaySummary}
  */
-function withTargetDuration(stored) {
-    return { ...stored, targetDurationMs: stored.targetDurationMs ?? stored.durationMs };
+function normalizeSummary(stored) {
+    return {
+        ...stored,
+        kind: stored.kind ?? "video",
+        targetDurationMs: stored.targetDurationMs ?? stored.durationMs
+    };
+}
+
+/**
+ * @param {ReplaySummary[]} summaries
+ * @param {MediaKindFilter} filter
+ * @returns {ReplaySummary[]}
+ */
+export function filterByKind(summaries, filter) {
+    return filter === "all" ? summaries : summaries.filter((summary) => summary.kind === filter);
 }
 
 /**
@@ -146,7 +165,7 @@ export async function listReplays() {
     const index = transaction.objectStore(STORE_REPLAYS).index("createdAt");
     const stored = /** @type {StoredReplaySummary[]} */ (await awaitRequest(index.getAll()));
     await awaitTransaction(transaction);
-    return stored.map(withTargetDuration).sort((a, b) => b.createdAt - a.createdAt);
+    return stored.map(normalizeSummary).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 /**
@@ -182,6 +201,20 @@ export async function deleteReplay(id) {
     const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS], "readwrite");
     transaction.objectStore(STORE_REPLAYS).delete(id);
     transaction.objectStore(STORE_REPLAY_BLOBS).delete(id);
+    await awaitTransaction(transaction);
+}
+
+/**
+ * Apaga os replays informados e seus vídeos numa única transação.
+ * @param {string[]} ids
+ * @returns {Promise<void>}
+ */
+export async function deleteReplays(ids) {
+    const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS], "readwrite");
+    for (const id of ids) {
+        transaction.objectStore(STORE_REPLAYS).delete(id);
+        transaction.objectStore(STORE_REPLAY_BLOBS).delete(id);
+    }
     await awaitTransaction(transaction);
 }
 

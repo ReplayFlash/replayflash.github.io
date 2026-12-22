@@ -11,6 +11,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     facingMode: "environment",   // "environment" | "user"
     engine: "auto",              // "auto" | "mediarecorder"
     audioEnabled: true,          // microfone gravado junto com o vídeo
+    videoDeviceId: "",           // "" = automático pelo facingMode
+    audioDeviceId: "",           // "" = microfone padrão
+    previewFit: "cover",         // "cover" | "contain" (enquadramento da prévia)
     keyboardEnabled: true,
     gamepadEnabled: true,
     mediaSessionEnabled: false,

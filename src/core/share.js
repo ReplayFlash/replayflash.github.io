@@ -1,6 +1,8 @@
 // @ts-check
 
 const DOWNLOAD_REVOKE_DELAY_MS = 60_000;
+/** @type {Readonly<Record<string, string>>} */
+const IMAGE_EXTENSIONS = Object.freeze({ "image/png": "png", "image/webp": "webp" });
 
 /**
  * @param {number} value
@@ -11,16 +13,45 @@ function pad(value) {
 }
 
 /**
+ * Data e hora locais no formato AAAAMMDD-HHMMSS.
+ * @param {number} timestamp
+ * @returns {string}
+ */
+function formatStamp(timestamp) {
+    const date = new Date(timestamp);
+    const day = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
+    const time = `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+    return `${day}-${time}`;
+}
+
+/**
  * @param {number} createdAt
  * @param {string} mimeType
  * @returns {string}
  */
 export function buildReplayFileName(createdAt, mimeType) {
-    const date = new Date(createdAt);
-    const day = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
-    const time = `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+    const stamp = formatStamp(createdAt);
+    if (mimeType.startsWith("image/")) {
+        return `foto-${stamp}.${IMAGE_EXTENSIONS[mimeType] ?? "jpg"}`;
+    }
     const extension = mimeType.includes("webm") ? "webm" : "mp4";
-    return `replay-${day}-${time}.${extension}`;
+    return `replay-${stamp}.${extension}`;
+}
+
+/**
+ * @param {number} date
+ * @returns {string}
+ */
+export function buildArchiveFileName(date) {
+    return `replay-flash-${formatStamp(date)}.zip`;
+}
+
+/**
+ * @param {File[]} files
+ * @returns {boolean}
+ */
+export function canShareFiles(files) {
+    return files.length > 0 && navigator.canShare?.({ files }) === true;
 }
 
 /**
@@ -28,16 +59,16 @@ export function buildReplayFileName(createdAt, mimeType) {
  * @returns {boolean}
  */
 export function canShareFile(file) {
-    return navigator.canShare?.({ files: [file] }) === true;
+    return canShareFiles([file]);
 }
 
 /**
- * @param {File} file
+ * @param {File[]} files
  * @returns {Promise<"shared" | "cancelled">}
  */
-export async function shareFile(file) {
+export async function shareFiles(files) {
     try {
-        await navigator.share({ files: [file] });
+        await navigator.share({ files });
         return "shared";
     } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {
@@ -45,6 +76,14 @@ export async function shareFile(file) {
         }
         throw error;
     }
+}
+
+/**
+ * @param {File} file
+ * @returns {Promise<"shared" | "cancelled">}
+ */
+export function shareFile(file) {
+    return shareFiles([file]);
 }
 
 /**

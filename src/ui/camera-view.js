@@ -9,8 +9,9 @@ import "@ui5/webcomponents-icons/dist/switch-views.js";
 import "@ui5/webcomponents-icons/dist/full-screen.js";
 import "@ui5/webcomponents-icons/dist/exit-full-screen.js";
 import "@ui5/webcomponents-icons/dist/stop.js";
-import { CameraError, closeCamera, openCamera } from "../core/camera.js";
+import { CameraError, closeCamera, getActiveDeviceIds, listMediaDevices, openCamera } from "../core/camera.js";
 import { createAndStartReplayBuffer } from "../core/buffer/index.js";
+import { savePhoto } from "../core/photo.js";
 import { createThumbnail } from "../core/thumbnail.js";
 import { requestPersistentStorage, saveReplay } from "../core/replay-store.js";
 import { createWakeLock } from "../core/wake-lock.js";
@@ -26,7 +27,8 @@ import { emit, h, setVisible } from "./dom.js";
  *   root: HTMLElement, stage: HTMLElement, video: HTMLVideoElement, badge: HTMLElement, badgeText: HTMLElement,
  *   toolbar: HTMLElement, switchButton: HTMLElement, fullscreenButton: HTMLElement, stopButton: HTMLElement,
  *   startPanel: HTMLElement, errorStrip: HTMLElement, startButton: HTMLElement,
- *   replayButton: HTMLButtonElement, replayIcon: HTMLElement, replayLabel: HTMLElement, countdown: HTMLElement
+ *   replayButton: HTMLButtonElement, replayIcon: HTMLElement, replayLabel: HTMLElement, countdown: HTMLElement,
+ *   photoButton: HTMLButtonElement
  * }} CameraLayout
  */
 
@@ -35,7 +37,9 @@ const COUNTDOWN_TICK_MS = 200;
 const RESTART_DELAY_MS = 400;
 const VIBRATION_MS = 80;
 /** @type {(keyof Settings)[]} */
-const LAUNCH_FIELDS = ["beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "engine", "audioEnabled"];
+const LAUNCH_FIELDS = [
+    "beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "videoDeviceId", "audioDeviceId", "engine", "audioEnabled"
+];
 
 /**
  * Campos que exigem reiniciar câmera e buffer.
@@ -58,15 +62,63 @@ function createBadge() {
 }
 
 /**
+ * Botão redondo da barra da câmera: ícone branco e rótulo acessível (aria-label e title).
+ * @param {string} icon
+ * @param {string} label
+ * @returns {HTMLElement}
+ */
+function createToolButton(icon, label) {
+    return h("button", { type: "button", class: "camera-tool", "aria-label": label, title: label }, [
+        h("ui5-icon", { name: icon })
+    ]);
+}
+
+/**
+ * Troca o ícone e o rótulo de um botão da barra (usado pelo botão de tela cheia).
+ * @param {HTMLElement} button
+ * @param {string} icon
+ * @param {string} label
+ * @returns {void}
+ */
+function setToolState(button, icon, label) {
+    button.querySelector("ui5-icon")?.setAttribute("name", icon);
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+}
+
+/**
  * Botões redondos do topo à direita: trocar câmera, tela cheia e parar.
  * @returns {{ toolbar: HTMLElement, switchButton: HTMLElement, fullscreenButton: HTMLElement, stopButton: HTMLElement }}
  */
 function createToolbar() {
-    const switchButton = h("ui5-button", { design: "Transparent", icon: "switch-views", class: "camera-tool", tooltip: t("camera.switch") });
-    const fullscreenButton = h("ui5-button", { design: "Transparent", icon: "full-screen", class: "camera-tool", tooltip: t("camera.fullscreen") });
-    const stopButton = h("ui5-button", { design: "Transparent", icon: "stop", class: "camera-tool", tooltip: t("camera.stop") });
+    const switchButton = createToolButton("switch-views", t("camera.switch"));
+    const fullscreenButton = createToolButton("full-screen", t("camera.fullscreen"));
+    const stopButton = createToolButton("stop", t("camera.stop"));
     const toolbar = h("div", { class: "camera-toolbar" }, [switchButton, fullscreenButton, stopButton]);
     return { toolbar, switchButton, fullscreenButton, stopButton };
+}
+
+/**
+ * Enquadramento da prévia (cover ou contain) por classe no palco; não reinicia a câmera.
+ * @param {HTMLElement} stage
+ * @param {Settings} settings
+ * @returns {void}
+ */
+function applyPreviewFit(stage, settings) {
+    stage.classList.toggle("fit-cover", settings.previewFit === "cover");
+    stage.classList.toggle("fit-contain", settings.previewFit === "contain");
+}
+
+/**
+ * Lista de câmeras; sem permissão ou sem suporte, devolve lista vazia.
+ * @returns {Promise<{ deviceId: string, label: string }[]>}
+ */
+async function listVideoInputs() {
+    try {
+        return (await listMediaDevices()).videoInputs;
+    } catch {
+        return [];
+    }
 }
 
 /**
@@ -84,6 +136,20 @@ function createReplayButton() {
         "aria-label": t("camera.replay")
     }, [core]));
     return { replayButton, replayIcon, replayLabel, countdown };
+}
+
+/**
+ * Botão de foto, à esquerda do REPLAY: fica fora do centro, então não desloca o botão principal.
+ * @returns {HTMLButtonElement}
+ */
+function createPhotoButton() {
+    const label = t("camera.photo");
+    return /** @type {HTMLButtonElement} */ (h("button", {
+        class: "photo-button",
+        type: "button",
+        "aria-label": label,
+        title: label
+    }, [h("ui5-icon", { name: "camera" })]));
 }
 
 /**
@@ -113,12 +179,13 @@ function createLayout() {
     const { toolbar, switchButton, fullscreenButton, stopButton } = createToolbar();
     const { replayButton, replayIcon, replayLabel, countdown } = createReplayButton();
     const { startPanel, errorStrip, startButton } = createStartPanel();
-    const stage = h("div", { class: "camera-stage" }, [video, badge, toolbar, startPanel, replayButton]);
-    stage.addEventListener("animationend", () => stage.classList.remove("flash"));
+    const photoButton = createPhotoButton();
+    const stage = h("div", { class: "camera-stage" }, [video, badge, toolbar, startPanel, photoButton, replayButton]);
+    stage.addEventListener("animationend", () => stage.classList.remove("flash", "photo-flash"));
     const root = h("section", { class: "view camera-view" }, [stage]);
     return {
         root, stage, video, badge, badgeText, toolbar, switchButton, fullscreenButton, stopButton,
-        startPanel, errorStrip, startButton, replayButton, replayIcon, replayLabel, countdown
+        startPanel, errorStrip, startButton, replayButton, replayIcon, replayLabel, countdown, photoButton
     };
 }
 
@@ -161,8 +228,8 @@ function bufferFillPercent(bufferedMs, targetMs) {
 export function createCameraView(ctx) {
     const layout = createLayout();
     const wakeLock = createWakeLock();
-    /** @type {{ running: boolean, starting: boolean, capturing: boolean, error: string | null }} */
-    const state = { running: false, starting: false, capturing: false, error: null };
+    /** @type {{ running: boolean, starting: boolean, capturing: boolean, photoSaving: boolean, error: string | null }} */
+    const state = { running: false, starting: false, capturing: false, photoSaving: false, error: null };
     /** @type {Promise<unknown>} */
     let operation = Promise.resolve();
     /** @type {MediaStream | null} */
@@ -206,8 +273,11 @@ export function createCameraView(ctx) {
      */
     function renderFullscreenButton() {
         const fullscreen = isFullscreen(layout.stage);
-        layout.fullscreenButton.setAttribute("icon", fullscreen ? "exit-full-screen" : "full-screen");
-        layout.fullscreenButton.setAttribute("tooltip", fullscreen ? t("camera.exitFullscreen") : t("camera.fullscreen"));
+        setToolState(
+            layout.fullscreenButton,
+            fullscreen ? "exit-full-screen" : "full-screen",
+            fullscreen ? t("camera.exitFullscreen") : t("camera.fullscreen")
+        );
     }
 
     /**
@@ -233,7 +303,9 @@ export function createCameraView(ctx) {
         setVisible(layout.badge, state.running);
         setVisible(layout.toolbar, state.running);
         setVisible(layout.replayButton, state.running);
+        setVisible(layout.photoButton, state.running);
         layout.replayButton.disabled = !state.running || state.capturing;
+        layout.photoButton.disabled = state.photoSaving;
         renderCapturing();
         renderFullscreenButton();
         notifyCameraState();
@@ -416,12 +488,37 @@ export function createCameraView(ctx) {
     }
 
     /**
+     * Reinicia a animação de flash do palco. "flash" é do replay; "photo-flash" é da foto.
+     * @param {"flash" | "photo-flash"} className
      * @returns {void}
      */
-    function runFlash() {
-        layout.stage.classList.remove("flash");
+    function runFlash(className) {
+        layout.stage.classList.remove("flash", "photo-flash");
         void layout.stage.offsetWidth;
-        layout.stage.classList.add("flash");
+        layout.stage.classList.add(className);
+    }
+
+    /**
+     * Salva o quadro atual da prévia como foto. O buffer de replay continua rodando.
+     * @returns {Promise<void>}
+     */
+    async function takePhoto() {
+        if (!state.running || state.photoSaving) {
+            return;
+        }
+        state.photoSaving = true;
+        runFlash("photo-flash");
+        render();
+        try {
+            const summary = await savePhoto(layout.video);
+            ctx.showToast(t("camera.photoSaved"));
+            emit(ctx.events, "replay-saved", summary);
+        } catch {
+            ctx.showToast(t("camera.photoError"));
+        } finally {
+            state.photoSaving = false;
+            render();
+        }
     }
 
     /**
@@ -446,7 +543,7 @@ export function createCameraView(ctx) {
         }
         const settings = ctx.getSettings();
         state.capturing = true;
-        runFlash();
+        runFlash("flash");
         navigator.vibrate?.(VIBRATION_MS);
         render();
         const countdownTimer = startCountdown(settings.afterSeconds);
@@ -470,11 +567,20 @@ export function createCameraView(ctx) {
     }
 
     /**
-     * @returns {void}
+     * Com duas ou mais câmeras, passa para a próxima da lista; senão alterna frontal/traseira.
+     * @returns {Promise<void>}
      */
-    function switchFacingMode() {
-        const { facingMode } = ctx.getSettings();
-        ctx.updateSettings({ facingMode: facingMode === "user" ? "environment" : "user" });
+    async function switchCamera() {
+        const videoInputs = await listVideoInputs();
+        if (videoInputs.length < 2) {
+            const { facingMode } = ctx.getSettings();
+            ctx.updateSettings({ facingMode: facingMode === "user" ? "environment" : "user", videoDeviceId: "" });
+            return;
+        }
+        const activeId = stream ? getActiveDeviceIds(stream).videoDeviceId : ctx.getSettings().videoDeviceId;
+        const index = videoInputs.findIndex((device) => device.deviceId === activeId);
+        const next = videoInputs[(index + 1) % videoInputs.length];
+        ctx.updateSettings({ videoDeviceId: next.deviceId });
     }
 
     /**
@@ -491,20 +597,23 @@ export function createCameraView(ctx) {
 
     layout.startButton.addEventListener("click", onStartClick);
     layout.stopButton.addEventListener("click", () => void serialize(stopCamera));
-    layout.switchButton.addEventListener("click", switchFacingMode);
+    layout.switchButton.addEventListener("click", () => void switchCamera());
     layout.fullscreenButton.addEventListener("click", () => {
         void toggleFullscreen(layout.stage).then(render);
     });
     layout.replayButton.addEventListener("click", () => void capture());
+    layout.photoButton.addEventListener("click", () => void takePhoto());
     onFullscreenChange(render);
     ctx.events.addEventListener("trigger", () => void capture());
     ctx.events.addEventListener("settings-changed", (event) => {
         const settings = /** @type {CustomEvent<Settings>} */ (event).detail;
         const changed = launchedWith !== null && hasLaunchChange(launchedWith, settings);
+        applyPreviewFit(layout.stage, settings);
         if (state.starting || (state.running && changed)) {
             scheduleRestart();
         }
     });
+    applyPreviewFit(layout.stage, ctx.getSettings());
     render();
 
     return {

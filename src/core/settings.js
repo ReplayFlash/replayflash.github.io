@@ -10,6 +10,9 @@ import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, SETTINGS_STORAGE_KEY } from "../
  *   facingMode: "environment" | "user",
  *   engine: "auto" | "mediarecorder",
  *   audioEnabled: boolean,
+ *   videoDeviceId: string,
+ *   audioDeviceId: string,
+ *   previewFit: "cover" | "contain",
  *   keyboardEnabled: boolean,
  *   gamepadEnabled: boolean,
  *   mediaSessionEnabled: boolean,
@@ -23,6 +26,7 @@ const RESOLUTION_KEYS = /** @type {const} */ (["480p", "720p", "1080p"]);
 const FACING_MODES = /** @type {const} */ (["environment", "user"]);
 const ENGINES = /** @type {const} */ (["auto", "mediarecorder"]);
 const THEMES = /** @type {const} */ (["sap_horizon_dark", "sap_horizon"]);
+const PREVIEW_FITS = /** @type {const} */ (["cover", "contain"]);
 
 /**
  * @param {unknown} value
@@ -59,6 +63,15 @@ function asBoolean(value, fallback) {
 
 /**
  * @param {unknown} value
+ * @param {string} fallback
+ * @returns {string}
+ */
+function asString(value, fallback) {
+    return typeof value === "string" ? value : fallback;
+}
+
+/**
+ * @param {unknown} value
  * @returns {string[]}
  */
 function normalizeTokens(value) {
@@ -83,6 +96,9 @@ export function normalizeSettings(raw) {
         facingMode: pickAllowed(source.facingMode, FACING_MODES, DEFAULTS.facingMode),
         engine: pickAllowed(source.engine, ENGINES, DEFAULTS.engine),
         audioEnabled: asBoolean(source.audioEnabled, DEFAULTS.audioEnabled),
+        videoDeviceId: asString(source.videoDeviceId, DEFAULTS.videoDeviceId),
+        audioDeviceId: asString(source.audioDeviceId, DEFAULTS.audioDeviceId),
+        previewFit: pickAllowed(source.previewFit, PREVIEW_FITS, DEFAULTS.previewFit),
         keyboardEnabled: asBoolean(source.keyboardEnabled, DEFAULTS.keyboardEnabled),
         gamepadEnabled: asBoolean(source.gamepadEnabled, DEFAULTS.gamepadEnabled),
         mediaSessionEnabled: asBoolean(source.mediaSessionEnabled, DEFAULTS.mediaSessionEnabled),

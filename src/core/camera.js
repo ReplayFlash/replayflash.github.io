@@ -6,6 +6,25 @@ import { RESOLUTIONS } from "../config/constants.js";
  */
 
 /**
+ * @typedef {{ deviceId: string, label: string }} MediaDeviceOption
+ */
+
+/**
+ * @typedef {{
+ *   facingMode: "environment" | "user",
+ *   resolution: "480p" | "720p" | "1080p",
+ *   frameRate: number,
+ *   audioEnabled?: boolean,
+ *   videoDeviceId?: string,
+ *   audioDeviceId?: string
+ * }} CameraOptions
+ */
+
+/**
+ * @typedef {{ videoDeviceId: string, audioDeviceId: string }} DeviceChoice
+ */
+
+/**
  * Erro de câmera com código estável para a UI traduzir (ex.: `camera.error.<code>`).
  */
 export class CameraError extends Error {
@@ -45,6 +64,7 @@ const AUDIO_CONSTRAINTS = Object.freeze({
     autoGainControl: true
 });
 const MICROPHONE_ERRORS = Object.freeze(["NotAllowedError", "NotFoundError", "NotReadableError", "OverconstrainedError"]);
+const MISSING_DEVICE_ERRORS = Object.freeze(["NotFoundError", "OverconstrainedError"]);
 
 /**
  * @param {unknown} error
@@ -63,13 +83,57 @@ function isMicrophoneError(error) {
 }
 
 /**
- * @param {{ facingMode: "environment" | "user", resolution: "480p" | "720p" | "1080p", frameRate: number }} options
+ * Dispositivo escolhido que não existe mais (ex.: microfone USB desconectado).
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isMissingDeviceError(error) {
+    return error instanceof Error && MISSING_DEVICE_ERRORS.includes(error.name);
+}
+
+/**
+ * @param {MediaDeviceInfo[]} devices
+ * @param {"videoinput" | "audioinput"} kind
+ * @returns {MediaDeviceOption[]}
+ */
+function uniqueDevicesOfKind(devices, kind) {
+    const seen = new Set();
+    /** @type {MediaDeviceOption[]} */
+    const options = [];
+    for (const device of devices) {
+        if (device.kind !== kind || device.deviceId === "" || seen.has(device.deviceId)) {
+            continue;
+        }
+        seen.add(device.deviceId);
+        options.push({ deviceId: device.deviceId, label: device.label });
+    }
+    return options;
+}
+
+/**
+ * Lista câmeras e microfones disponíveis. O `label` pode vir vazio antes da permissão de câmera/microfone.
+ * @returns {Promise<{ videoInputs: MediaDeviceOption[], audioInputs: MediaDeviceOption[] }>}
+ */
+export async function listMediaDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+        return { videoInputs: [], audioInputs: [] };
+    }
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return {
+        videoInputs: uniqueDevicesOfKind(devices, "videoinput"),
+        audioInputs: uniqueDevicesOfKind(devices, "audioinput")
+    };
+}
+
+/**
+ * @param {{ facingMode: "environment" | "user", resolution: "480p" | "720p" | "1080p", frameRate: number, videoDeviceId: string }} options
  * @returns {MediaTrackConstraints}
  */
-function videoConstraints({ facingMode, resolution, frameRate }) {
+function videoConstraints({ facingMode, resolution, frameRate, videoDeviceId }) {
     const { width, height } = RESOLUTIONS[resolution];
+    const source = videoDeviceId ? { deviceId: { exact: videoDeviceId } } : { facingMode: { ideal: facingMode } };
     return {
-        facingMode: { ideal: facingMode },
+        ...source,
         width: { ideal: width },
         height: { ideal: height },
         frameRate: { ideal: frameRate }
@@ -77,35 +141,67 @@ function videoConstraints({ facingMode, resolution, frameRate }) {
 }
 
 /**
- * @param {MediaTrackConstraints} video
- * @returns {Promise<MediaStream | null>} null quando o microfone falhou e vale tentar só com vídeo
+ * @param {string} audioDeviceId
+ * @returns {MediaTrackConstraints}
  */
-async function tryAudioStream(video) {
+function audioConstraints(audioDeviceId) {
+    return audioDeviceId ? { ...AUDIO_CONSTRAINTS, deviceId: { exact: audioDeviceId } } : { ...AUDIO_CONSTRAINTS };
+}
+
+/**
+ * Pede só vídeo. Erros são repassados crus para a classificação de dispositivo ausente.
+ * @param {MediaTrackConstraints} video
+ * @returns {Promise<MediaStream>}
+ */
+function videoOnlyStream(video) {
+    return navigator.mediaDevices.getUserMedia({ audio: false, video });
+}
+
+/**
+ * Tenta vídeo + microfone; se o microfone falhar (sem permissão, ocupado, ausente), cai para só vídeo.
+ * Um microfone escolhido que sumiu é repassado para o fallback de dispositivos antes de cair para só vídeo.
+ * @param {CameraOptions & DeviceChoice} options
+ * @returns {Promise<MediaStream>}
+ */
+async function openStream(options) {
+    const video = videoConstraints(options);
+    if (!options.audioEnabled) {
+        return videoOnlyStream(video);
+    }
     try {
-        return await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS, video });
+        return await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(options.audioDeviceId), video });
     } catch (error) {
-        if (isMicrophoneError(error)) {
-            return null;
+        if (!isMicrophoneError(error) || (options.audioDeviceId && isMissingDeviceError(error))) {
+            throw error;
         }
-        throw toCameraError(error);
+        return videoOnlyStream(video);
     }
 }
 
 /**
- * @param {MediaTrackConstraints} video
- * @returns {Promise<MediaStream>}
+ * Combinações de dispositivos a tentar, da escolha do usuário até o automático.
+ * @param {DeviceChoice} choice
+ * @returns {DeviceChoice[]}
  */
-async function videoOnlyStream(video) {
-    try {
-        return await navigator.mediaDevices.getUserMedia({ audio: false, video });
-    } catch (error) {
-        throw toCameraError(error);
+function deviceCandidates({ videoDeviceId, audioDeviceId }) {
+    /** @type {DeviceChoice[]} */
+    const candidates = [{ videoDeviceId, audioDeviceId }];
+    if (videoDeviceId) {
+        candidates.push({ videoDeviceId: "", audioDeviceId });
     }
+    if (audioDeviceId) {
+        candidates.push({ videoDeviceId, audioDeviceId: "" });
+    }
+    if (videoDeviceId && audioDeviceId) {
+        candidates.push({ videoDeviceId: "", audioDeviceId: "" });
+    }
+    return candidates;
 }
 
 /**
  * Abre a câmera; com `audioEnabled` tenta também o microfone e, se ele for negado ou indisponível, usa só o vídeo.
- * @param {{ facingMode: "environment" | "user", resolution: "480p" | "720p" | "1080p", frameRate: number, audioEnabled?: boolean }} options
+ * Se um dispositivo escolhido não existir mais, tenta de novo sem ele antes de falhar.
+ * @param {CameraOptions} options
  * @returns {Promise<MediaStream>}
  */
 export async function openCamera(options) {
@@ -115,14 +211,31 @@ export async function openCamera(options) {
     if (!navigator.mediaDevices?.getUserMedia) {
         throw new CameraError("unsupported");
     }
-    const video = videoConstraints(options);
-    if (options.audioEnabled) {
-        const stream = await tryAudioStream(video);
-        if (stream) {
-            return stream;
+    const choice = { videoDeviceId: options.videoDeviceId ?? "", audioDeviceId: options.audioDeviceId ?? "" };
+    /** @type {unknown} */
+    let lastError = null;
+    for (const candidate of deviceCandidates(choice)) {
+        try {
+            return await openStream({ ...options, ...candidate });
+        } catch (error) {
+            if (!isMissingDeviceError(error)) {
+                throw toCameraError(error);
+            }
+            lastError = error;
         }
     }
-    return videoOnlyStream(video);
+    throw toCameraError(lastError);
+}
+
+/**
+ * @param {MediaStream} stream
+ * @returns {{ videoDeviceId: string, audioDeviceId: string }}
+ */
+export function getActiveDeviceIds(stream) {
+    return {
+        videoDeviceId: stream.getVideoTracks()[0]?.getSettings().deviceId ?? "",
+        audioDeviceId: stream.getAudioTracks()[0]?.getSettings().deviceId ?? ""
+    };
 }
 
 /**

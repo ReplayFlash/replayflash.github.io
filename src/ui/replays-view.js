@@ -10,17 +10,44 @@ import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/play.js";
 import "@ui5/webcomponents-icons/dist/share.js";
 import "@ui5/webcomponents-icons/dist/video.js";
-import { canShareFile, buildReplayFileName, downloadBlob, shareFile } from "../core/share.js";
-import { deleteReplay, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays } from "../core/replay-store.js";
+import { buildReplaysArchive, loadReplayFiles } from "../core/export.js";
+import {
+    buildArchiveFileName, buildReplayFileName, canShareFile, canShareFiles, downloadBlob, shareFile, shareFiles
+} from "../core/share.js";
+import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
+import {
+    deleteReplay, deleteReplays, filterByKind, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays
+} from "../core/replay-store.js";
 import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration } from "./format.js";
 import { h, setVisible } from "./dom.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
+/** @typedef {import("../core/replay-store.js").MediaKindFilter} MediaKindFilter */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ usage: number, quota: number } | null} StorageEstimate */
 
 const NARROW_SCREEN_QUERY = "(max-width: 600px)";
+/** @type {{ value: MediaKindFilter, labelKey: string }[]} */
+const FILTER_OPTIONS = [
+    { value: "all", labelKey: "replays.filter.all" },
+    { value: "video", labelKey: "replays.filter.videos" },
+    { value: "photo", labelKey: "replays.filter.photos" }
+];
+/** @type {Record<MediaKindFilter, string>} */
+const EMPTY_TITLE_KEYS = { all: "replays.empty.title", video: "replays.empty.videos", photo: "replays.empty.photos" };
+/** @type {Record<MediaKindFilter, string>} */
+const DELETE_ALL_TITLE_KEYS = {
+    all: "replays.deleteAll.title",
+    video: "replays.deleteAll.titleVideos",
+    photo: "replays.deleteAll.titlePhotos"
+};
+/** @type {Record<MediaKindFilter, { one: string, many: string }>} */
+const COUNT_KEYS = {
+    all: { one: "replays.count.items.one", many: "replays.count.items.many" },
+    video: { one: "replays.count.videos.one", many: "replays.count.videos.many" },
+    photo: { one: "replays.count.photos.one", many: "replays.count.photos.many" }
+};
 
 /**
  * Duração exibida: nunca mais que o pedido, mesmo que o trecho gravado tenha passado um pouco.
@@ -32,48 +59,22 @@ function shownDurationMs(replay) {
 }
 
 /**
+ * Contagem do filtro atual: "N itens", "N vídeos" ou "N fotos" (com singular).
+ * @param {MediaKindFilter} filter
  * @param {number} count
  * @returns {string}
  */
-function countText(count) {
-    return count === 1 ? t("replays.count.one") : t("replays.count.many", count);
+function countText(filter, count) {
+    const keys = COUNT_KEYS[filter];
+    return count === 1 ? t(keys.one) : t(keys.many, count);
 }
 
 /**
- * Título, resumo e barra fina de armazenamento.
- * @returns {{ header: HTMLElement, summary: HTMLElement, storageBar: HTMLElement, storageFill: HTMLElement }}
+ * @param {ReplaySummary[]} replays
+ * @returns {number}
  */
-function createHeader() {
-    const summary = h("p", { class: "view-subtitle" });
-    const storageFill = h("span", { class: "storage-fill" });
-    const storageBar = h("div", {
-        class: "storage-bar",
-        role: "progressbar",
-        "aria-label": t("replays.storageLabel"),
-        "aria-valuemin": 0,
-        "aria-valuemax": 100
-    }, [storageFill]);
-    const header = h("header", { class: "replays-header" }, [
-        h("h1", { class: "view-title" }, [t("replays.title")]),
-        summary,
-        storageBar
-    ]);
-    return { header, summary, storageBar, storageFill };
-}
-
-/**
- * Estado vazio: ícone, texto e atalho para a câmera.
- * @returns {{ empty: HTMLElement, emptyAction: HTMLElement }}
- */
-function createEmptyState() {
-    const emptyAction = h("ui5-button", { design: "Emphasized", icon: "camera", class: "empty-action" }, [t("replays.empty.action")]);
-    const empty = h("div", { class: "replays-empty" }, [
-        h("ui5-icon", { name: "video", class: "empty-icon" }),
-        h("h2", { class: "empty-title" }, [t("replays.empty.title")]),
-        h("p", { class: "empty-text" }, [t("replays.empty.subtitle")]),
-        emptyAction
-    ]);
-    return { empty, emptyAction };
+function totalSize(replays) {
+    return replays.reduce((sum, replay) => sum + replay.size, 0);
 }
 
 /**
@@ -94,14 +95,93 @@ function playerAction(icon, labelKey, danger = false) {
 }
 
 /**
- * Diálogo de reprodução: X no topo e ações grandes embaixo.
+ * Ações em lote (compartilhar, baixar e excluir tudo) no mesmo estilo dos botões do player.
+ * @returns {{ row: HTMLElement, shareAllButton: HTMLElement, downloadAllButton: HTMLElement, deleteAllButton: HTMLElement }}
+ */
+function createBatchActions() {
+    const shareAllButton = playerAction("share", "replays.shareAll");
+    const downloadAllButton = playerAction("download", "replays.downloadAll");
+    const deleteAllButton = playerAction("delete", "replays.deleteAll", true);
+    const row = h("div", { class: "batch-actions" }, [shareAllButton, downloadAllButton, deleteAllButton]);
+    return { row, shareAllButton, downloadAllButton, deleteAllButton };
+}
+
+/**
+ * Filtro segmentado Todos / Vídeos / Fotos (radiogroup com botões radio).
+ * @param {(filter: MediaKindFilter) => void} onChange
+ * @returns {{ row: HTMLElement, buttons: { value: MediaKindFilter, element: HTMLElement }[] }}
+ */
+function createKindFilter(onChange) {
+    const buttons = FILTER_OPTIONS.map((option) => {
+        const element = h("button", {
+            type: "button",
+            role: "radio",
+            class: "kind-filter-option",
+            "aria-checked": "false"
+        }, [t(option.labelKey)]);
+        element.addEventListener("click", () => onChange(option.value));
+        return { value: option.value, element };
+    });
+    const row = h("div", { class: "kind-filter", role: "radiogroup", "aria-label": t("replays.filter.label") }, buttons.map((button) => button.element));
+    return { row, buttons };
+}
+
+/**
+ * Título, filtro, resumo, barra fina de armazenamento e ações em lote.
+ * @param {(filter: MediaKindFilter) => void} onFilter
  * @returns {{
- *   player: HTMLElement, playerVideo: HTMLVideoElement, playerTitle: HTMLElement, closeButton: HTMLElement,
- *   shareButton: HTMLElement, downloadButton: HTMLElement, deleteButton: HTMLElement
+ *   header: HTMLElement, summary: HTMLElement, storageBar: HTMLElement, storageFill: HTMLElement,
+ *   kindFilter: ReturnType<typeof createKindFilter>, batch: ReturnType<typeof createBatchActions>
+ * }}
+ */
+function createHeader(onFilter) {
+    const summary = h("p", { class: "view-subtitle" });
+    const storageFill = h("span", { class: "storage-fill" });
+    const storageBar = h("div", {
+        class: "storage-bar",
+        role: "progressbar",
+        "aria-label": t("replays.storageLabel"),
+        "aria-valuemin": 0,
+        "aria-valuemax": 100
+    }, [storageFill]);
+    const kindFilter = createKindFilter(onFilter);
+    const batch = createBatchActions();
+    const header = h("header", { class: "replays-header" }, [
+        h("h1", { class: "view-title" }, [t("replays.title")]),
+        kindFilter.row,
+        summary,
+        storageBar,
+        batch.row
+    ]);
+    return { header, summary, storageBar, storageFill, kindFilter, batch };
+}
+
+/**
+ * Estado vazio: ícone, texto e atalho para a câmera.
+ * @returns {{ empty: HTMLElement, emptyTitle: HTMLElement, emptyAction: HTMLElement }}
+ */
+function createEmptyState() {
+    const emptyTitle = h("h2", { class: "empty-title" }, [t("replays.empty.title")]);
+    const emptyAction = h("ui5-button", { design: "Emphasized", icon: "camera", class: "empty-action" }, [t("replays.empty.action")]);
+    const empty = h("div", { class: "replays-empty" }, [
+        h("ui5-icon", { name: "video", class: "empty-icon" }),
+        emptyTitle,
+        h("p", { class: "empty-text" }, [t("replays.empty.subtitle")]),
+        emptyAction
+    ]);
+    return { empty, emptyTitle, emptyAction };
+}
+
+/**
+ * Diálogo de reprodução: X no topo e ações grandes embaixo. Mostra vídeo ou foto.
+ * @returns {{
+ *   player: HTMLElement, playerVideo: HTMLVideoElement, playerImage: HTMLImageElement, playerTitle: HTMLElement,
+ *   closeButton: HTMLElement, shareButton: HTMLElement, downloadButton: HTMLElement, deleteButton: HTMLElement
  * }}
  */
 function createPlayer() {
     const playerVideo = /** @type {HTMLVideoElement} */ (h("video", { controls: true, playsinline: true, autoplay: true }));
+    const playerImage = /** @type {HTMLImageElement} */ (h("img", { class: "player-image", alt: "" }));
     const playerTitle = h("span", { class: "player-title" });
     const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", class: "player-close", tooltip: t("replays.close") });
     const header = h("div", { slot: "header", class: "player-header" }, [playerTitle, closeButton]);
@@ -111,31 +191,45 @@ function createPlayer() {
     const actions = h("div", { class: "player-actions" }, [shareButton, downloadButton, deleteButton]);
     const player = h("ui5-dialog", { class: "replay-dialog" }, [
         header,
-        h("div", { class: "replay-player" }, [playerVideo]),
+        h("div", { class: "replay-player" }, [playerVideo, playerImage]),
         actions
     ]);
-    return { player, playerVideo, playerTitle, closeButton, shareButton, downloadButton, deleteButton };
+    return { player, playerVideo, playerImage, playerTitle, closeButton, shareButton, downloadButton, deleteButton };
 }
 
 /**
- * Confirmação antes de excluir.
- * @returns {{ dialog: HTMLElement, confirmDeleteButton: HTMLElement, cancelDeleteButton: HTMLElement }}
+ * Diálogo de confirmação com botão vermelho e cancelar.
+ * @param {string} headerText
+ * @param {string} bodyText
+ * @returns {{ dialog: HTMLElement, text: HTMLElement, confirmButton: HTMLElement, cancelButton: HTMLElement }}
  */
-function createConfirmDialog() {
-    const confirmDeleteButton = h("ui5-button", { design: "Negative" }, [t("replays.deleteConfirm.confirm")]);
-    const cancelDeleteButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
+function createConfirmDialog(headerText, bodyText) {
+    const text = h("p", { class: "confirm-text" }, [bodyText]);
+    const confirmButton = h("ui5-button", { design: "Negative" }, [t("replays.deleteConfirm.confirm")]);
+    const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const dialog = h("ui5-dialog", {
         state: "Critical",
-        "header-text": t("replays.deleteConfirm.title")
+        "header-text": headerText
     }, [
-        h("p", { class: "confirm-text" }, [t("replays.deleteConfirm.text")]),
-        h("div", { slot: "footer", class: "dialog-footer" }, [confirmDeleteButton, cancelDeleteButton])
+        text,
+        h("div", { slot: "footer", class: "dialog-footer" }, [confirmButton, cancelButton])
     ]);
-    return { dialog, confirmDeleteButton, cancelDeleteButton };
+    return { dialog, text, confirmButton, cancelButton };
 }
 
 /**
- * Tela de replays: grade de cards, reprodução em diálogo, compartilhar, baixar e excluir.
+ * Mensagem de erro do download em lote: arquivo grande demais ou falha genérica.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function archiveErrorText(error) {
+    return error instanceof Error && error.message === ARCHIVE_TOO_LARGE
+        ? t("replays.archiveTooLarge")
+        : t("replays.downloadAllError");
+}
+
+/**
+ * Tela de replays: filtro por tipo, grade de cards, reprodução em diálogo, compartilhar, baixar e excluir.
  * @param {AppContext} ctx
  * @returns {{ element: HTMLElement, onShow: () => void, onHide: () => void }}
  */
@@ -148,16 +242,36 @@ export function createReplaysView(ctx) {
     let selected = null;
     /** @type {Blob | null} */
     let selectedBlob = null;
+    /** @type {ReplaySummary[]} */
+    let allReplays = [];
+    /** @type {ReplaySummary[]} */
+    let currentReplays = [];
+    /** @type {StorageEstimate} */
+    let estimate = null;
+    /** @type {MediaKindFilter} */
+    let filter = "all";
+    let batchBusy = false;
+    /** @type {Promise<File[]> | null} */
+    let pendingFiles = null;
+    /** @type {File[] | null} */
+    let readyFiles = null;
 
-    const { header, summary, storageBar, storageFill } = createHeader();
+    const { header, summary, storageBar, storageFill, kindFilter, batch } = createHeader((value) => {
+        filter = value;
+        render();
+    });
     const grid = h("div", { class: "replay-grid" });
-    const { empty, emptyAction } = createEmptyState();
+    const { empty, emptyTitle, emptyAction } = createEmptyState();
     const {
-        player, playerVideo, playerTitle, closeButton, shareButton, downloadButton, deleteButton
+        player, playerVideo, playerImage, playerTitle, closeButton, shareButton, downloadButton, deleteButton
     } = createPlayer();
-    const { dialog: confirmDialog, confirmDeleteButton, cancelDeleteButton } = createConfirmDialog();
-    const root = h("section", { class: "view replays-view" }, [header, grid, empty, player, confirmDialog]);
+    const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
+    const deleteAllDialog = createConfirmDialog(t("replays.deleteAll.title"), "");
+    const root = h("section", { class: "view replays-view" }, [
+        header, grid, empty, player, deleteDialog.dialog, deleteAllDialog.dialog
+    ]);
     const narrowScreen = window.matchMedia(NARROW_SCREEN_QUERY);
+    const canShareAll = canShareFiles([new File([], "replay.mp4", { type: "video/mp4" })]);
 
     /**
      * @returns {void}
@@ -165,6 +279,60 @@ export function createReplaysView(ctx) {
     function revokeThumbnails() {
         thumbnailUrls.forEach((url) => URL.revokeObjectURL(url));
         thumbnailUrls = [];
+    }
+
+    /**
+     * Habilita ou desabilita as ações em lote. Compartilhar só fica liberado com os arquivos prontos.
+     * @returns {void}
+     */
+    function updateBatchButtons() {
+        batch.shareAllButton.toggleAttribute("disabled", batchBusy || readyFiles === null);
+        batch.downloadAllButton.toggleAttribute("disabled", batchBusy);
+        batch.deleteAllButton.toggleAttribute("disabled", batchBusy);
+    }
+
+    /**
+     * Executa uma ação em lote; enquanto uma roda, as outras são ignoradas.
+     * @param {() => Promise<void>} task
+     * @returns {Promise<void>}
+     */
+    async function runBatch(task) {
+        if (batchBusy) {
+            return;
+        }
+        batchBusy = true;
+        updateBatchButtons();
+        try {
+            await task();
+        } finally {
+            batchBusy = false;
+            updateBatchButtons();
+        }
+    }
+
+    /**
+     * Prepara os arquivos da lista atual antes do clique (o Safari perde o gesto depois de um await).
+     * @returns {void}
+     */
+    function prepareShareFiles() {
+        readyFiles = null;
+        const pending = loadReplayFiles(currentReplays);
+        pendingFiles = pending;
+        pending.then(
+            (files) => {
+                if (pendingFiles === pending) {
+                    readyFiles = files;
+                    updateBatchButtons();
+                }
+            },
+            () => {
+                if (pendingFiles === pending) {
+                    readyFiles = [];
+                    updateBatchButtons();
+                }
+            }
+        );
+        updateBatchButtons();
     }
 
     /**
@@ -181,16 +349,29 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Card inteiro clicável: miniatura com duração e ícone de play, data e tamanho.
+     * Miniatura do card: vídeo com duração e play; foto com selo "Foto".
+     * @param {ReplaySummary} replay
+     * @returns {HTMLElement}
+     */
+    function createCardMedia(replay) {
+        const thumb = createThumbnail(replay);
+        if (replay.kind === "photo") {
+            const badge = h("span", { class: "card-kind" }, [h("ui5-icon", { name: "camera" }), t("replays.photoBadge")]);
+            return h("span", { class: "card-media" }, [thumb, badge]);
+        }
+        const playMark = h("span", { class: "card-play" }, [h("ui5-icon", { name: "play" })]);
+        const durationBadge = h("span", { class: "card-duration" }, [formatDuration(shownDurationMs(replay))]);
+        return h("span", { class: "card-media" }, [thumb, playMark, durationBadge]);
+    }
+
+    /**
+     * Card inteiro clicável: miniatura, data e tamanho.
      * @param {ReplaySummary} replay
      * @returns {HTMLElement}
      */
     function createCard(replay) {
-        const durationBadge = h("span", { class: "card-duration" }, [formatDuration(shownDurationMs(replay))]);
-        const playMark = h("span", { class: "card-play" }, [h("ui5-icon", { name: "play" })]);
-        const media = h("span", { class: "card-media" }, [createThumbnail(replay), playMark, durationBadge]);
         const card = h("button", { class: "replay-card", type: "button" }, [
-            media,
+            createCardMedia(replay),
             h("span", { class: "card-date" }, [formatDateTime(replay.createdAt)]),
             h("span", { class: "card-meta" }, [formatBytes(replay.size)])
         ]);
@@ -199,25 +380,29 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * @param {ReplaySummary[]} replays
+     * Botões do filtro: o ativo fica destacado com a borda amarela.
      * @returns {void}
      */
-    function renderList(replays) {
-        revokeThumbnails();
-        grid.replaceChildren(...replays.map(createCard));
-        setVisible(grid, replays.length > 0);
-        setVisible(empty, replays.length === 0);
+    function renderFilter() {
+        setVisible(kindFilter.row, allReplays.length > 0);
+        for (const option of kindFilter.buttons) {
+            const active = option.value === filter;
+            option.element.classList.toggle("is-active", active);
+            option.element.setAttribute("aria-checked", String(active));
+        }
     }
 
     /**
-     * Resumo "N replays · uso de Y de Z" e a barra de uso.
-     * @param {number} count
-     * @param {StorageEstimate} estimate
+     * Resumo: com filtro, contagem e tamanho da lista filtrada; sem filtro, uso de armazenamento.
      * @returns {void}
      */
-    function renderHeader(count, estimate) {
-        const text = countText(count);
+    function renderSummary() {
+        const text = countText(filter, currentReplays.length);
         setVisible(storageBar, estimate !== null);
+        if (filter !== "all") {
+            summary.textContent = t("replays.summarySize", text, formatBytes(totalSize(currentReplays)));
+            return;
+        }
         if (!estimate) {
             summary.textContent = text;
             return;
@@ -229,24 +414,61 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * @returns {Promise<void>}
+     * Monta a grade e o estado vazio (texto por filtro) a partir da lista filtrada.
+     * @returns {void}
      */
-    async function refresh() {
+    function renderList() {
+        revokeThumbnails();
+        currentReplays = filterByKind(allReplays, filter);
+        grid.replaceChildren(...currentReplays.map(createCard));
+        setVisible(grid, currentReplays.length > 0);
+        setVisible(empty, currentReplays.length === 0);
+        emptyTitle.textContent = t(EMPTY_TITLE_KEYS[filter]);
+        setVisible(batch.row, currentReplays.length > 0);
+    }
+
+    /**
+     * @returns {void}
+     */
+    function render() {
+        renderList();
+        renderFilter();
+        renderSummary();
+        prepareShareFiles();
+    }
+
+    /**
+     * Uso de armazenamento. Se falhar, a lista continua sendo mostrada sem a barra.
+     * @returns {Promise<StorageEstimate>}
+     */
+    async function loadEstimate() {
         try {
-            const replays = await listReplays();
-            renderList(replays);
-            renderHeader(replays.length, await getStorageEstimate());
+            return await getStorageEstimate();
         } catch {
-            ctx.showToast(t("replays.loadError"));
+            return null;
         }
     }
 
     /**
-     * Pula para o início do lance quando o vídeo termina de carregar.
+     * @returns {Promise<void>}
+     */
+    async function refresh() {
+        try {
+            allReplays = await listReplays();
+        } catch {
+            ctx.showToast(t("replays.loadError"));
+            return;
+        }
+        estimate = await loadEstimate();
+        render();
+    }
+
+    /**
+     * Pula para o início do lance quando o vídeo termina de carregar (só vídeo).
      * @returns {void}
      */
     function seekToPlaybackStart() {
-        if (selected) {
+        if (selected && selected.kind === "video") {
             playerVideo.currentTime = getPlaybackStartSeconds(selected, playerVideo.duration);
         }
     }
@@ -259,6 +481,23 @@ export function createReplaysView(ctx) {
             URL.revokeObjectURL(playerUrl);
             playerUrl = null;
         }
+    }
+
+    /**
+     * Mostra o <video> para vídeo e o <img> para foto, com a mesma URL.
+     * @param {ReplaySummary} replay
+     * @param {string} url
+     * @returns {void}
+     */
+    function showMedia(replay, url) {
+        const photo = replay.kind === "photo";
+        setVisible(playerVideo, !photo);
+        setVisible(playerImage, photo);
+        if (photo) {
+            playerImage.src = url;
+            return;
+        }
+        playerVideo.src = url;
     }
 
     /**
@@ -277,7 +516,7 @@ export function createReplaysView(ctx) {
             selected = replay;
             selectedBlob = blob;
             playerUrl = URL.createObjectURL(blob);
-            playerVideo.src = playerUrl;
+            showMedia(replay, playerUrl);
             playerTitle.textContent = formatDateTime(replay.createdAt);
             setVisible(shareButton, canShareFile(toFile(replay, blob)));
             player.toggleAttribute("stretch", narrowScreen.matches);
@@ -297,13 +536,14 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Libera o player: pausa, limpa a fonte e revoga a URL.
+     * Libera o player: pausa, limpa as fontes e revoga a URL.
      * @returns {void}
      */
     function releasePlayer() {
         playerVideo.pause();
         playerVideo.removeAttribute("src");
         playerVideo.load();
+        playerImage.removeAttribute("src");
         revokePlayerUrl();
         selected = null;
         selectedBlob = null;
@@ -314,6 +554,15 @@ export function createReplaysView(ctx) {
      */
     function closePlayer() {
         player.removeAttribute("open");
+    }
+
+    /**
+     * @returns {void}
+     */
+    function openSingleDelete() {
+        const photo = selected?.kind === "photo";
+        deleteDialog.dialog.setAttribute("header-text", photo ? t("replays.deleteConfirm.photoTitle") : t("replays.deleteConfirm.title"));
+        deleteDialog.dialog.setAttribute("open", "");
     }
 
     /**
@@ -341,6 +590,7 @@ export function createReplaysView(ctx) {
     }
 
     /**
+     * Exclui o item aberto no player (vídeo ou foto), com a mensagem certa para cada tipo.
      * @returns {Promise<void>}
      */
     async function confirmDelete() {
@@ -348,13 +598,70 @@ export function createReplaysView(ctx) {
             return;
         }
         const replayId = selected.id;
-        confirmDialog.removeAttribute("open");
+        const photo = selected.kind === "photo";
+        deleteDialog.dialog.removeAttribute("open");
         closePlayer();
         try {
             await deleteReplay(replayId);
-            ctx.showToast(t("replays.deleted"));
+            ctx.showToast(photo ? t("replays.photoDeleted") : t("replays.deleted"));
         } catch {
-            ctx.showToast(t("replays.deleteError"));
+            ctx.showToast(photo ? t("replays.photoDeleteError") : t("replays.deleteError"));
+        }
+        await refresh();
+    }
+
+    /**
+     * Compartilha os arquivos já preparados. Não há await antes de shareFiles, para manter o gesto do usuário.
+     * @returns {Promise<void>}
+     */
+    async function shareAll() {
+        const files = readyFiles ?? [];
+        if (!canShareFiles(files)) {
+            ctx.showToast(t("replays.shareAllError"));
+            return;
+        }
+        try {
+            await shareFiles(files);
+        } catch {
+            ctx.showToast(t("replays.shareAllError"));
+        }
+    }
+
+    /**
+     * Gera um zip com os itens da lista filtrada e baixa.
+     * @returns {Promise<void>}
+     */
+    async function downloadAll() {
+        ctx.showToast(t("replays.preparingArchive"));
+        try {
+            const archive = await buildReplaysArchive(currentReplays);
+            downloadBlob(archive, buildArchiveFileName(Date.now()));
+        } catch (error) {
+            ctx.showToast(archiveErrorText(error));
+        }
+    }
+
+    /**
+     * Abre a confirmação com título e texto conforme o filtro e a quantidade.
+     * @returns {void}
+     */
+    function openDeleteAll() {
+        const count = currentReplays.length;
+        deleteAllDialog.dialog.setAttribute("header-text", t(DELETE_ALL_TITLE_KEYS[filter]));
+        deleteAllDialog.text.textContent = count === 1 ? t("replays.deleteAll.textOne") : t("replays.deleteAll.text", count);
+        deleteAllDialog.dialog.setAttribute("open", "");
+    }
+
+    /**
+     * Exclui só os itens visíveis (lista filtrada).
+     * @returns {Promise<void>}
+     */
+    async function confirmDeleteAll() {
+        try {
+            await deleteReplays(currentReplays.map((replay) => replay.id));
+            ctx.showToast(t("replays.deletedAll"));
+        } catch {
+            ctx.showToast(t("replays.deleteAllError"));
         }
         await refresh();
     }
@@ -365,12 +672,21 @@ export function createReplaysView(ctx) {
     playerVideo.addEventListener("loadedmetadata", seekToPlaybackStart);
     shareButton.addEventListener("click", () => void share());
     downloadButton.addEventListener("click", download);
-    deleteButton.addEventListener("click", () => confirmDialog.setAttribute("open", ""));
+    deleteButton.addEventListener("click", openSingleDelete);
     closeButton.addEventListener("click", closePlayer);
-    cancelDeleteButton.addEventListener("click", () => confirmDialog.removeAttribute("open"));
-    confirmDeleteButton.addEventListener("click", () => void confirmDelete());
+    deleteDialog.cancelButton.addEventListener("click", () => deleteDialog.dialog.removeAttribute("open"));
+    deleteDialog.confirmButton.addEventListener("click", () => void confirmDelete());
     player.addEventListener("close", releasePlayer);
+    batch.shareAllButton.addEventListener("click", () => void runBatch(shareAll));
+    batch.downloadAllButton.addEventListener("click", () => void runBatch(downloadAll));
+    batch.deleteAllButton.addEventListener("click", openDeleteAll);
+    deleteAllDialog.cancelButton.addEventListener("click", () => deleteAllDialog.dialog.removeAttribute("open"));
+    deleteAllDialog.confirmButton.addEventListener("click", () => {
+        deleteAllDialog.dialog.removeAttribute("open");
+        void runBatch(confirmDeleteAll);
+    });
     ctx.events.addEventListener("replay-saved", () => void refresh());
+    setVisible(batch.shareAllButton, canShareAll);
 
     return {
         element: root,
