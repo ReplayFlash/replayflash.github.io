@@ -1,3 +1,86 @@
+/* Tokens do app (paleta da logo, public/icon.svg). Light/dark vêm de html[data-theme]. */
+
+html[data-theme="dark"] {
+    color-scheme: dark;
+    --rf-bg: #0e1216;
+    --rf-surface: #171d23;
+    --rf-surface-2: #212931;
+    --rf-border: rgba(255, 255, 255, 0.08);
+    --rf-text: #f4f6f8;
+    --rf-text-muted: #9aa6b2;
+    --rf-yellow-text: #f5b400;
+    --rf-focus: var(--rf-yellow);
+}
+
+html[data-theme="light"] {
+    color-scheme: light;
+    --rf-bg: #f5f6f8;
+    --rf-surface: #ffffff;
+    --rf-surface-2: #eef1f4;
+    --rf-border: rgba(0, 0, 0, 0.08);
+    --rf-text: #12171c;
+    --rf-text-muted: #5b6670;
+    --rf-yellow-text: #8a6100;
+    --rf-focus: #b07800;
+}
+
+html[data-theme] {
+    --rf-red: #d32f2f;
+    --rf-red-strong: #b71c1c;
+    --rf-yellow: #f5b400;
+    --rf-on-yellow: #12171c;
+}
+
+/* Tema do UI5 sem azul: vermelho para ação principal, amarelo para seleção, foco e progresso. */
+
+html[data-theme] {
+    --sapFontFamily: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sapBackgroundColor: var(--rf-bg);
+    --sapShellColor: var(--rf-bg);
+    --sapTextColor: var(--rf-text);
+    --sapTitleColor: var(--rf-text);
+    --sapContent_LabelColor: var(--rf-text-muted);
+    --sapGroup_ContentBackground: var(--rf-surface);
+    --sapGroup_ContentBorderColor: var(--rf-border);
+    --sapList_Background: var(--rf-surface);
+    --sapList_BorderColor: var(--rf-border);
+    --sapTile_Background: var(--rf-surface);
+    --sapField_Background: var(--rf-surface-2);
+    --sapField_BorderColor: var(--rf-border);
+    --sapBrandColor: var(--rf-red);
+    --sapHighlightColor: var(--rf-yellow);
+    --sapSelectedColor: var(--rf-yellow);
+    --sapActiveColor: var(--rf-red-strong);
+    --sapLinkColor: var(--rf-yellow-text);
+    --sapContent_FocusColor: var(--rf-focus);
+    --sapField_Focus_BorderColor: var(--rf-focus);
+    --sapField_Hover_BorderColor: var(--rf-text-muted);
+    --sapContent_Selected_Background: var(--rf-surface-2);
+    --sapList_SelectionBackgroundColor: var(--rf-surface-2);
+    --sapProgress_Value_Background: var(--rf-yellow);
+    --sapButton_BorderCornerRadius: 12px;
+    --sapButton_TextColor: var(--rf-text);
+    --sapButton_Lite_TextColor: var(--rf-text);
+    --sapButton_Hover_Background: var(--rf-surface-2);
+    --sapButton_Emphasized_Background: var(--rf-red);
+    --sapButton_Emphasized_BorderColor: var(--rf-red);
+    --sapButton_Emphasized_Hover_Background: var(--rf-red-strong);
+    --sapButton_Emphasized_Hover_BorderColor: var(--rf-red-strong);
+    --sapButton_Emphasized_Active_Background: var(--rf-red-strong);
+    --sapButton_Emphasized_TextColor: #ffffff;
+    --sapButton_Selected_Background: var(--rf-yellow);
+    --sapButton_Selected_BorderColor: var(--rf-yellow);
+    --sapButton_Selected_TextColor: var(--rf-on-yellow);
+    --sapButton_Reject_Background: var(--rf-red);
+    --sapButton_Reject_BorderColor: var(--rf-red);
+    --sapButton_Reject_Hover_Background: var(--rf-red-strong);
+    --sapButton_Reject_TextColor: #ffffff;
+    --sapButton_Track_Selected_Background: var(--rf-yellow);
+    --sapButton_Track_Selected_BorderColor: var(--rf-yellow);
+    --sapButton_Handle_Selected_Background: var(--rf-on-yellow);
+    --sapButton_Handle_Selected_BorderColor: var(--rf-on-yellow);
+}
+
 :root {
     color-scheme: dark;
 }
@@ -11,9 +94,9 @@ body {
 
 body {
     height: 100dvh;
-    background: var(--sapBackgroundColor, #12171c);
-    color: var(--sapTextColor, #ffffff);
-    font-family: var(--sapFontFamily, system-ui, sans-serif);
+    background: var(--rf-bg);
+    color: var(--rf-text);
+    font-family: var(--sapFontFamily);
 }
 
 #app {
@@ -28,7 +111,15 @@ body {
 
 ui5-toast {
     pointer-events: none;
+    --_ui5_toast_background: var(--rf-surface-2);
+    --sapContent_ContrastTextColor: var(--rf-text);
 }
+
+ui5-button {
+    height: 44px;
+}
+
+/* Topo, navegação inferior e estrutura */
 
 .app-shell {
     display: flex;
@@ -36,18 +127,92 @@ ui5-toast {
     height: 100dvh;
 }
 
-.app-nav-bar {
-    display: flex;
-    justify-content: center;
-    padding: 0.5rem;
+.app-header {
+    box-sizing: border-box;
     flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: calc(56px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 16px 0;
+    background: var(--rf-bg);
+}
+
+.brand-logo {
+    width: 32px;
+    height: 32px;
+}
+
+.brand-name {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.brand-accent {
+    color: var(--rf-yellow-text);
+}
+
+.app-tabbar {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--rf-surface);
+    border-top: 1px solid var(--rf-border);
+}
+
+.app-tab {
+    position: relative;
+    min-height: 64px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--rf-text-muted);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 150ms ease;
+}
+
+.app-tab ui5-icon {
+    width: 24px;
+    height: 24px;
+    color: inherit;
+}
+
+.app-tab[aria-current="page"] {
+    color: var(--rf-yellow-text);
+}
+
+.app-tab[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 25%;
+    right: 25%;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--rf-focus);
+}
+
+.app-tab:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: -4px;
 }
 
 .app-content {
+    position: relative;
     display: flex;
     flex: 1;
     min-height: 0;
-    overflow: auto;
+    overflow: hidden;
 }
 
 .view {
@@ -56,6 +221,15 @@ ui5-toast {
     min-height: 0;
     display: flex;
     flex-direction: column;
+}
+
+/* A câmera sai de cena sem display:none, para o <video> manter o tamanho */
+
+.view-offstage {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
 }
 
 /* Tela da câmera */
@@ -98,20 +272,52 @@ ui5-toast {
 
 .camera-badge {
     position: absolute;
-    top: calc(0.75rem + env(safe-area-inset-top));
-    left: 0.75rem;
-    padding: 0.25rem 0.6rem;
+    top: calc(12px + env(safe-area-inset-top));
+    left: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
     border-radius: 999px;
     background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(8px);
     font-size: 0.85rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+}
+
+.live-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--rf-red);
+    animation: live-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+    50% {
+        opacity: 0.35;
+    }
 }
 
 .camera-toolbar {
     position: absolute;
-    top: calc(0.5rem + env(safe-area-inset-top));
-    right: 0.5rem;
+    top: calc(8px + env(safe-area-inset-top));
+    right: 8px;
+    z-index: 2;
     display: flex;
-    gap: 0.25rem;
+    gap: 8px;
+}
+
+.camera-tool {
+    width: 44px;
+    height: 44px;
+    --sapButton_BorderCornerRadius: 22px;
+    --sapButton_TextColor: #ffffff;
+    background: rgba(0, 0, 0, 0.55);
+    border-radius: 50%;
+    font-size: 20px;
 }
 
 .camera-start-panel {
@@ -120,52 +326,124 @@ ui5-toast {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 1rem;
-    max-width: 90%;
-    padding: 1.5rem;
+    gap: 12px;
+    max-width: min(90%, 360px);
+    padding: 24px;
     text-align: center;
+}
+
+.start-logo {
+    width: 96px;
+    height: 96px;
+    margin-bottom: 8px;
+}
+
+.start-title {
+    margin: 0;
+    font-size: 1.4rem;
+    font-weight: 700;
+}
+
+.start-text {
+    margin: 0;
+    color: var(--rf-text-muted);
+    line-height: 1.4;
 }
 
 .camera-start-panel ui5-message-strip {
     width: 100%;
 }
 
+.start-button {
+    width: min(100%, 320px);
+    height: 56px;
+    margin-top: 8px;
+    --sapButton_BorderCornerRadius: 16px;
+    font-size: 1.05rem;
+}
+
+/* Botão REPLAY: anel = buffer preenchido (--fill, em %), núcleo vermelho com ícone */
+
 .replay-button {
     position: absolute;
-    bottom: calc(1.25rem + env(safe-area-inset-bottom));
+    bottom: 24px;
     left: 50%;
-    transform: translateX(-50%);
     z-index: 2;
-    width: 88px;
-    height: 88px;
+    width: 96px;
+    height: 96px;
+    padding: 0;
     border: none;
     border-radius: 50%;
+    background: transparent;
+    color: #ffffff;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    transform: translateX(-50%);
+    cursor: pointer;
+    transition: transform 150ms ease, opacity 150ms ease;
+}
+
+.replay-button::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(var(--rf-yellow) calc(var(--fill, 0) * 1%), rgba(255, 255, 255, 0.2) 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 6px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 6px));
+}
+
+.replay-button:active:not(:disabled) {
+    transform: translateX(-50%) scale(0.94);
+}
+
+.replay-button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.replay-button.is-capturing {
+    opacity: 1;
+}
+
+.replay-button.is-capturing::before {
+    animation: ring-spin 1s linear infinite;
+}
+
+@keyframes ring-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.replay-core {
+    position: absolute;
+    inset: 6px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.1rem;
-    background: #e53935;
-    color: #ffffff;
-    font-size: 2rem;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-    cursor: pointer;
+    gap: 2px;
+    border-radius: 50%;
+    background: var(--rf-red);
 }
 
-.replay-button:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-.replay-button ui5-icon {
+.replay-icon {
     width: 40px;
     height: 40px;
 }
 
+.replay-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    line-height: 1;
+}
+
 .replay-countdown {
-    font-size: 1.1rem;
+    font-size: 2.25rem;
     font-weight: 700;
     line-height: 1;
+    font-variant-numeric: tabular-nums;
 }
 
 .camera-stage.flash::after {
@@ -174,8 +452,9 @@ ui5-toast {
     inset: 0;
     z-index: 3;
     background: #ffffff;
+    box-shadow: inset 0 0 0 4px var(--rf-red);
     pointer-events: none;
-    animation: camera-flash 350ms ease-out forwards;
+    animation: camera-flash 120ms ease-out forwards;
 }
 
 @keyframes camera-flash {
@@ -187,75 +466,440 @@ ui5-toast {
     }
 }
 
-/* Replays */
+/* Telas de conteúdo: replays e ajustes */
 
 .replays-view,
 .settings-view {
-    padding: 0.75rem;
+    box-sizing: border-box;
+    padding: 16px;
     overflow: auto;
 }
 
-.replays-storage {
+.view-title {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 800;
+}
+
+.view-subtitle {
+    margin: 4px 0 0;
+    color: var(--rf-text-muted);
+    font-size: 0.95rem;
+}
+
+.storage-bar {
+    height: 4px;
+    margin-top: 12px;
+    border-radius: 2px;
+    background: var(--rf-surface-2);
+    overflow: hidden;
+}
+
+.storage-fill {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: var(--rf-yellow);
+    transition: width 150ms ease;
+}
+
+.replay-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin-top: 16px;
+}
+
+@media (min-width: 481px) {
+    .replay-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 901px) {
+    .replay-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.replay-card {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    margin-bottom: 0.75rem;
+    padding: 0;
+    border: none;
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--rf-surface);
+    color: var(--rf-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: transform 150ms ease, background 150ms ease;
 }
 
-.replay-item-content {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
+.replay-card:active {
+    transform: scale(0.98);
 }
 
-.replay-thumb {
+.replay-card:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+.card-media {
+    position: relative;
+    display: block;
     flex: none;
-    width: 96px;
-    height: 54px;
-    object-fit: cover;
-    border-radius: 4px;
+    min-height: 0;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
     background: #000;
 }
 
-.replay-item-details {
+.card-thumb {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.card-thumb-empty {
+    background: var(--rf-surface-2);
+}
+
+.card-play {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 52px;
+    height: 52px;
     display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.45);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+.card-play ui5-icon {
+    width: 28px;
+    height: 28px;
+    color: #ffffff;
+}
+
+.card-duration {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #ffffff;
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.card-date {
+    padding: 12px 14px 0;
+    font-weight: 600;
+}
+
+.card-meta {
+    padding: 2px 14px 14px;
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+}
+
+.replays-empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 32px 16px;
+    text-align: center;
+}
+
+.empty-icon {
+    width: 72px;
+    height: 72px;
+    color: var(--rf-text-muted);
+}
+
+.empty-title {
+    margin: 0;
+    font-size: 1.25rem;
+}
+
+.empty-text {
+    margin: 0;
+    max-width: 320px;
+    color: var(--rf-text-muted);
+    line-height: 1.4;
+}
+
+.empty-action {
+    margin-top: 8px;
+}
+
+/* Player e confirmações */
+
+.player-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    width: 100%;
+}
+
+.player-title {
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.player-close {
+    flex: none;
+    width: 44px;
+    height: 44px;
+}
+
+/* Layout em coluna dentro do diálogo: cabeçalho, vídeo (cresce) e barra de ações (sem footer do Dialog) */
+
+.replay-dialog::part(content) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.replay-player {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: #000;
+}
+
+.replay-player video {
+    display: block;
+    width: 100%;
+    max-height: 70dvh;
+    min-height: 0;
+    object-fit: contain;
+    background: #000;
+}
+
+.replay-dialog[stretch] .replay-player video {
+    flex: 1 1 auto;
+    max-height: 100%;
+}
+
+.player-actions {
+    flex: none;
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+}
+
+.player-action {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 52px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 8px;
+    border: 1px solid var(--rf-border);
+    border-radius: 12px;
+    background: var(--rf-surface-2);
+    color: var(--rf-text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 150ms ease, background 150ms ease;
+}
+
+.player-action ui5-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    color: inherit;
+}
+
+.action-label {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.player-action:active {
+    transform: scale(0.97);
+}
+
+.player-action:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+.player-action--danger {
+    background: var(--rf-red);
+    border-color: var(--rf-red);
+    color: #ffffff;
+}
+
+.player-action--danger:active {
+    background: var(--rf-red-strong);
+}
+
+@media (max-width: 359px) {
+    .player-action .action-label {
+        display: none;
+    }
+}
+
+.dialog-footer {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px;
+}
+
+.confirm-text {
+    margin: 0;
+}
+
+/* Ajustes em cards */
+
+.settings-view {
+    gap: 16px;
+}
+
+.settings-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 16px;
+    border-radius: 16px;
+    background: var(--rf-surface);
+}
+
+.card-title {
+    margin: 0 0 8px;
+    color: var(--rf-text-muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.setting-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 56px;
+    padding: 8px 0;
+    border-top: 1px solid var(--rf-border);
+}
+
+.card-title + .setting-row {
+    border-top: none;
+}
+
+.setting-text {
+    display: flex;
+    flex: 1 1 200px;
     flex-direction: column;
     min-width: 0;
 }
 
-.replay-item-title {
+.setting-label {
     font-weight: 600;
 }
 
-.replay-item-meta {
+.setting-help,
+.card-note {
+    color: var(--rf-text-muted);
     font-size: 0.85rem;
-    opacity: 0.75;
+    line-height: 1.35;
 }
 
-.replay-dialog video {
-    width: 100%;
-    max-height: 70dvh;
-    background: #000;
+.card-note {
+    margin: 4px 0 8px;
 }
 
-.replay-dialog-footer {
+.setting-control {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    padding: 0.5rem;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
 }
 
-/* Configurações */
+.setting-control ui5-select {
+    min-width: 160px;
+}
+
+.trigger-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--rf-border);
+}
 
 .trigger-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem;
-    margin-bottom: 0.5rem;
+    gap: 6px;
+}
+
+.chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--rf-surface-2);
+    color: var(--rf-text);
+    font-size: 0.85rem;
+}
+
+.chip-empty {
+    color: var(--rf-text-muted);
+}
+
+.button-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .live-dot,
+    .replay-button.is-capturing::before {
+        animation: none;
+    }
+
+    .app-tab,
+    .replay-card,
+    .replay-button,
+    .player-action,
+    .storage-fill {
+        transition: none;
+    }
+
     .camera-stage.flash::after {
         animation: none;
         opacity: 0;

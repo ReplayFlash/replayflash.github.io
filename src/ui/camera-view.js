@@ -1,9 +1,8 @@
 // @ts-check
 
 import "@ui5/webcomponents/dist/Button.js";
-import "@ui5/webcomponents/dist/MessageStrip.js";
-import "@ui5/webcomponents/dist/Text.js";
 import "@ui5/webcomponents/dist/Icon.js";
+import "@ui5/webcomponents/dist/MessageStrip.js";
 import "@ui5/webcomponents-icons/dist/camera.js";
 import "@ui5/webcomponents-icons/dist/history.js";
 import "@ui5/webcomponents-icons/dist/switch-views.js";
@@ -22,6 +21,14 @@ import { emit, h, setVisible } from "./dom.js";
 /** @typedef {import("../core/buffer/types.js").ReplayBuffer} ReplayBuffer */
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
+/**
+ * @typedef {{
+ *   root: HTMLElement, stage: HTMLElement, video: HTMLVideoElement, badge: HTMLElement, badgeText: HTMLElement,
+ *   toolbar: HTMLElement, switchButton: HTMLElement, fullscreenButton: HTMLElement, stopButton: HTMLElement,
+ *   startPanel: HTMLElement, errorStrip: HTMLElement, startButton: HTMLElement,
+ *   replayButton: HTMLButtonElement, replayIcon: HTMLElement, replayLabel: HTMLElement, countdown: HTMLElement
+ * }} CameraLayout
+ */
 
 const BUFFER_TICK_MS = 500;
 const COUNTDOWN_TICK_MS = 200;
@@ -41,51 +48,88 @@ function hasLaunchChange(launched, current) {
 }
 
 /**
- * Monta os elementos da tela da câmera; a lógica fica em createCameraView.
- * @returns {{
- *   root: HTMLElement, stage: HTMLElement, video: HTMLVideoElement, badge: HTMLElement,
- *   toolbar: HTMLElement, switchButton: HTMLElement, fullscreenButton: HTMLElement, stopButton: HTMLElement,
- *   startPanel: HTMLElement, errorStrip: HTMLElement, startButton: HTMLElement,
- *   replayButton: HTMLButtonElement, countdown: HTMLElement
- * }}
+ * Chip "AO VIVO" com ponto pulsante e o tempo do buffer.
+ * @returns {{ badge: HTMLElement, badgeText: HTMLElement }}
  */
-function createLayout() {
-    const video = /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, muted: true, playsinline: true }));
-    const badge = h("span", { class: "camera-badge", "aria-live": "polite" });
-    const switchButton = h("ui5-button", { design: "Transparent", icon: "switch-views", tooltip: t("camera.switch") });
-    const fullscreenButton = h("ui5-button", { design: "Transparent", icon: "full-screen", tooltip: t("camera.fullscreen") });
-    const stopButton = h("ui5-button", { design: "Transparent", icon: "stop", tooltip: t("camera.stop") });
+function createBadge() {
+    const badgeText = h("span", {});
+    const badge = h("span", { class: "camera-badge" }, [h("span", { class: "live-dot" }), badgeText]);
+    return { badge, badgeText };
+}
+
+/**
+ * Botões redondos do topo à direita: trocar câmera, tela cheia e parar.
+ * @returns {{ toolbar: HTMLElement, switchButton: HTMLElement, fullscreenButton: HTMLElement, stopButton: HTMLElement }}
+ */
+function createToolbar() {
+    const switchButton = h("ui5-button", { design: "Transparent", icon: "switch-views", class: "camera-tool", tooltip: t("camera.switch") });
+    const fullscreenButton = h("ui5-button", { design: "Transparent", icon: "full-screen", class: "camera-tool", tooltip: t("camera.fullscreen") });
+    const stopButton = h("ui5-button", { design: "Transparent", icon: "stop", class: "camera-tool", tooltip: t("camera.stop") });
     const toolbar = h("div", { class: "camera-toolbar" }, [switchButton, fullscreenButton, stopButton]);
+    return { toolbar, switchButton, fullscreenButton, stopButton };
+}
+
+/**
+ * Botão REPLAY: o anel mostra o buffer já preenchido e a contagem substitui o ícone durante a captura.
+ * @returns {{ replayButton: HTMLButtonElement, replayIcon: HTMLElement, replayLabel: HTMLElement, countdown: HTMLElement }}
+ */
+function createReplayButton() {
+    const replayIcon = h("ui5-icon", { name: "history", class: "replay-icon" });
+    const replayLabel = h("span", { class: "replay-label" }, [t("camera.replayLabel")]);
     const countdown = h("span", { class: "replay-countdown", "aria-live": "polite" });
+    const core = h("span", { class: "replay-core" }, [replayIcon, replayLabel, countdown]);
     const replayButton = /** @type {HTMLButtonElement} */ (h("button", {
         class: "replay-button",
         type: "button",
         "aria-label": t("camera.replay")
-    }, [h("ui5-icon", { name: "history" }), countdown]));
+    }, [core]));
+    return { replayButton, replayIcon, replayLabel, countdown };
+}
+
+/**
+ * Estado parado: logo, título, texto curto, erro (se houver) e o botão para ligar a câmera.
+ * @returns {{ startPanel: HTMLElement, errorStrip: HTMLElement, startButton: HTMLElement }}
+ */
+function createStartPanel() {
     const errorStrip = h("ui5-message-strip", { design: "Negative" });
-    const startButton = h("ui5-button", { design: "Emphasized", icon: "camera" }, [t("camera.start")]);
+    const startButton = h("ui5-button", { design: "Emphasized", icon: "camera", class: "start-button" }, [t("camera.start")]);
     const startPanel = h("div", { class: "camera-start-panel" }, [
+        h("img", { class: "start-logo", src: "./icon.svg", alt: "" }),
+        h("h2", { class: "start-title" }, [t("camera.idleTitle")]),
+        h("p", { class: "start-text" }, [t("camera.idle")]),
         errorStrip,
-        h("ui5-text", {}, [t("camera.idle")]),
         startButton
     ]);
+    return { startPanel, errorStrip, startButton };
+}
+
+/**
+ * Monta os elementos da tela da câmera; a lógica fica em createCameraView.
+ * @returns {CameraLayout}
+ */
+function createLayout() {
+    const video = /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, muted: true, playsinline: true }));
+    const { badge, badgeText } = createBadge();
+    const { toolbar, switchButton, fullscreenButton, stopButton } = createToolbar();
+    const { replayButton, replayIcon, replayLabel, countdown } = createReplayButton();
+    const { startPanel, errorStrip, startButton } = createStartPanel();
     const stage = h("div", { class: "camera-stage" }, [video, badge, toolbar, startPanel, replayButton]);
     stage.addEventListener("animationend", () => stage.classList.remove("flash"));
     const root = h("section", { class: "view camera-view" }, [stage]);
     return {
-        root, stage, video, badge, toolbar, switchButton, fullscreenButton, stopButton,
-        startPanel, errorStrip, startButton, replayButton, countdown
+        root, stage, video, badge, badgeText, toolbar, switchButton, fullscreenButton, stopButton,
+        startPanel, errorStrip, startButton, replayButton, replayIcon, replayLabel, countdown
     };
 }
 
 /**
  * Mensagem de sucesso; avisa quando o usuário quer áudio mas o clipe saiu sem ele.
  * @param {Settings} settings
- * @param {{ durationMs: number, hasAudio: boolean }} clip
+ * @param {{ durationMs: number, targetDurationMs: number, hasAudio: boolean }} clip
  * @returns {string}
  */
 function savedMessage(settings, clip) {
-    const seconds = Math.round(clip.durationMs / 1000);
+    const seconds = Math.round(Math.min(clip.durationMs, clip.targetDurationMs) / 1000);
     return settings.audioEnabled && !clip.hasAudio ? t("camera.savedNoAudio", seconds) : t("camera.saved", seconds);
 }
 
@@ -96,6 +140,16 @@ function savedMessage(settings, clip) {
 function describeError(error) {
     const code = error instanceof CameraError ? error.code : "unknown";
     return t(`camera.error.${code}`);
+}
+
+/**
+ * Porcentagem (0 a 100) do buffer já preenchido em relação ao pedido.
+ * @param {number} bufferedMs
+ * @param {number} targetMs
+ * @returns {number}
+ */
+function bufferFillPercent(bufferedMs, targetMs) {
+    return Math.round(Math.min(1, bufferedMs / targetMs) * 100);
 }
 
 /**
@@ -157,6 +211,17 @@ export function createCameraView(ctx) {
     }
 
     /**
+     * Estado do botão REPLAY durante a captura: some o ícone, aparece a contagem e o anel gira.
+     * @returns {void}
+     */
+    function renderCapturing() {
+        layout.replayButton.classList.toggle("is-capturing", state.capturing);
+        setVisible(layout.replayIcon, !state.capturing);
+        setVisible(layout.replayLabel, !state.capturing);
+        setVisible(layout.countdown, state.capturing);
+    }
+
+    /**
      * @returns {void}
      */
     function render() {
@@ -169,21 +234,24 @@ export function createCameraView(ctx) {
         setVisible(layout.toolbar, state.running);
         setVisible(layout.replayButton, state.running);
         layout.replayButton.disabled = !state.running || state.capturing;
-        setVisible(layout.countdown, state.capturing);
+        renderCapturing();
         renderFullscreenButton();
         notifyCameraState();
     }
 
     /**
+     * Atualiza o chip AO VIVO e o anel do botão REPLAY com o tamanho atual do buffer.
      * @returns {void}
      */
     function updateBadge() {
         if (!buffer) {
             return;
         }
-        const seconds = Math.round(buffer.getBufferedMs() / 1000);
-        const engine = buffer.kind === "webcodecs" ? t("camera.engine.webcodecs") : t("camera.engine.mediarecorder");
-        layout.badge.textContent = `${engine} · ${t("camera.buffer", seconds, ctx.getSettings().beforeSeconds)}`;
+        const { beforeSeconds } = ctx.getSettings();
+        const bufferedMs = buffer.getBufferedMs();
+        const seconds = Math.round(bufferedMs / 1000);
+        layout.badgeText.textContent = `${t("camera.live")} · ${t("camera.bufferStatus", seconds, beforeSeconds)}`;
+        layout.replayButton.style.setProperty("--fill", String(bufferFillPercent(bufferedMs, beforeSeconds * 1000)));
     }
 
     /**
@@ -409,6 +477,18 @@ export function createCameraView(ctx) {
         ctx.updateSettings({ facingMode: facingMode === "user" ? "environment" : "user" });
     }
 
+    /**
+     * Ao voltar de outra aba o Android recalcula mal o <video>: tocar de novo e reler o layout corrige.
+     * @returns {void}
+     */
+    function refreshPreview() {
+        if (!state.running) {
+            return;
+        }
+        void layout.video.play().catch(() => undefined);
+        void layout.video.getBoundingClientRect();
+    }
+
     layout.startButton.addEventListener("click", onStartClick);
     layout.stopButton.addEventListener("click", () => void serialize(stopCamera));
     layout.switchButton.addEventListener("click", switchFacingMode);
@@ -431,6 +511,7 @@ export function createCameraView(ctx) {
         element: layout.root,
         onShow() {
             render();
+            refreshPreview();
         },
         onHide() {
             if (isFullscreen(layout.stage)) {

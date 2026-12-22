@@ -1,8 +1,6 @@
 // @ts-check
 
-import "@ui5/webcomponents-fiori/dist/ShellBar.js";
-import "@ui5/webcomponents/dist/SegmentedButton.js";
-import "@ui5/webcomponents/dist/SegmentedButtonItem.js";
+import "@ui5/webcomponents/dist/Icon.js";
 import "@ui5/webcomponents/dist/Toast.js";
 import "@ui5/webcomponents-icons/dist/action-settings.js";
 import "@ui5/webcomponents-icons/dist/camera.js";
@@ -15,12 +13,15 @@ import { createCameraView } from "./camera-view.js";
 import { emit, h, setVisible } from "./dom.js";
 import { createReplaysView } from "./replays-view.js";
 import { createSettingsView } from "./settings-view.js";
+import { applyTheme } from "./theme.js";
 
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {import("./update-manager.js").UpdateManager} UpdateManager */
 /** @typedef {{ element: HTMLElement, onShow: () => void, onHide: () => void }} View */
+/** @typedef {{ route: string, icon: string, labelKey: string }} NavItem */
 
 const DEFAULT_ROUTE = "camera";
+/** @type {NavItem[]} */
 const NAV_ITEMS = [
     { route: "camera", icon: "camera", labelKey: "nav.camera" },
     { route: "replays", icon: "video", labelKey: "nav.replays" },
@@ -36,7 +37,54 @@ function routeFromHash() {
 }
 
 /**
- * Monta a aplicação dentro de root: barra superior, navegação, telas e toast.
+ * Topo com a logo e o nome do app.
+ * @returns {HTMLElement}
+ */
+function createHeader() {
+    const logo = h("img", { class: "brand-logo", src: "./icon.svg", alt: "" });
+    const name = h("span", { class: "brand-name" }, [
+        t("app.brandName"),
+        " ",
+        h("span", { class: "brand-accent" }, [t("app.brandAccent")])
+    ]);
+    return h("header", { class: "app-header" }, [logo, name]);
+}
+
+/**
+ * Aba da navegação inferior: ícone + rótulo, área de toque inteira.
+ * @param {NavItem} item
+ * @returns {HTMLButtonElement}
+ */
+function createTab(item) {
+    const tab = /** @type {HTMLButtonElement} */ (h("button", { class: "app-tab", type: "button" }, [
+        h("ui5-icon", { name: item.icon }),
+        h("span", { class: "app-tab-label" }, [t(item.labelKey)])
+    ]));
+    tab.dataset.route = item.route;
+    tab.addEventListener("click", () => {
+        window.location.hash = `/${item.route}`;
+    });
+    return tab;
+}
+
+/**
+ * A câmera nunca vira display:none (o <video> perde o tamanho ao voltar de outra aba no Android):
+ * ela só sai de cena e continua com o mesmo layout.
+ * @param {string} name
+ * @param {HTMLElement} element
+ * @param {boolean} active
+ * @returns {void}
+ */
+function showView(name, element, active) {
+    if (name === "camera") {
+        element.classList.toggle("view-offstage", !active);
+        return;
+    }
+    setVisible(element, active);
+}
+
+/**
+ * Monta a aplicação dentro de root: topo, telas, navegação inferior e toast.
  * @param {HTMLElement} root
  * @param {UpdateManager} updates
  * @returns {void}
@@ -44,7 +92,7 @@ function routeFromHash() {
 export function mountApp(root, updates) {
     const events = new EventTarget();
     let settings = loadSettings();
-    const toast = h("ui5-toast", { placement: "MiddleCenter", duration: 2500 });
+    const toast = h("ui5-toast", { placement: "TopCenter", duration: 2500 });
     events.addEventListener("camera-state", (event) => {
         updates.setCameraBusy(/** @type {CustomEvent<{ running: boolean }>} */ (event).detail.running);
     });
@@ -71,6 +119,7 @@ export function mountApp(root, updates) {
             settings = saveSettings({ ...settings, ...patch });
             if (patch.theme) {
                 void setTheme(settings.theme);
+                applyTheme(settings.theme);
             }
             emit(events, "settings-changed", settings);
             triggers.updateSettings(settings);
@@ -94,19 +143,8 @@ export function mountApp(root, updates) {
         }
     }
 
-    const navigation = h("ui5-segmented-button", { class: "app-nav" });
-    for (const item of NAV_ITEMS) {
-        const navItem = h("ui5-segmented-button-item", { icon: item.icon }, [t(item.labelKey)]);
-        navItem.dataset.route = item.route;
-        navigation.append(navItem);
-    }
-    navigation.addEventListener("selection-change", (event) => {
-        const { selectedItems } = /** @type {CustomEvent<{ selectedItems: HTMLElement[] }>} */ (event).detail;
-        const route = selectedItems[0]?.dataset.route;
-        if (route) {
-            window.location.hash = `/${route}`;
-        }
-    });
+    const tabs = NAV_ITEMS.map(createTab);
+    const tabbar = h("nav", { class: "app-tabbar", "aria-label": t("nav.label") }, tabs);
 
     let currentRoute = "";
     /**
@@ -114,8 +152,12 @@ export function mountApp(root, updates) {
      * @returns {void}
      */
     function syncNavigation(route) {
-        for (const item of navigation.querySelectorAll("ui5-segmented-button-item")) {
-            item.toggleAttribute("selected", /** @type {HTMLElement} */ (item).dataset.route === route);
+        for (const tab of tabs) {
+            if (tab.dataset.route === route) {
+                tab.setAttribute("aria-current", "page");
+            } else {
+                tab.removeAttribute("aria-current");
+            }
         }
     }
 
@@ -132,19 +174,14 @@ export function mountApp(root, updates) {
         currentRoute = route;
         for (const [name, view] of Object.entries(views)) {
             if (view) {
-                setVisible(view.element, name === route);
+                showView(name, view.element, name === route);
             }
         }
         views[route]?.onShow();
         syncNavigation(route);
     }
 
-    const shell = h("div", { class: "app-shell" }, [
-        h("ui5-shellbar", { "primary-title": t("app.title") }),
-        h("nav", { class: "app-nav-bar" }, [navigation]),
-        content,
-        toast
-    ]);
+    const shell = h("div", { class: "app-shell" }, [createHeader(), content, tabbar, toast]);
     root.append(shell);
     window.addEventListener("hashchange", showRoute);
     showRoute();

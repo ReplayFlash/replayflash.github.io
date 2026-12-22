@@ -65,19 +65,6 @@ async function shouldUseWebCodecs(stream, engine) {
 }
 
 /**
- * Escolhe o motor e devolve o buffer sem iniciá-lo.
- * @param {MediaStream} stream
- * @param {BufferOptions & { engine: "auto" | "mediarecorder" }} options
- * @returns {Promise<ReplayBuffer>}
- */
-export async function createReplayBuffer(stream, options) {
-    if (await shouldUseWebCodecs(stream, options.engine)) {
-        return new WebCodecsReplayBuffer(stream, options);
-    }
-    return new RecorderReplayBuffer(stream, options);
-}
-
-/**
  * Escolhe o motor e já inicia o buffer; se WebCodecs falhar ao iniciar, cai para MediaRecorder.
  * @param {MediaStream} stream
  * @param {BufferOptions & { engine: "auto" | "mediarecorder" }} options

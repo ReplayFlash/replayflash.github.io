@@ -2,28 +2,140 @@
 
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Dialog.js";
-import "@ui5/webcomponents/dist/List.js";
-import "@ui5/webcomponents/dist/ListItemCustom.js";
-import "@ui5/webcomponents/dist/ProgressIndicator.js";
-import "@ui5/webcomponents/dist/Text.js";
-import "@ui5/webcomponents-fiori/dist/IllustratedMessage.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/NoData.js";
-import "@ui5/webcomponents-icons/dist/download.js";
-import "@ui5/webcomponents-icons/dist/share.js";
+import "@ui5/webcomponents/dist/Icon.js";
+import "@ui5/webcomponents-icons/dist/camera.js";
+import "@ui5/webcomponents-icons/dist/decline.js";
 import "@ui5/webcomponents-icons/dist/delete.js";
+import "@ui5/webcomponents-icons/dist/download.js";
+import "@ui5/webcomponents-icons/dist/play.js";
+import "@ui5/webcomponents-icons/dist/share.js";
+import "@ui5/webcomponents-icons/dist/video.js";
 import { canShareFile, buildReplayFileName, downloadBlob, shareFile } from "../core/share.js";
-import { deleteReplay, getReplayBlob, getStorageEstimate, listReplays } from "../core/replay-store.js";
+import { deleteReplay, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays } from "../core/replay-store.js";
 import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration } from "./format.js";
 import { h, setVisible } from "./dom.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
+/** @typedef {{ usage: number, quota: number } | null} StorageEstimate */
 
 const NARROW_SCREEN_QUERY = "(max-width: 600px)";
 
 /**
- * Tela de replays: lista, reprodução em diálogo, compartilhar, baixar e excluir.
+ * Duração exibida: nunca mais que o pedido, mesmo que o trecho gravado tenha passado um pouco.
+ * @param {ReplaySummary} replay
+ * @returns {number}
+ */
+function shownDurationMs(replay) {
+    return Math.min(replay.durationMs, replay.targetDurationMs);
+}
+
+/**
+ * @param {number} count
+ * @returns {string}
+ */
+function countText(count) {
+    return count === 1 ? t("replays.count.one") : t("replays.count.many", count);
+}
+
+/**
+ * Título, resumo e barra fina de armazenamento.
+ * @returns {{ header: HTMLElement, summary: HTMLElement, storageBar: HTMLElement, storageFill: HTMLElement }}
+ */
+function createHeader() {
+    const summary = h("p", { class: "view-subtitle" });
+    const storageFill = h("span", { class: "storage-fill" });
+    const storageBar = h("div", {
+        class: "storage-bar",
+        role: "progressbar",
+        "aria-label": t("replays.storageLabel"),
+        "aria-valuemin": 0,
+        "aria-valuemax": 100
+    }, [storageFill]);
+    const header = h("header", { class: "replays-header" }, [
+        h("h1", { class: "view-title" }, [t("replays.title")]),
+        summary,
+        storageBar
+    ]);
+    return { header, summary, storageBar, storageFill };
+}
+
+/**
+ * Estado vazio: ícone, texto e atalho para a câmera.
+ * @returns {{ empty: HTMLElement, emptyAction: HTMLElement }}
+ */
+function createEmptyState() {
+    const emptyAction = h("ui5-button", { design: "Emphasized", icon: "camera", class: "empty-action" }, [t("replays.empty.action")]);
+    const empty = h("div", { class: "replays-empty" }, [
+        h("ui5-icon", { name: "video", class: "empty-icon" }),
+        h("h2", { class: "empty-title" }, [t("replays.empty.title")]),
+        h("p", { class: "empty-text" }, [t("replays.empty.subtitle")]),
+        emptyAction
+    ]);
+    return { empty, emptyAction };
+}
+
+/**
+ * Ação do player: botão nativo com ícone e rótulo; em telas muito estreitas só o ícone aparece (title e aria-label continuam).
+ * @param {string} icon
+ * @param {string} labelKey
+ * @param {boolean} [danger]
+ * @returns {HTMLElement}
+ */
+function playerAction(icon, labelKey, danger = false) {
+    const label = t(labelKey);
+    return h("button", {
+        type: "button",
+        class: danger ? "player-action player-action--danger" : "player-action",
+        "aria-label": label,
+        title: label
+    }, [h("ui5-icon", { name: icon }), h("span", { class: "action-label" }, [label])]);
+}
+
+/**
+ * Diálogo de reprodução: X no topo e ações grandes embaixo.
+ * @returns {{
+ *   player: HTMLElement, playerVideo: HTMLVideoElement, playerTitle: HTMLElement, closeButton: HTMLElement,
+ *   shareButton: HTMLElement, downloadButton: HTMLElement, deleteButton: HTMLElement
+ * }}
+ */
+function createPlayer() {
+    const playerVideo = /** @type {HTMLVideoElement} */ (h("video", { controls: true, playsinline: true, autoplay: true }));
+    const playerTitle = h("span", { class: "player-title" });
+    const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", class: "player-close", tooltip: t("replays.close") });
+    const header = h("div", { slot: "header", class: "player-header" }, [playerTitle, closeButton]);
+    const shareButton = playerAction("share", "replays.share");
+    const downloadButton = playerAction("download", "replays.download");
+    const deleteButton = playerAction("delete", "replays.delete", true);
+    const actions = h("div", { class: "player-actions" }, [shareButton, downloadButton, deleteButton]);
+    const player = h("ui5-dialog", { class: "replay-dialog" }, [
+        header,
+        h("div", { class: "replay-player" }, [playerVideo]),
+        actions
+    ]);
+    return { player, playerVideo, playerTitle, closeButton, shareButton, downloadButton, deleteButton };
+}
+
+/**
+ * Confirmação antes de excluir.
+ * @returns {{ dialog: HTMLElement, confirmDeleteButton: HTMLElement, cancelDeleteButton: HTMLElement }}
+ */
+function createConfirmDialog() {
+    const confirmDeleteButton = h("ui5-button", { design: "Negative" }, [t("replays.deleteConfirm.confirm")]);
+    const cancelDeleteButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
+    const dialog = h("ui5-dialog", {
+        state: "Critical",
+        "header-text": t("replays.deleteConfirm.title")
+    }, [
+        h("p", { class: "confirm-text" }, [t("replays.deleteConfirm.text")]),
+        h("div", { slot: "footer", class: "dialog-footer" }, [confirmDeleteButton, cancelDeleteButton])
+    ]);
+    return { dialog, confirmDeleteButton, cancelDeleteButton };
+}
+
+/**
+ * Tela de replays: grade de cards, reprodução em diálogo, compartilhar, baixar e excluir.
  * @param {AppContext} ctx
  * @returns {{ element: HTMLElement, onShow: () => void, onHide: () => void }}
  */
@@ -36,46 +148,15 @@ export function createReplaysView(ctx) {
     let selected = null;
     /** @type {Blob | null} */
     let selectedBlob = null;
-    /** @type {ReplaySummary[]} */
-    let currentReplays = [];
 
-    const list = h("ui5-list", { separators: "Inner", "accessible-name": t("replays.title") });
-    const emptyMessage = h("ui5-illustrated-message", {
-        name: "NoData",
-        "title-text": t("replays.empty.title"),
-        "subtitle-text": t("replays.empty.subtitle")
-    });
-    const storageBar = h("ui5-progress-indicator", { "display-value": "", value: 0 });
-    const storageBox = h("div", { class: "replays-storage" }, [
-        h("ui5-text", {}, [t("replays.storageLabel")]),
-        storageBar
-    ]);
-    const playerVideo = /** @type {HTMLVideoElement} */ (h("video", { controls: true, playsinline: true, autoplay: true }));
-    const shareButton = h("ui5-button", { icon: "share" }, [t("replays.share")]);
-    const downloadButton = h("ui5-button", { icon: "download" }, [t("replays.download")]);
-    const deleteButton = h("ui5-button", { design: "Negative", icon: "delete" }, [t("replays.delete")]);
-    const closeButton = h("ui5-button", { design: "Transparent" }, [t("replays.close")]);
-    const playerFooter = h("div", { slot: "footer", class: "replay-dialog-footer" }, [
-        shareButton, downloadButton, deleteButton, closeButton
-    ]);
-    const player = h("ui5-dialog", { class: "replay-dialog" }, [
-        h("div", { class: "replay-player" }, [playerVideo]),
-        playerFooter
-    ]);
-
-    const confirmDeleteButton = h("ui5-button", { design: "Negative" }, [t("replays.deleteConfirm.confirm")]);
-    const cancelDeleteButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
-    const confirmDialog = h("ui5-dialog", {
-        state: "Critical",
-        "header-text": t("replays.deleteConfirm.title")
-    }, [
-        h("ui5-text", {}, [t("replays.deleteConfirm.text")]),
-        h("div", { slot: "footer", class: "replay-dialog-footer" }, [confirmDeleteButton, cancelDeleteButton])
-    ]);
-
-    const root = h("section", { class: "view replays-view" }, [
-        storageBox, list, emptyMessage, player, confirmDialog
-    ]);
+    const { header, summary, storageBar, storageFill } = createHeader();
+    const grid = h("div", { class: "replay-grid" });
+    const { empty, emptyAction } = createEmptyState();
+    const {
+        player, playerVideo, playerTitle, closeButton, shareButton, downloadButton, deleteButton
+    } = createPlayer();
+    const { dialog: confirmDialog, confirmDeleteButton, cancelDeleteButton } = createConfirmDialog();
+    const root = h("section", { class: "view replays-view" }, [header, grid, empty, player, confirmDialog]);
     const narrowScreen = window.matchMedia(NARROW_SCREEN_QUERY);
 
     /**
@@ -92,29 +173,29 @@ export function createReplaysView(ctx) {
      */
     function createThumbnail(replay) {
         if (!replay.thumbnail) {
-            return h("div", { class: "replay-thumb replay-thumb-empty" });
+            return h("span", { class: "card-thumb card-thumb-empty" });
         }
         const url = URL.createObjectURL(replay.thumbnail);
         thumbnailUrls.push(url);
-        return h("img", { class: "replay-thumb", src: url, alt: "" });
+        return h("img", { class: "card-thumb", src: url, alt: "" });
     }
 
     /**
+     * Card inteiro clicável: miniatura com duração e ícone de play, data e tamanho.
      * @param {ReplaySummary} replay
      * @returns {HTMLElement}
      */
-    function createItem(replay) {
-        const details = h("div", { class: "replay-item-details" }, [
-            h("span", { class: "replay-item-title" }, [formatDateTime(replay.createdAt)]),
-            h("span", { class: "replay-item-meta" }, [
-                `${formatDuration(replay.durationMs)} · ${formatBytes(replay.size)}`
-            ])
+    function createCard(replay) {
+        const durationBadge = h("span", { class: "card-duration" }, [formatDuration(shownDurationMs(replay))]);
+        const playMark = h("span", { class: "card-play" }, [h("ui5-icon", { name: "play" })]);
+        const media = h("span", { class: "card-media" }, [createThumbnail(replay), playMark, durationBadge]);
+        const card = h("button", { class: "replay-card", type: "button" }, [
+            media,
+            h("span", { class: "card-date" }, [formatDateTime(replay.createdAt)]),
+            h("span", { class: "card-meta" }, [formatBytes(replay.size)])
         ]);
-        const item = h("ui5-li-custom", { type: "Active" }, [
-            h("div", { class: "replay-item-content" }, [createThumbnail(replay), details])
-        ]);
-        item.dataset.replayId = replay.id;
-        return item;
+        card.addEventListener("click", () => void openReplay(replay));
+        return card;
     }
 
     /**
@@ -122,25 +203,29 @@ export function createReplaysView(ctx) {
      * @returns {void}
      */
     function renderList(replays) {
-        currentReplays = replays;
         revokeThumbnails();
-        list.replaceChildren(...replays.map(createItem));
-        setVisible(list, replays.length > 0);
-        setVisible(emptyMessage, replays.length === 0);
+        grid.replaceChildren(...replays.map(createCard));
+        setVisible(grid, replays.length > 0);
+        setVisible(empty, replays.length === 0);
     }
 
     /**
-     * @returns {Promise<void>}
+     * Resumo "N replays · uso de Y de Z" e a barra de uso.
+     * @param {number} count
+     * @param {StorageEstimate} estimate
+     * @returns {void}
      */
-    async function renderStorage() {
-        const estimate = await getStorageEstimate();
-        setVisible(storageBox, estimate !== null);
+    function renderHeader(count, estimate) {
+        const text = countText(count);
+        setVisible(storageBar, estimate !== null);
         if (!estimate) {
+            summary.textContent = text;
             return;
         }
         const percent = estimate.quota > 0 ? Math.round((estimate.usage / estimate.quota) * 100) : 0;
-        storageBar.setAttribute("value", String(percent));
-        storageBar.setAttribute("display-value", t("replays.storage", formatBytes(estimate.usage), formatBytes(estimate.quota)));
+        storageFill.style.width = `${percent}%`;
+        storageBar.setAttribute("aria-valuenow", String(percent));
+        summary.textContent = t("replays.summary", text, formatBytes(estimate.usage), formatBytes(estimate.quota));
     }
 
     /**
@@ -148,10 +233,31 @@ export function createReplaysView(ctx) {
      */
     async function refresh() {
         try {
-            renderList(await listReplays());
-            await renderStorage();
+            const replays = await listReplays();
+            renderList(replays);
+            renderHeader(replays.length, await getStorageEstimate());
         } catch {
             ctx.showToast(t("replays.loadError"));
+        }
+    }
+
+    /**
+     * Pula para o início do lance quando o vídeo termina de carregar.
+     * @returns {void}
+     */
+    function seekToPlaybackStart() {
+        if (selected) {
+            playerVideo.currentTime = getPlaybackStartSeconds(selected, playerVideo.duration);
+        }
+    }
+
+    /**
+     * @returns {void}
+     */
+    function revokePlayerUrl() {
+        if (playerUrl) {
+            URL.revokeObjectURL(playerUrl);
+            playerUrl = null;
         }
     }
 
@@ -172,22 +278,12 @@ export function createReplaysView(ctx) {
             selectedBlob = blob;
             playerUrl = URL.createObjectURL(blob);
             playerVideo.src = playerUrl;
-            player.setAttribute("header-text", formatDateTime(replay.createdAt));
+            playerTitle.textContent = formatDateTime(replay.createdAt);
             setVisible(shareButton, canShareFile(toFile(replay, blob)));
             player.toggleAttribute("stretch", narrowScreen.matches);
             player.setAttribute("open", "");
         } catch {
             ctx.showToast(t("replays.loadError"));
-        }
-    }
-
-    /**
-     * @returns {void}
-     */
-    function revokePlayerUrl() {
-        if (playerUrl) {
-            URL.revokeObjectURL(playerUrl);
-            playerUrl = null;
         }
     }
 
@@ -263,14 +359,10 @@ export function createReplaysView(ctx) {
         await refresh();
     }
 
-    list.addEventListener("item-click", (event) => {
-        const item = /** @type {CustomEvent<{ item: HTMLElement }>} */ (event).detail.item;
-        const replay = currentReplays.find((entry) => entry.id === item.dataset.replayId);
-        if (replay) {
-            void openReplay(replay);
-        }
+    emptyAction.addEventListener("click", () => {
+        window.location.hash = "/camera";
     });
-
+    playerVideo.addEventListener("loadedmetadata", seekToPlaybackStart);
     shareButton.addEventListener("click", () => void share());
     downloadButton.addEventListener("click", download);
     deleteButton.addEventListener("click", () => confirmDialog.setAttribute("open", ""));

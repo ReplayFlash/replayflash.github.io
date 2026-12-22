@@ -83,6 +83,27 @@ function lastIndexWhere(items, predicate) {
 }
 
 /**
+ * Índice do keyframe mais próximo de `targetUs`, entre o último `<=` e o primeiro `>`; sem keyframe, o primeiro chunk.
+ * @param {StoredChunk[]} chunks
+ * @param {number} targetUs
+ * @returns {number}
+ */
+function nearestKeyIndex(chunks, targetUs) {
+    const isKey = (/** @type {StoredChunk} */ chunk) => chunk.type === "key";
+    const beforeIndex = lastIndexWhere(chunks, (chunk) => isKey(chunk) && chunk.timestamp <= targetUs);
+    const afterIndex = chunks.findIndex((chunk) => isKey(chunk) && chunk.timestamp > targetUs);
+    if (beforeIndex === -1 && afterIndex === -1) {
+        return 0;
+    }
+    if (beforeIndex === -1 || afterIndex === -1) {
+        return Math.max(beforeIndex, afterIndex);
+    }
+    const beforeDistance = targetUs - chunks[beforeIndex].timestamp;
+    const afterDistance = chunks[afterIndex].timestamp - targetUs;
+    return afterDistance < beforeDistance ? afterIndex : beforeIndex;
+}
+
+/**
  * Verifica se o aparelho consegue codificar um codec nas dimensões e taxas pedidas.
  * @param {string} codec
  * @param {number} width
@@ -753,7 +774,8 @@ export class WebCodecsReplayBuffer {
         const height = this.#height;
         const audio = this.#selectAudioTrack(chunks);
         const { blob, durationMs } = muxChunks(chunks, decoderConfig, { width, height, frameRate: this.#options.frameRate }, audio);
-        return { blob, mimeType: "video/mp4", durationMs, width, height, hasAudio: audio !== null };
+        const targetDurationMs = beforeMs + afterMs;
+        return { blob, mimeType: "video/mp4", durationMs, targetDurationMs, width, height, hasAudio: audio !== null };
     }
 
     /**
@@ -784,8 +806,7 @@ export class WebCodecsReplayBuffer {
         const startUs = pressUs - beforeMs * 1000;
         const endUs = pressUs + afterMs * 1000;
         const chunks = this.#chunks;
-        const keyIndex = lastIndexWhere(chunks, (chunk) => chunk.type === "key" && chunk.timestamp <= startUs);
-        const start = Math.max(keyIndex, 0);
+        const start = nearestKeyIndex(chunks, startUs);
         const end = lastIndexWhere(chunks, (chunk) => chunk.timestamp <= endUs);
         return chunks.slice(start, end + 1);
     }

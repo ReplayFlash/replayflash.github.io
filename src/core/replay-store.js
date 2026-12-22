@@ -2,7 +2,16 @@
 import { DB_NAME, DB_VERSION, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/constants.js";
 
 /**
- * @typedef {{ id: string, createdAt: number, durationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null }} ReplaySummary
+ * @typedef {{ id: string, createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null }} ReplaySummary
+ */
+
+/**
+ * Registro gravado antes do campo `targetDurationMs` existir.
+ * @typedef {Omit<ReplaySummary, "targetDurationMs"> & { targetDurationMs?: number }} StoredReplaySummary
+ */
+
+/**
+ * @typedef {{ blob: Blob, mimeType: string, durationMs: number, targetDurationMs: number, width: number, height: number, thumbnail: Blob | null }} SaveReplayInput
  */
 
 /**
@@ -96,7 +105,7 @@ async function openTransaction(storeNames, mode) {
 }
 
 /**
- * @param {{ blob: Blob, mimeType: string, durationMs: number, width: number, height: number, thumbnail: Blob | null }} input
+ * @param {SaveReplayInput} input
  * @returns {Promise<ReplaySummary>}
  */
 export async function saveReplay(input) {
@@ -105,6 +114,7 @@ export async function saveReplay(input) {
         id: crypto.randomUUID(),
         createdAt: Date.now(),
         durationMs: input.durationMs,
+        targetDurationMs: input.targetDurationMs,
         mimeType: input.mimeType,
         size: input.blob.size,
         width: input.width,
@@ -121,14 +131,36 @@ export async function saveReplay(input) {
 }
 
 /**
+ * @param {StoredReplaySummary} stored
+ * @returns {ReplaySummary}
+ */
+function withTargetDuration(stored) {
+    return { ...stored, targetDurationMs: stored.targetDurationMs ?? stored.durationMs };
+}
+
+/**
  * @returns {Promise<ReplaySummary[]>}
  */
 export async function listReplays() {
     const transaction = await openTransaction([STORE_REPLAYS], "readonly");
     const index = transaction.objectStore(STORE_REPLAYS).index("createdAt");
-    const summaries = /** @type {ReplaySummary[]} */ (await awaitRequest(index.getAll()));
+    const stored = /** @type {StoredReplaySummary[]} */ (await awaitRequest(index.getAll()));
     await awaitTransaction(transaction);
-    return summaries.sort((a, b) => b.createdAt - a.createdAt);
+    return stored.map(withTargetDuration).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/**
+ * Segundo do vídeo em que o replay começa: o trecho pedido termina no fim da mídia, então o início é o fim menos a duração-alvo.
+ * @param {ReplaySummary} summary
+ * @param {number} mediaDurationSeconds
+ * @returns {number}
+ */
+export function getPlaybackStartSeconds(summary, mediaDurationSeconds) {
+    const targetSeconds = summary.targetDurationMs / 1000;
+    if (!Number.isFinite(mediaDurationSeconds)) {
+        return Math.max(0, (summary.durationMs - summary.targetDurationMs) / 1000);
+    }
+    return mediaDurationSeconds > targetSeconds + 0.5 ? mediaDurationSeconds - targetSeconds : 0;
 }
 
 /**

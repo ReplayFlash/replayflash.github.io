@@ -2,7 +2,7 @@
 import { LEARN_TIMEOUT_MS, TRIGGER_COOLDOWN_MS } from "../config/constants.js";
 
 /** @typedef {import("./settings.js").Settings} Settings */
-/** @typedef {{ start(): void, stop(): void, updateSettings(settings: Settings): void, learnNext(): Promise<string | null>, isRunning(): boolean }} TriggerController */
+/** @typedef {{ start(): void, stop(): void, updateSettings(settings: Settings): void, learnNext(): Promise<string | null> }} TriggerController */
 
 const WAV_SAMPLE_RATE = 8000;
 const WAV_SECONDS = 1;
@@ -269,14 +269,14 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
      * @param {KeyboardEvent} event
      */
     const onKeyDown = (event) => {
-        if (event.repeat || isInteractiveTarget(event)) {
+        if (event.repeat) {
             return;
         }
         const token = keyToken(event);
         if (pendingLearn) {
             event.preventDefault();
             resolveLearn(token);
-        } else if (isMapped(token)) {
+        } else if (!isInteractiveTarget(event) && isMapped(token)) {
             event.preventDefault();
             fire("keyboard");
         }
@@ -337,9 +337,6 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
                 pendingLearn = { resolve, timer: setTimeout(() => resolveLearn(null), LEARN_TIMEOUT_MS) };
                 sync();
             });
-        },
-        isRunning() {
-            return running;
         }
     };
 }

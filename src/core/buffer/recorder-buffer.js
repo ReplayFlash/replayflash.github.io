@@ -169,7 +169,7 @@ export class RecorderReplayBuffer {
                 throw new Error("emptyBuffer");
             }
             await requestRecordedData(segment.recorder);
-            return this.#buildClip(segment);
+            return this.#buildClip(segment, beforeMs + afterMs);
         } finally {
             this.#capturing = false;
         }
@@ -226,15 +226,17 @@ export class RecorderReplayBuffer {
 
     /**
      * @param {RecorderSegment} segment
+     * @param {number} targetDurationMs
      * @returns {ReplayClip}
      */
-    #buildClip(segment) {
+    #buildClip(segment, targetDurationMs) {
         const mimeType = baseMimeType(this.#mimeType ?? segment.recorder.mimeType ?? "video/webm");
         const settings = this.#stream.getVideoTracks()[0]?.getSettings();
         return {
             blob: new Blob([...segment.chunks], { type: mimeType }),
             mimeType,
             durationMs: performance.now() - segment.startedAt,
+            targetDurationMs,
             width: settings?.width ?? 0,
             height: settings?.height ?? 0,
             hasAudio: this.#hasAudio

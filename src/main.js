@@ -9,11 +9,13 @@ import "./styles/app.css";
 import { loadSettings } from "./core/settings.js";
 import { getLanguage, t } from "./i18n/i18n.js";
 import { mountApp } from "./ui/app-shell.js";
+import { applyTheme } from "./ui/theme.js";
 import { createUpdateManager } from "./ui/update-manager.js";
 
 const settings = loadSettings();
 const language = getLanguage();
 void setTheme(settings.theme);
+applyTheme(settings.theme);
 void setLanguage(language);
 document.documentElement.lang = language === "pt" ? "pt-BR" : "en";
 document.title = t("app.title");

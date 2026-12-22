@@ -49,8 +49,8 @@ export default defineConfig(({ mode }) => ({
                 lang: "pt-BR",
                 display: "fullscreen",
                 orientation: "any",
-                background_color: "#12171c",
-                theme_color: "#12171c",
+                background_color: "#0e1216",
+                theme_color: "#0e1216",
                 start_url: "./",
                 scope: "./"
             },
