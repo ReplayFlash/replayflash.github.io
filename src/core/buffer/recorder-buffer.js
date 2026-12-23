@@ -1,5 +1,6 @@
 // @ts-check
 import { AUDIO_BITRATE, RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
+import { bitrateForSize } from "../bitrate.js";
 
 /** @typedef {import("./types.js").ReplayClip} ReplayClip */
 /** @typedef {import("./types.js").BufferOptions} BufferOptions */
@@ -179,10 +180,19 @@ export class RecorderReplayBuffer {
      * @returns {MediaRecorderOptions}
      */
     #recorderOptions() {
-        const { bitrate } = RESOLUTIONS[this.#options.resolution];
         const audioOptions = this.#hasAudio ? { audioBitsPerSecond: AUDIO_BITRATE } : {};
         const mimeOptions = this.#mimeType ? { mimeType: this.#mimeType } : {};
-        return { videoBitsPerSecond: bitrate, ...audioOptions, ...mimeOptions };
+        return { videoBitsPerSecond: this.#videoBitrate(), ...audioOptions, ...mimeOptions };
+    }
+
+    /**
+     * Bitrate pelo tamanho real da track; sem tamanho, usa o da resolução pedida.
+     * @returns {number}
+     */
+    #videoBitrate() {
+        const settings = this.#stream.getVideoTracks()[0]?.getSettings();
+        const requested = RESOLUTIONS[this.#options.resolution];
+        return bitrateForSize(settings?.width || requested.width, settings?.height || requested.height);
     }
 
     #startSegment() {

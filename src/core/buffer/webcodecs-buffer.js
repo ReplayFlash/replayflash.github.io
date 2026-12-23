@@ -1,8 +1,9 @@
 // @ts-check
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import {
-    AUDIO_BITRATE, AUDIO_CODECS, BUFFER_MARGIN_SECONDS, KEYFRAME_INTERVAL_US, RESOLUTIONS
+    AUDIO_BITRATE, AUDIO_CODECS, BUFFER_MARGIN_SECONDS, KEYFRAME_INTERVAL_US
 } from "../../config/constants.js";
+import { bitrateForSize } from "../bitrate.js";
 
 /** @typedef {import("./types.js").ReplayClip} ReplayClip */
 /** @typedef {import("./types.js").BufferOptions} BufferOptions */
@@ -14,9 +15,22 @@ import {
 /** @typedef {new (init: { track: MediaStreamTrack }) => AudioTrackProcessor} AudioTrackProcessorConstructor */
 
 /**
- * Codecs H.264 (AVC) testados em ordem de preferência; o primeiro suportado pelo aparelho é usado.
+ * Codecs H.264 (AVC) para até 1080p, em ordem de preferência; o primeiro suportado pelo aparelho é usado.
  */
-export const H264_CODECS = Object.freeze(["avc1.64002a", "avc1.640028", "avc1.4d0028", "avc1.42e028", "avc1.42e01f"]);
+export const H264_CODECS_HD = Object.freeze(["avc1.64002a", "avc1.640028", "avc1.4d0028", "avc1.42e028", "avc1.42e01f"]);
+/** Codecs de nível alto para 4K; só entram quando o quadro passa de 1080p. */
+export const H264_CODECS_UHD = Object.freeze(["avc1.640033", "avc1.640034"]);
+const HD_MAX_SIDE = 1920;
+
+/**
+ * Codecs candidatos para o tamanho do quadro: em quadros maiores que 1080p, os de nível alto vêm antes.
+ * @param {number} width
+ * @param {number} height
+ * @returns {readonly string[]}
+ */
+export function codecsFor(width, height) {
+    return Math.max(width, height) > HD_MAX_SIDE ? [...H264_CODECS_UHD, ...H264_CODECS_HD] : H264_CODECS_HD;
+}
 
 const HAVE_CURRENT_DATA = 2;
 const MAX_ENCODE_QUEUE_SIZE = 2;
@@ -370,11 +384,11 @@ export class WebCodecsReplayBuffer {
         this.#lastKeyTimestamp = -Infinity;
         this.#encodeFailed = false;
 
-        const codec = await this.#findCodec();
+        const bitrate = bitrateForSize(this.#width, this.#height);
+        const codec = await this.#findCodec(bitrate);
         if (!codec) {
             throw new Error("unsupported");
         }
-        const { bitrate } = RESOLUTIONS[this.#options.resolution];
         const encoder = new VideoEncoder({
             output: (chunk, meta) => this.#onChunk(chunk, meta),
             error: () => {
@@ -394,11 +408,11 @@ export class WebCodecsReplayBuffer {
     }
 
     /**
+     * @param {number} bitrate
      * @returns {Promise<string | null>}
      */
-    async #findCodec() {
-        const { bitrate } = RESOLUTIONS[this.#options.resolution];
-        for (const codec of H264_CODECS) {
+    async #findCodec(bitrate) {
+        for (const codec of codecsFor(this.#width, this.#height)) {
             if (await isCodecSupported(codec, this.#width, this.#height, bitrate, this.#options.frameRate)) {
                 return codec;
             }

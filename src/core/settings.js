@@ -1,11 +1,15 @@
 // @ts-check
-import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, SETTINGS_STORAGE_KEY } from "../config/constants.js";
+import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, SETTINGS_STORAGE_KEY } from "../config/constants.js";
+
+/**
+ * @typedef {"480p" | "720p" | "1080p" | "2160p"} Resolution
+ */
 
 /**
  * @typedef {{
  *   beforeSeconds: number,
  *   afterSeconds: number,
- *   resolution: "480p" | "720p" | "1080p",
+ *   resolution: Resolution,
  *   frameRate: number,
  *   facingMode: "environment" | "user",
  *   engine: "auto" | "mediarecorder",
@@ -22,7 +26,7 @@ import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, SETTINGS_STORAGE_KEY } from "../
  */
 
 const DEFAULTS = /** @type {Settings} */ (/** @type {unknown} */ (DEFAULT_SETTINGS));
-const RESOLUTION_KEYS = /** @type {const} */ (["480p", "720p", "1080p"]);
+const RESOLUTION_KEYS = /** @type {readonly Resolution[]} */ (["480p", "720p", "1080p", "2160p"]);
 const FACING_MODES = /** @type {const} */ (["environment", "user"]);
 const ENGINES = /** @type {const} */ (["auto", "mediarecorder"]);
 const THEMES = /** @type {const} */ (["sap_horizon_dark", "sap_horizon"]);
@@ -83,15 +87,26 @@ function normalizeTokens(value) {
 }
 
 /**
+ * Limite do tempo antes do botão; em 4K é menor para não estourar a memória do buffer.
+ * @param {Resolution} resolution
+ * @returns {number}
+ */
+export function maxBeforeSeconds(resolution) {
+    return resolution === "2160p" ? MAX_BEFORE_SECONDS_4K : LIMITS.beforeSeconds.max;
+}
+
+/**
  * @param {unknown} raw
  * @returns {Settings}
  */
 export function normalizeSettings(raw) {
     const source = typeof raw === "object" && raw !== null ? /** @type {Record<string, unknown>} */ (raw) : {};
+    const resolution = pickAllowed(source.resolution, RESOLUTION_KEYS, DEFAULTS.resolution);
+    const beforeRange = { min: LIMITS.beforeSeconds.min, max: maxBeforeSeconds(resolution) };
     return {
-        beforeSeconds: clampNumber(source.beforeSeconds, LIMITS.beforeSeconds, DEFAULTS.beforeSeconds),
+        beforeSeconds: clampNumber(source.beforeSeconds, beforeRange, DEFAULTS.beforeSeconds),
         afterSeconds: clampNumber(source.afterSeconds, LIMITS.afterSeconds, DEFAULTS.afterSeconds),
-        resolution: pickAllowed(source.resolution, RESOLUTION_KEYS, DEFAULTS.resolution),
+        resolution,
         frameRate: pickAllowed(source.frameRate, FRAME_RATES, DEFAULTS.frameRate),
         facingMode: pickAllowed(source.facingMode, FACING_MODES, DEFAULTS.facingMode),
         engine: pickAllowed(source.engine, ENGINES, DEFAULTS.engine),

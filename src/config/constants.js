@@ -22,10 +22,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
     theme: "sap_horizon_dark"    // "sap_horizon_dark" | "sap_horizon"
 });
 export const LIMITS = Object.freeze({ beforeSeconds: { min: 5, max: 120 }, afterSeconds: { min: 0, max: 15 } });
+export const MAX_BEFORE_SECONDS_4K = 60;
 export const RESOLUTIONS = Object.freeze({
     "480p": { width: 854, height: 480, bitrate: 1_500_000 },
     "720p": { width: 1280, height: 720, bitrate: 4_000_000 },
-    "1080p": { width: 1920, height: 1080, bitrate: 8_000_000 }
+    "1080p": { width: 1920, height: 1080, bitrate: 8_000_000 },
+    "2160p": { width: 3840, height: 2160, bitrate: 20_000_000 }
 });
 export const FRAME_RATES = Object.freeze([30, 60]);
 export const TRIGGER_COOLDOWN_MS = 1500;

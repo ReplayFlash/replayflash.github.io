@@ -9,7 +9,8 @@ import "@ui5/webcomponents-icons/dist/switch-views.js";
 import "@ui5/webcomponents-icons/dist/full-screen.js";
 import "@ui5/webcomponents-icons/dist/exit-full-screen.js";
 import "@ui5/webcomponents-icons/dist/stop.js";
-import { CameraError, closeCamera, getActiveDeviceIds, listMediaDevices, openCamera } from "../core/camera.js";
+import { CameraError, closeCamera, getActiveDeviceIds, getVideoSize, listMediaDevices, openCamera } from "../core/camera.js";
+import { RESOLUTIONS } from "../config/constants.js";
 import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
 import { createThumbnail } from "../core/thumbnail.js";
@@ -245,6 +246,8 @@ export function createCameraView(ctx) {
     let statusTimer = 0;
     let restartTimer = 0;
     let persistRequested = false;
+    /** @type {string | null} */
+    let warnedResolutionKey = null;
 
     /**
      * Enfileira uma operação da câmera; cada uma começa só quando a anterior termina.
@@ -360,6 +363,31 @@ export function createCameraView(ctx) {
     }
 
     /**
+     * Avisa, uma vez por configuração de câmera, quando o aparelho entrega menos que a resolução pedida.
+     * Sem falta de resolução, zera o aviso para que a próxima falta volte a ser mostrada.
+     * @param {Settings} settings
+     * @param {MediaStream} openedStream
+     * @returns {void}
+     */
+    function warnIfResolutionShort(settings, openedStream) {
+        const { width, height } = getVideoSize(openedStream);
+        if (width === 0 || height === 0) {
+            return;
+        }
+        const wanted = RESOLUTIONS[settings.resolution];
+        if (Math.min(width, height) >= wanted.height) {
+            warnedResolutionKey = null;
+            return;
+        }
+        const key = `${settings.resolution}|${settings.facingMode}|${settings.videoDeviceId}`;
+        if (key === warnedResolutionKey) {
+            return;
+        }
+        warnedResolutionKey = key;
+        ctx.showToast(t("camera.resolutionShort", width, height, t(`settings.resolution.${settings.resolution}`)));
+    }
+
+    /**
      * Abre câmera e buffer. Não mexe nos gatilhos (quem chama decide).
      * @returns {Promise<void>}
      */
@@ -367,6 +395,7 @@ export function createCameraView(ctx) {
         const settings = ctx.getSettings();
         stream = await openCamera(settings);
         warnIfAudioMissing(settings, stream);
+        warnIfResolutionShort(settings, stream);
         layout.video.srcObject = stream;
         buffer = await createAndStartReplayBuffer(stream, settings);
         await wakeLock.enable();

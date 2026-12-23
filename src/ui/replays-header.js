@@ -1,0 +1,145 @@
+// @ts-check
+
+import "@ui5/webcomponents-icons/dist/delete.js";
+import "@ui5/webcomponents-icons/dist/download.js";
+import "@ui5/webcomponents-icons/dist/share.js";
+import { t } from "../i18n/i18n.js";
+import { h } from "./dom.js";
+
+/** @typedef {import("../core/replay-store.js").MediaKindFilter} MediaKindFilter */
+/** @typedef {ReturnType<typeof createKindFilter>} KindFilter */
+/** @typedef {ReturnType<typeof createBatchActions>} BatchActions */
+/** @typedef {ReturnType<typeof createSelectRow>} SelectRow */
+
+/** @type {{ value: MediaKindFilter, labelKey: string }[]} */
+const FILTER_OPTIONS = [
+    { value: "all", labelKey: "replays.filter.all" },
+    { value: "video", labelKey: "replays.filter.videos" },
+    { value: "photo", labelKey: "replays.filter.photos" }
+];
+
+/**
+ * Ação do player e das ações em lote: botão nativo com ícone e rótulo; em telas muito estreitas só o ícone aparece.
+ * @param {string} icon
+ * @param {string} labelKey
+ * @param {boolean} [danger]
+ * @returns {HTMLElement}
+ */
+export function playerAction(icon, labelKey, danger = false) {
+    const label = t(labelKey);
+    return h("button", {
+        type: "button",
+        class: danger ? "player-action player-action--danger" : "player-action",
+        "aria-label": label,
+        title: label
+    }, [h("ui5-icon", { name: icon }), h("span", { class: "action-label" }, [label])]);
+}
+
+/**
+ * Troca o rótulo de uma ação (texto, aria-label e title).
+ * @param {HTMLElement} button
+ * @param {string} labelKey
+ * @returns {void}
+ */
+function setActionLabel(button, labelKey) {
+    const label = t(labelKey);
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+    const text = button.querySelector(".action-label");
+    if (text) {
+        text.textContent = label;
+    }
+}
+
+/**
+ * Ações em lote no mesmo estilo dos botões do player.
+ * Fora do modo seleção: "Compartilhar tudo" etc.; no modo seleção: "Compartilhar", "Baixar", "Excluir".
+ * @returns {{ row: HTMLElement, shareButton: HTMLElement, downloadButton: HTMLElement, deleteButton: HTMLElement }}
+ */
+export function createBatchActions() {
+    const shareButton = playerAction("share", "replays.shareAll");
+    const downloadButton = playerAction("download", "replays.downloadAll");
+    const deleteButton = playerAction("delete", "replays.deleteAll", true);
+    const row = h("div", { class: "batch-actions" }, [shareButton, downloadButton, deleteButton]);
+    return { row, shareButton, downloadButton, deleteButton };
+}
+
+/**
+ * Rótulos das ações em lote conforme o modo.
+ * @param {BatchActions} batch
+ * @param {boolean} selecting
+ * @returns {void}
+ */
+export function setBatchLabels(batch, selecting) {
+    setActionLabel(batch.shareButton, selecting ? "replays.share" : "replays.shareAll");
+    setActionLabel(batch.downloadButton, selecting ? "replays.download" : "replays.downloadAll");
+    setActionLabel(batch.deleteButton, selecting ? "replays.delete" : "replays.deleteAll");
+}
+
+/**
+ * Filtro segmentado Todos / Vídeos / Fotos (radiogroup com botões radio).
+ * @param {(filter: MediaKindFilter) => void} onChange
+ * @returns {{ row: HTMLElement, buttons: { value: MediaKindFilter, element: HTMLElement }[] }}
+ */
+export function createKindFilter(onChange) {
+    const buttons = FILTER_OPTIONS.map((option) => {
+        const element = h("button", {
+            type: "button",
+            role: "radio",
+            class: "kind-filter-option",
+            "aria-checked": "false"
+        }, [t(option.labelKey)]);
+        element.addEventListener("click", () => onChange(option.value));
+        return { value: option.value, element };
+    });
+    const row = h("div", { class: "kind-filter", role: "radiogroup", "aria-label": t("replays.filter.label") }, buttons.map((button) => button.element));
+    return { row, buttons };
+}
+
+/**
+ * Linha do resumo: texto à esquerda; à direita, "Selecionar" (fora do modo) ou "Selecionar tudo" + "Cancelar" (no modo).
+ * @returns {{
+ *   row: HTMLElement, summary: HTMLElement, selectButton: HTMLElement,
+ *   selectAllButton: HTMLElement, cancelButton: HTMLElement
+ * }}
+ */
+export function createSelectRow() {
+    const summary = h("p", { class: "view-subtitle" });
+    const selectButton = h("button", { type: "button", class: "select-action" }, [t("replays.select")]);
+    const selectAllButton = h("button", { type: "button", class: "select-action" }, [t("replays.selectAll")]);
+    const cancelButton = h("button", { type: "button", class: "select-action" }, [t("replays.cancel")]);
+    const actions = h("div", { class: "select-actions" }, [selectButton, selectAllButton, cancelButton]);
+    const row = h("div", { class: "select-row" }, [summary, actions]);
+    return { row, summary, selectButton, selectAllButton, cancelButton };
+}
+
+/**
+ * Título, filtro, linha do resumo, barra fina de armazenamento e ações em lote.
+ * @param {(filter: MediaKindFilter) => void} onFilter
+ * @returns {{
+ *   header: HTMLElement, title: HTMLElement, storageBar: HTMLElement, storageFill: HTMLElement,
+ *   kindFilter: KindFilter, select: SelectRow, batch: BatchActions
+ * }}
+ */
+export function createHeader(onFilter) {
+    const title = h("h1", { class: "view-title" }, [t("replays.title")]);
+    const storageFill = h("span", { class: "storage-fill" });
+    const storageBar = h("div", {
+        class: "storage-bar",
+        role: "progressbar",
+        "aria-label": t("replays.storageLabel"),
+        "aria-valuemin": 0,
+        "aria-valuemax": 100
+    }, [storageFill]);
+    const kindFilter = createKindFilter(onFilter);
+    const select = createSelectRow();
+    const batch = createBatchActions();
+    const header = h("header", { class: "replays-header" }, [
+        title,
+        kindFilter.row,
+        select.row,
+        storageBar,
+        batch.row
+    ]);
+    return { header, title, storageBar, storageFill, kindFilter, select, batch };
+}

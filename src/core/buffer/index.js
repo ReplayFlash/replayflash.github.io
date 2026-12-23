@@ -1,5 +1,5 @@
 // @ts-check
-import { H264_CODECS, WebCodecsReplayBuffer, isAudioTrackProcessorSupported, isCodecSupported } from "./webcodecs-buffer.js";
+import { H264_CODECS_HD, WebCodecsReplayBuffer, isAudioTrackProcessorSupported, isCodecSupported } from "./webcodecs-buffer.js";
 import { RecorderReplayBuffer } from "./recorder-buffer.js";
 
 /** @typedef {import("./types.js").ReplayBuffer} ReplayBuffer */
@@ -43,7 +43,7 @@ export async function isWebCodecsSupported() {
     if (!canCreateVideoFrameFromCanvas()) {
         return false;
     }
-    for (const codec of H264_CODECS) {
+    for (const codec of H264_CODECS_HD) {
         if (await isCodecSupported(codec, PROBE_WIDTH, PROBE_HEIGHT, PROBE_BITRATE, PROBE_FRAME_RATE)) {
             return true;
         }

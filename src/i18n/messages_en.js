@@ -129,5 +129,19 @@ export const MESSAGES = Object.freeze({
     "camera.photoSaved": "Photo saved.",
     "camera.photoError": "Could not take the photo.",
     "replays.deletedAll": "Replays deleted.",
-    "replays.deleteAllError": "Could not delete the replays."
+    "replays.deleteAllError": "Could not delete the replays.",
+    "settings.resolution.480p": "480p",
+    "settings.resolution.720p": "720p (HD)",
+    "settings.resolution.1080p": "1080p (Full HD)",
+    "settings.resolution.2160p": "4K (2160p)",
+    "settings.resolution.help": "4K depends on the device camera and uses more memory, battery and storage. If the camera does not support it, the app uses the highest available resolution.",
+    "camera.resolutionShort": "The camera delivered {0}×{1} instead of {2}.",
+    "replays.select": "Select",
+    "replays.selectAll": "Select all",
+    "replays.clearSelection": "Clear selection",
+    "replays.selection.none": "None selected",
+    "replays.selection.one": "1 selected",
+    "replays.selection.many": "{0} selected",
+    "replays.deleteSelected.title": "Delete selected?",
+    "settings.resolution.beforeLimit": "In 4K, time before is limited to {0} s."
 });

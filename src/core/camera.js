@@ -1,6 +1,8 @@
 // @ts-check
 import { RESOLUTIONS } from "../config/constants.js";
 
+/** @typedef {import("./settings.js").Resolution} Resolution */
+
 /**
  * @typedef {"insecure" | "unsupported" | "notAllowed" | "notFound" | "busy" | "unknown"} CameraErrorCode
  */
@@ -12,7 +14,7 @@ import { RESOLUTIONS } from "../config/constants.js";
 /**
  * @typedef {{
  *   facingMode: "environment" | "user",
- *   resolution: "480p" | "720p" | "1080p",
+ *   resolution: Resolution,
  *   frameRate: number,
  *   audioEnabled?: boolean,
  *   videoDeviceId?: string,
@@ -126,7 +128,7 @@ export async function listMediaDevices() {
 }
 
 /**
- * @param {{ facingMode: "environment" | "user", resolution: "480p" | "720p" | "1080p", frameRate: number, videoDeviceId: string }} options
+ * @param {{ facingMode: "environment" | "user", resolution: Resolution, frameRate: number, videoDeviceId: string }} options
  * @returns {MediaTrackConstraints}
  */
 function videoConstraints({ facingMode, resolution, frameRate, videoDeviceId }) {
@@ -225,6 +227,16 @@ export async function openCamera(options) {
         }
     }
     throw toCameraError(lastError);
+}
+
+/**
+ * Tamanho real entregue pela câmera; pode ser menor que o pedido porque as constraints são `ideal`.
+ * @param {MediaStream} stream
+ * @returns {{ width: number, height: number }}
+ */
+export function getVideoSize(stream) {
+    const settings = stream.getVideoTracks()[0]?.getSettings();
+    return { width: settings?.width ?? 0, height: settings?.height ?? 0 };
 }
 
 /**

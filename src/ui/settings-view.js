@@ -9,6 +9,7 @@ import "@ui5/webcomponents-icons/dist/add.js";
 import { DEFAULT_SETTINGS, LIMITS, RESOLUTIONS, FRAME_RATES } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
 import { listMediaDevices } from "../core/camera.js";
+import { maxBeforeSeconds } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
 
@@ -212,7 +213,7 @@ function createCaptureControls(ctx) {
         afterInput: createStepInput(t("settings.after"), LIMITS.afterSeconds, (value) => ctx.updateSettings({ afterSeconds: value })),
         resolutionSelect: createSelect(
             t("settings.resolution"),
-            Object.keys(RESOLUTIONS).map((key) => ({ value: key, text: key })),
+            Object.keys(RESOLUTIONS).map((key) => ({ value: key, text: t(`settings.resolution.${key}`) })),
             (value) => ctx.updateSettings({ resolution: /** @type {Settings["resolution"]} */ (value) })
         ),
         frameRateSelect: createSelect(
@@ -252,6 +253,9 @@ export function createSettingsView(ctx) {
     const capture = createCaptureControls(ctx);
     const triggers = createTriggerControls(ctx);
     const deviceHelp = h("p", { class: "card-note" }, [t("settings.devices.help")]);
+    const resolutionHelp = h("p", { class: "card-note" }, [
+        `${t("settings.resolution.help")} ${t("settings.resolution.beforeLimit", maxBeforeSeconds("2160p"))}`
+    ]);
     /** @type {DeviceLists} */
     let devices = { videoInputs: [], audioInputs: [] };
     const engineSelect = createSelect(t("settings.engine"), [
@@ -282,9 +286,11 @@ export function createSettingsView(ctx) {
      */
     function syncControls() {
         const settings = ctx.getSettings();
+        capture.beforeInput.setAttribute("max", String(maxBeforeSeconds(settings.resolution)));
         capture.beforeInput.setAttribute("value", String(settings.beforeSeconds));
         capture.afterInput.setAttribute("value", String(settings.afterSeconds));
         capture.resolutionSelect.setAttribute("value", settings.resolution);
+        setVisible(resolutionHelp, settings.resolution === "2160p");
         capture.frameRateSelect.setAttribute("value", String(settings.frameRate));
         capture.cameraSelect.setAttribute("value", cameraSelectValue(settings, devices.videoInputs));
         capture.micSelect.setAttribute("value", settings.audioDeviceId);
@@ -354,6 +360,7 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.before"), [capture.beforeInput]),
         settingRow(t("settings.after"), [capture.afterInput]),
         settingRow(t("settings.resolution"), [capture.resolutionSelect]),
+        resolutionHelp,
         settingRow(t("settings.fps"), [capture.frameRateSelect]),
         settingRow(t("settings.facing"), [capture.cameraSelect]),
         settingRow(t("settings.audio"), [capture.audioSwitch], t("settings.audio.help")),

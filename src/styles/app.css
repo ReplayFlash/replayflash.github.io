@@ -29,6 +29,8 @@ html[data-theme] {
     --rf-red-strong: #b71c1c;
     --rf-yellow: #f5b400;
     --rf-on-yellow: #12171c;
+    --rf-on-media: #ffffff;
+    --rf-scrim: rgba(0, 0, 0, 0.35);
 }
 
 /* Tema do UI5 sem azul: vermelho para ação principal, amarelo para seleção, foco e progresso. */
@@ -1016,6 +1018,9 @@ ui5-button {
     text-align: left;
     cursor: pointer;
     transition: transform 150ms ease, background 150ms ease;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
 }
 
 .replay-card:active {
@@ -1045,6 +1050,10 @@ ui5-button {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: none;
 }
 
 .card-thumb-empty {
@@ -1313,6 +1322,109 @@ ui5-button {
 .kind-filter-option:focus-visible {
     outline: 2px solid var(--rf-focus);
     outline-offset: 2px;
+}
+
+/* Seleção múltipla: linha do resumo com "Selecionar" ou "Selecionar tudo" + "Cancelar"; quebra em duas linhas se faltar espaço */
+
+.select-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
+}
+
+.select-row .view-subtitle {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+}
+
+.select-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+}
+
+.select-action {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--rf-focus);
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.select-action:active {
+    background: var(--rf-surface-2);
+}
+
+.select-action:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+/* Círculo de seleção no canto superior esquerdo do card; aparece só no modo seleção */
+
+.select-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 1;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    border: 2px solid var(--rf-on-media);
+    border-radius: 50%;
+    background: var(--rf-scrim);
+    pointer-events: none;
+}
+
+.is-selecting .select-badge {
+    display: flex;
+}
+
+.select-badge ui5-icon {
+    width: 16px;
+    height: 16px;
+    color: var(--rf-on-yellow);
+    opacity: 0;
+}
+
+.replay-card.is-selected {
+    outline: 3px solid var(--rf-focus);
+    outline-offset: -3px;
+}
+
+.replay-card.is-selected .select-badge {
+    border-color: var(--rf-focus);
+    background: var(--rf-focus);
+}
+
+.replay-card.is-selected .select-badge ui5-icon {
+    opacity: 1;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 /* Ações em lote da aba Replays: mesmo estilo do player, com espaçamento menor para caber em 375px */
