@@ -204,7 +204,8 @@ function settingsCard(titleText, children) {
  * @param {AppContext} ctx
  * @returns {{
  *   beforeInput: HTMLElement, afterInput: HTMLElement, resolutionSelect: HTMLElement, frameRateSelect: HTMLElement,
- *   cameraSelect: HTMLElement, micSelect: HTMLElement, audioSwitch: HTMLElement, previewFitSwitch: HTMLElement
+ *   cameraSelect: HTMLElement, micSelect: HTMLElement, audioSwitch: HTMLElement, monitorSwitch: HTMLElement,
+ *   previewFitSwitch: HTMLElement
  * }}
  */
 function createCaptureControls(ctx) {
@@ -224,6 +225,7 @@ function createCaptureControls(ctx) {
         cameraSelect: createSelect(t("settings.facing"), [], (value) => ctx.updateSettings(cameraPatch(value))),
         micSelect: createSelect(t("settings.mic"), [], (value) => ctx.updateSettings({ audioDeviceId: value })),
         audioSwitch: createSwitch(t("settings.audio"), (checked) => ctx.updateSettings({ audioEnabled: checked })),
+        monitorSwitch: createSwitch(t("settings.monitor"), (checked) => ctx.updateSettings({ monitorAudio: checked })),
         previewFitSwitch: createSwitch(t("settings.previewFit"), (checked) => ctx.updateSettings({ previewFit: checked ? "cover" : "contain" }))
     };
 }
@@ -296,6 +298,8 @@ export function createSettingsView(ctx) {
         capture.micSelect.setAttribute("value", settings.audioDeviceId);
         capture.micSelect.toggleAttribute("disabled", !settings.audioEnabled);
         capture.audioSwitch.toggleAttribute("checked", settings.audioEnabled);
+        capture.monitorSwitch.toggleAttribute("checked", settings.monitorAudio);
+        capture.monitorSwitch.toggleAttribute("disabled", !settings.audioEnabled);
         capture.previewFitSwitch.toggleAttribute("checked", settings.previewFit === "cover");
         engineSelect.setAttribute("value", settings.engine);
         themeSelect.setAttribute("value", settings.theme);
@@ -364,6 +368,7 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.fps"), [capture.frameRateSelect]),
         settingRow(t("settings.facing"), [capture.cameraSelect]),
         settingRow(t("settings.audio"), [capture.audioSwitch], t("settings.audio.help")),
+        settingRow(t("settings.monitor"), [capture.monitorSwitch], t("settings.monitor.help")),
         settingRow(t("settings.mic"), [capture.micSelect]),
         settingRow(t("settings.previewFit"), [capture.previewFitSwitch], t("settings.previewFit.help")),
         deviceHelp

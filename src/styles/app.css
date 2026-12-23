@@ -634,6 +634,7 @@ ui5-button {
     overflow: hidden;
     background: #000;
     color: #ffffff;
+    touch-action: none;
 }
 
 .camera-stage video {
@@ -947,6 +948,103 @@ ui5-button {
     to {
         opacity: 0;
     }
+}
+
+/* Zoom: pílula acima do REPLAY (alvo de 44 px, pastilha de 32 px) e barra deslizante acima dela */
+
+.zoom-control {
+    position: absolute;
+    bottom: 124px;
+    left: 50%;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    transform: translateX(-50%);
+}
+
+.zoom-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    cursor: pointer;
+}
+
+.zoom-pill-text {
+    display: flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    font-size: 0.9rem;
+    font-weight: 700;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.zoom-pill:focus-visible,
+.zoom-slider:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+.zoom-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 220px;
+    height: 28px;
+    margin: 0;
+    background: transparent;
+    accent-color: var(--rf-focus);
+    --fill: 0;
+}
+
+.zoom-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--rf-focus) calc(var(--fill) * 1%), var(--rf-surface-2) 0);
+}
+
+.zoom-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -9px;
+    border: none;
+    border-radius: 50%;
+    background: var(--rf-focus);
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45);
+}
+
+.zoom-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--rf-surface-2);
+}
+
+.zoom-slider::-moz-range-progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--rf-focus);
+}
+
+.zoom-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 50%;
+    background: var(--rf-focus);
 }
 
 /* Telas de conteúdo: replays e ajustes */

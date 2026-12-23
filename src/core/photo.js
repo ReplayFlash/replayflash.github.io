@@ -1,6 +1,7 @@
 // @ts-check
 import { saveReplay } from "./replay-store.js";
 import { createCanvasThumbnail } from "./thumbnail.js";
+import { drawCropped } from "./zoom.js";
 
 /** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {{ blob: Blob, mimeType: string, width: number, height: number, thumbnail: Blob | null }} CapturedPhoto */
@@ -20,11 +21,13 @@ function encodeCanvas(canvas) {
 
 /**
  * Desenha o quadro atual do vídeo na resolução nativa e codifica em JPEG, junto com a miniatura.
+ * Com `digitalZoom` maior que 1, a foto sai ampliada a partir do recorte central.
  * O buffer de vídeo não é tocado.
  * @param {HTMLVideoElement} video
+ * @param {number} [digitalZoom]
  * @returns {Promise<CapturedPhoto>}
  */
-export async function capturePhoto(video) {
+export async function capturePhoto(video, digitalZoom = 1) {
     const width = video.videoWidth;
     const height = video.videoHeight;
     if (width === 0 || height === 0) {
@@ -38,7 +41,7 @@ export async function capturePhoto(video) {
         if (!context) {
             throw new Error("canvasUnavailable");
         }
-        context.drawImage(video, 0, 0, width, height);
+        drawCropped(context, video, width, height, digitalZoom);
         const blob = await encodeCanvas(canvas);
         const thumbnail = await createCanvasThumbnail(canvas);
         return { blob, mimeType: PHOTO_MIME_TYPE, width, height, thumbnail };
@@ -51,10 +54,11 @@ export async function capturePhoto(video) {
 /**
  * Captura o quadro atual e salva como foto na mesma lista dos replays.
  * @param {HTMLVideoElement} video
+ * @param {number} [digitalZoom]
  * @returns {Promise<ReplaySummary>}
  */
-export async function savePhoto(video) {
-    const photo = await capturePhoto(video);
+export async function savePhoto(video, digitalZoom = 1) {
+    const photo = await capturePhoto(video, digitalZoom);
     return saveReplay({
         kind: "photo",
         blob: photo.blob,

@@ -1,9 +1,11 @@
 // @ts-check
+import { cropRect } from "./zoom.js";
 
 const THUMBNAIL_WIDTH = 320;
 const THUMBNAIL_QUALITY = 0.7;
 const THUMBNAIL_TIMEOUT_MS = 5000;
 const MAX_SEEK_SECONDS = 1;
+const HAVE_CURRENT_DATA = 2;
 
 /**
  * Espera um evento do elemento; o `signal` remove os listeners pendentes quando a miniatura termina.
@@ -20,17 +22,16 @@ function once(target, event, signal) {
 }
 
 /**
- * Desenha a fonte reduzida para a largura de miniatura e codifica em JPEG.
+ * Desenha o recorte da fonte reduzido para a largura de miniatura e codifica em JPEG.
  * @param {CanvasImageSource} source
- * @param {number} sourceWidth
- * @param {number} sourceHeight
+ * @param {{ sx: number, sy: number, sw: number, sh: number }} crop
  * @returns {Promise<Blob | null>}
  */
-function encodeThumbnail(source, sourceWidth, sourceHeight) {
+function encodeThumbnail(source, { sx, sy, sw, sh }) {
     const canvas = document.createElement("canvas");
     canvas.width = THUMBNAIL_WIDTH;
-    canvas.height = Math.round(THUMBNAIL_WIDTH * sourceHeight / sourceWidth);
-    canvas.getContext("2d")?.drawImage(source, 0, 0, canvas.width, canvas.height);
+    canvas.height = Math.round(THUMBNAIL_WIDTH * sh / sw);
+    canvas.getContext("2d")?.drawImage(source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     return new Promise((resolve) => canvas.toBlob((blob) => {
         canvas.width = 0;
         canvas.height = 0;
@@ -57,7 +58,7 @@ async function renderThumbnail(video, url, signal) {
     if (video.videoWidth === 0) {
         return null;
     }
-    return encodeThumbnail(video, video.videoWidth, video.videoHeight);
+    return encodeThumbnail(video, cropRect(video.videoWidth, video.videoHeight, 1));
 }
 
 /**
@@ -104,5 +105,18 @@ export function createCanvasThumbnail(canvas) {
     if (canvas.width === 0 || canvas.height === 0) {
         return Promise.resolve(null);
     }
-    return encodeThumbnail(canvas, canvas.width, canvas.height);
+    return encodeThumbnail(canvas, cropRect(canvas.width, canvas.height, 1));
+}
+
+/**
+ * Miniatura do quadro atual da prévia, sem decodificar o clipe gravado. O recorte segue o zoom digital da gravação.
+ * @param {HTMLVideoElement} video
+ * @param {number} [digitalZoom]
+ * @returns {Promise<Blob | null>}
+ */
+export function createVideoFrameThumbnail(video, digitalZoom = 1) {
+    if (video.videoWidth === 0 || video.readyState < HAVE_CURRENT_DATA) {
+        return Promise.resolve(null);
+    }
+    return encodeThumbnail(video, cropRect(video.videoWidth, video.videoHeight, digitalZoom));
 }

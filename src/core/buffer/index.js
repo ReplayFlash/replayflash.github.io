@@ -1,5 +1,6 @@
 // @ts-check
-import { H264_CODECS_HD, WebCodecsReplayBuffer, isAudioTrackProcessorSupported, isCodecSupported } from "./webcodecs-buffer.js";
+import { H264_CODECS_HD, WebCodecsReplayBuffer, isCodecSupported } from "./webcodecs-buffer.js";
+import { isAudioCaptureSupported } from "./audio-source.js";
 import { RecorderReplayBuffer } from "./recorder-buffer.js";
 
 /** @typedef {import("./types.js").ReplayBuffer} ReplayBuffer */
@@ -52,7 +53,9 @@ export async function isWebCodecsSupported() {
 }
 
 /**
- * WebCodecs só grava áudio onde existe MediaStreamTrackProcessor; sem ele o clipe sairia mudo, então usa MediaRecorder.
+ * WebCodecs grava áudio por MediaStreamTrackProcessor ou, sem ele, por AudioWorklet + AudioEncoder (ex.: Safari).
+ * Se nenhum dos dois estiver disponível o clipe sairia mudo, então usa MediaRecorder. Falha ao iniciar o AudioWorklet
+ * também cai para MediaRecorder (ver createAndStartReplayBuffer).
  * @param {MediaStream} stream
  * @param {"auto" | "mediarecorder"} engine
  * @returns {Promise<boolean>}
@@ -61,7 +64,7 @@ async function shouldUseWebCodecs(stream, engine) {
     if (engine !== "auto" || !(await isWebCodecsSupported())) {
         return false;
     }
-    return stream.getAudioTracks().length === 0 || isAudioTrackProcessorSupported();
+    return stream.getAudioTracks().length === 0 || isAudioCaptureSupported();
 }
 
 /**

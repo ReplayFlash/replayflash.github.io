@@ -1,6 +1,7 @@
 // @ts-check
 import { AUDIO_BITRATE, RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
 import { bitrateForSize } from "../bitrate.js";
+import { ZoomedSource } from "./composed-source.js";
 
 /** @typedef {import("./types.js").ReplayClip} ReplayClip */
 /** @typedef {import("./types.js").BufferOptions} BufferOptions */
@@ -24,6 +25,7 @@ const AUDIO_MIME_CANDIDATES = Object.freeze([
 const SEGMENT_TIMESLICE_MS = 1000;
 const DATA_REQUEST_TIMEOUT_MS = 2000;
 const MS_PER_SECOND = 1000;
+const ZOOM_CHECK_MS = 500;
 
 /**
  * @param {number} ms
@@ -80,6 +82,12 @@ export class RecorderReplayBuffer {
     /** @type {MediaStream} */
     #stream;
 
+    /** Stream que o MediaRecorder grava: a da câmera, ou a ampliada quando há zoom digital. @type {MediaStream} */
+    #recordStream;
+
+    /** @type {ZoomedSource | null} */
+    #zoomed = null;
+
     /** @type {BufferOptions} */
     #options;
 
@@ -95,8 +103,13 @@ export class RecorderReplayBuffer {
     /** @type {ReturnType<typeof setInterval> | null} */
     #timer = null;
 
+    /** @type {ReturnType<typeof setInterval> | null} */
+    #zoomTimer = null;
+
     #running = false;
     #capturing = false;
+    #zoomOpening = false;
+    #zoomFailed = false;
 
     /**
      * @param {MediaStream} stream
@@ -104,6 +117,7 @@ export class RecorderReplayBuffer {
      */
     constructor(stream, options) {
         this.#stream = stream;
+        this.#recordStream = stream;
         this.#options = options;
         this.#hasAudio = stream.getAudioTracks().length > 0;
         this.#mimeType = pickMimeType(this.#hasAudio);
@@ -122,6 +136,7 @@ export class RecorderReplayBuffer {
         this.#running = true;
         this.#startSegment();
         this.#timer = setInterval(() => this.#startSegment(), RECORDER_SEGMENT_SECONDS * MS_PER_SECOND);
+        this.#zoomTimer = setInterval(() => this.#checkZoom(), ZOOM_CHECK_MS);
     }
 
     /**
@@ -133,12 +148,17 @@ export class RecorderReplayBuffer {
             clearInterval(this.#timer);
             this.#timer = null;
         }
+        if (this.#zoomTimer !== null) {
+            clearInterval(this.#zoomTimer);
+            this.#zoomTimer = null;
+        }
         for (const { recorder } of this.#segments) {
             if (recorder.state !== "inactive") {
                 recorder.stop();
             }
         }
         this.#segments = [];
+        this.#releaseRecordStream();
     }
 
     /**
@@ -177,6 +197,66 @@ export class RecorderReplayBuffer {
     }
 
     /**
+     * Verificação leve (a cada ZOOM_CHECK_MS): abre a fonte composta na primeira vez que o zoom passa de 1.
+     * Depois de aberta, fica até o stop(); não é fechada nem reaberta a cada mudança.
+     * @returns {void}
+     */
+    #checkZoom() {
+        if (this.#zoomed || this.#zoomOpening || this.#zoomFailed || !this.#wantsZoom()) {
+            return;
+        }
+        this.#openZoomSource();
+    }
+
+    /**
+     * @returns {boolean}
+     */
+    #wantsZoom() {
+        return (this.#options.digitalZoom?.() ?? 1) > 1;
+    }
+
+    /**
+     * Abre a fonte composta sem derrubar a gravação e já inicia um segmento a partir dela.
+     * Limitação: logo após o primeiro zoom, um replay pode sair sem zoom até um segmento composto cobrir
+     * o tempo antes do clique. Segmentos crus continuam válidos e são podados normalmente.
+     * Se a fonte falhar, grava a câmera sem zoom, avisa por onRecordFallback e não tenta de novo.
+     * @returns {Promise<void>}
+     */
+    async #openZoomSource() {
+        const digitalZoom = this.#options.digitalZoom;
+        if (!digitalZoom) {
+            return;
+        }
+        const requested = RESOLUTIONS[this.#options.resolution];
+        const zoomed = new ZoomedSource(digitalZoom);
+        this.#zoomOpening = true;
+        try {
+            const output = await zoomed.start(this.#stream, {
+                width: requested.width, height: requested.height, frameRate: this.#options.frameRate
+            });
+            if (!this.#running) {
+                zoomed.stop();
+                return;
+            }
+            this.#zoomed = zoomed;
+            this.#recordStream = output;
+            this.#startSegment();
+        } catch {
+            this.#releaseRecordStream();
+            this.#zoomFailed = true;
+            this.#options.onRecordFallback?.();
+        } finally {
+            this.#zoomOpening = false;
+        }
+    }
+
+    #releaseRecordStream() {
+        this.#zoomed?.stop();
+        this.#zoomed = null;
+        this.#recordStream = this.#stream;
+    }
+
+    /**
      * @returns {MediaRecorderOptions}
      */
     #recorderOptions() {
@@ -190,13 +270,13 @@ export class RecorderReplayBuffer {
      * @returns {number}
      */
     #videoBitrate() {
-        const settings = this.#stream.getVideoTracks()[0]?.getSettings();
+        const settings = this.#recordStream.getVideoTracks()[0]?.getSettings();
         const requested = RESOLUTIONS[this.#options.resolution];
         return bitrateForSize(settings?.width || requested.width, settings?.height || requested.height);
     }
 
     #startSegment() {
-        const recorder = new MediaRecorder(this.#stream, this.#recorderOptions());
+        const recorder = new MediaRecorder(this.#recordStream, this.#recorderOptions());
         /** @type {RecorderSegment} */
         const segment = { recorder, startedAt: performance.now(), chunks: [] };
         recorder.addEventListener("dataavailable", (event) => {
@@ -241,7 +321,7 @@ export class RecorderReplayBuffer {
      */
     #buildClip(segment, targetDurationMs) {
         const mimeType = baseMimeType(this.#mimeType ?? segment.recorder.mimeType ?? "video/webm");
-        const settings = this.#stream.getVideoTracks()[0]?.getSettings();
+        const settings = this.#recordStream.getVideoTracks()[0]?.getSettings();
         return {
             blob: new Blob([...segment.chunks], { type: mimeType }),
             mimeType,

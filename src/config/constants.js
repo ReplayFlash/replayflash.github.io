@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     facingMode: "environment",   // "environment" | "user"
     engine: "auto",              // "auto" | "mediarecorder"
     audioEnabled: true,          // microfone gravado junto com o vídeo
+    monitorAudio: false,         // microfone tocado no alto-falante durante a prévia (eco se ativado)
     videoDeviceId: "",           // "" = automático pelo facingMode
     audioDeviceId: "",           // "" = microfone padrão
     previewFit: "cover",         // "cover" | "contain" (enquadramento da prévia)
@@ -23,6 +24,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 export const LIMITS = Object.freeze({ beforeSeconds: { min: 5, max: 120 }, afterSeconds: { min: 0, max: 15 } });
 export const MAX_BEFORE_SECONDS_4K = 60;
+export const DIGITAL_ZOOM_MAX = 4;
+export const ZOOM_STEP = 0.1;
+export const NATIVE_ZOOM_CAP = 10;
 export const RESOLUTIONS = Object.freeze({
     "480p": { width: 854, height: 480, bitrate: 1_500_000 },
     "720p": { width: 1280, height: 720, bitrate: 4_000_000 },

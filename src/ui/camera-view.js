@@ -13,15 +13,21 @@ import { CameraError, closeCamera, getActiveDeviceIds, getVideoSize, listMediaDe
 import { RESOLUTIONS } from "../config/constants.js";
 import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
-import { createThumbnail } from "../core/thumbnail.js";
+import { createThumbnail, createVideoFrameThumbnail } from "../core/thumbnail.js";
+import { primeAudioContext, releaseAudioContext } from "../core/audio-context.js";
+import { createZoomController } from "../core/zoom.js";
 import { requestPersistentStorage, saveReplay } from "../core/replay-store.js";
 import { createWakeLock } from "../core/wake-lock.js";
 import { isFullscreen, onFullscreenChange, toggleFullscreen } from "../core/fullscreen.js";
 import { t } from "../i18n/i18n.js";
 import { emit, h, setVisible } from "./dom.js";
+import { createZoomControl } from "./zoom-control.js";
+import { attachZoomGestures, attachZoomKeys } from "./zoom-input.js";
 
 /** @typedef {import("../core/buffer/types.js").ReplayBuffer} ReplayBuffer */
 /** @typedef {import("../core/settings.js").Settings} Settings */
+/** @typedef {import("../core/zoom.js").ZoomController} ZoomController */
+/** @typedef {import("../core/zoom.js").ZoomRange} ZoomRange */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /**
  * @typedef {{
@@ -32,11 +38,16 @@ import { emit, h, setVisible } from "./dom.js";
  *   photoButton: HTMLButtonElement
  * }} CameraLayout
  */
+/**
+ * Zoom guardado no reinício por ajuste, com a câmera usada na sessão anterior.
+ * @typedef {{ value: number, facingMode: Settings["facingMode"], videoDeviceId: string }} ZoomCarry
+ */
 
 const BUFFER_TICK_MS = 500;
 const COUNTDOWN_TICK_MS = 200;
 const RESTART_DELAY_MS = 400;
 const VIBRATION_MS = 80;
+const ZOOM_ERROR_INTERVAL_MS = 3000;
 /** @type {(keyof Settings)[]} */
 const LAUNCH_FIELDS = [
     "beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "videoDeviceId", "audioDeviceId", "engine", "audioEnabled"
@@ -111,6 +122,17 @@ function applyPreviewFit(stage, settings) {
 }
 
 /**
+ * Som da prévia: mudo por padrão; toca o microfone só com "Ouvir o microfone" e "Gravar áudio" ligados.
+ * Não reinicia a câmera.
+ * @param {HTMLVideoElement} video
+ * @param {Settings} settings
+ * @returns {void}
+ */
+function applyPreviewAudio(video, settings) {
+    video.muted = !(settings.monitorAudio && settings.audioEnabled);
+}
+
+/**
  * Lista de câmeras; sem permissão ou sem suporte, devolve lista vazia.
  * @returns {Promise<{ deviceId: string, label: string }[]>}
  */
@@ -175,7 +197,8 @@ function createStartPanel() {
  * @returns {CameraLayout}
  */
 function createLayout() {
-    const video = /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, muted: true, playsinline: true }));
+    const video = /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, playsinline: true }));
+    video.muted = true;
     const { badge, badgeText } = createBadge();
     const { toolbar, switchButton, fullscreenButton, stopButton } = createToolbar();
     const { replayButton, replayIcon, replayLabel, countdown } = createReplayButton();
@@ -221,6 +244,40 @@ function bufferFillPercent(bufferedMs, targetMs) {
 }
 
 /**
+ * Zoom digital aparece na prévia com scale(); no nativo a própria câmera já entrega o quadro ampliado.
+ * @param {HTMLVideoElement} video
+ * @param {ZoomController | null} controller
+ * @returns {void}
+ */
+function applyPreviewZoom(video, controller) {
+    video.style.transform = controller && controller.range.mode === "digital" ? `scale(${controller.getDigitalFactor()})` : "";
+}
+
+/**
+ * Em reinício por ajuste, tenta manter o zoom anterior; com outra câmera ou dispositivo, começa em 1×.
+ * @param {ZoomController} controller
+ * @param {ZoomCarry | null} carry
+ * @param {Settings} settings
+ * @param {() => void} onFailure
+ * @returns {Promise<void>}
+ */
+async function restoreZoom(controller, carry, settings, onFailure) {
+    if (!carry || carry.facingMode !== settings.facingMode || carry.videoDeviceId !== settings.videoDeviceId) {
+        return;
+    }
+    await controller.setZoom(carry.value).catch(onFailure);
+}
+
+/**
+ * Intervalo de zoom utilizável; sem intervalo (max <= min) a pílula e os gestos ficam desligados.
+ * @param {ZoomController | null} controller
+ * @returns {ZoomRange | null}
+ */
+function usableZoomRange(controller) {
+    return controller && controller.range.max > controller.range.min ? controller.range : null;
+}
+
+/**
  * Tela da câmera: abre o stream, mantém o buffer circular e salva replays.
  * Iniciar, parar e reiniciar passam por uma fila única para não se atropelarem.
  * @param {AppContext} ctx
@@ -228,6 +285,8 @@ function bufferFillPercent(bufferedMs, targetMs) {
  */
 export function createCameraView(ctx) {
     const layout = createLayout();
+    const zoomControl = createZoomControl((value) => requestZoom(value));
+    layout.stage.append(zoomControl.element);
     const wakeLock = createWakeLock();
     /** @type {{ running: boolean, starting: boolean, capturing: boolean, photoSaving: boolean, error: string | null }} */
     const state = { running: false, starting: false, capturing: false, photoSaving: false, error: null };
@@ -239,6 +298,16 @@ export function createCameraView(ctx) {
     let watchedTrack = null;
     /** @type {ReplayBuffer | null} */
     let buffer = null;
+    /** @type {ZoomController | null} */
+    let zoom = null;
+    /** @type {ZoomCarry | null} */
+    let zoomCarry = null;
+    let lastZoomErrorAt = -Infinity;
+    let recordFallbackWarned = false;
+    let audioLostWarned = false;
+    /** @type {AudioContext | null} */
+    let audioContext = null;
+    let routeActive = false;
     /** @type {Settings | null} */
     let launchedWith = null;
     /** @type {boolean | null} */
@@ -284,6 +353,98 @@ export function createCameraView(ctx) {
     }
 
     /**
+     * Pílula e barra do zoom: só com a câmera rodando e um intervalo utilizável; a prévia acompanha o zoom digital.
+     * @returns {void}
+     */
+    function renderZoom() {
+        zoomControl.show(state.running && usableZoomRange(zoom) !== null);
+        if (zoom) {
+            zoomControl.update(zoom.range, zoom.getValue());
+        }
+        applyPreviewZoom(layout.video, zoom);
+    }
+
+    /**
+     * Pede um valor de zoom ao controlador ativo. Falha vira aviso, no máximo um a cada 3 s.
+     * @param {number} value
+     * @returns {void}
+     */
+    function requestZoom(value) {
+        const active = zoom;
+        if (!active) {
+            return;
+        }
+        void active.setZoom(value).then(
+            () => {
+                if (zoom === active) {
+                    renderZoom();
+                }
+            },
+            () => {
+                if (zoom === active) {
+                    showZoomError();
+                }
+            }
+        );
+    }
+
+    /**
+     * @returns {void}
+     */
+    function showZoomError() {
+        const now = performance.now();
+        if (now - lastZoomErrorAt < ZOOM_ERROR_INTERVAL_MS) {
+            return;
+        }
+        lastZoomErrorAt = now;
+        ctx.showToast(t("camera.zoomError"));
+    }
+
+    /**
+     * Aviso de que o motor de gravação não aplicou o zoom; mostrado uma vez por sessão de câmera.
+     * @returns {void}
+     */
+    function showRecordFallback() {
+        if (recordFallbackWarned) {
+            return;
+        }
+        recordFallbackWarned = true;
+        ctx.showToast(t("camera.zoomRecordFallback"));
+    }
+
+    /**
+     * Fecha o contexto de áudio criado no clique; só chamada em stop e em fim da câmera, nunca em reinício.
+     * @returns {void}
+     */
+    function closeAudioContext() {
+        releaseAudioContext(audioContext);
+        audioContext = null;
+    }
+
+    /**
+     * Aviso de que o áudio parou de ser gravado; mostrado uma vez por sessão de câmera.
+     * @returns {void}
+     */
+    function showAudioLost() {
+        if (audioLostWarned) {
+            return;
+        }
+        audioLostWarned = true;
+        ctx.showToast(t("camera.audioLost"));
+    }
+
+    /**
+     * Guarda o zoom atual e a câmera em uso, para o próximo início tentar restaurar.
+     * @returns {ZoomCarry | null}
+     */
+    function captureZoomCarry() {
+        if (!zoom || !launchedWith) {
+            return null;
+        }
+        return { value: zoom.getValue(), facingMode: launchedWith.facingMode, videoDeviceId: launchedWith.videoDeviceId };
+    }
+
+    /**
      * Estado do botão REPLAY durante a captura: some o ícone, aparece a contagem e o anel gira.
      * @returns {void}
      */
@@ -311,6 +472,7 @@ export function createCameraView(ctx) {
         layout.photoButton.disabled = state.photoSaving;
         renderCapturing();
         renderFullscreenButton();
+        renderZoom();
         notifyCameraState();
     }
 
@@ -345,6 +507,7 @@ export function createCameraView(ctx) {
             return;
         }
         await releaseCamera();
+        closeAudioContext();
         ctx.triggers.stop();
         state.error = t("camera.error.ended");
         render();
@@ -397,7 +560,13 @@ export function createCameraView(ctx) {
         warnIfAudioMissing(settings, stream);
         warnIfResolutionShort(settings, stream);
         layout.video.srcObject = stream;
-        buffer = await createAndStartReplayBuffer(stream, settings);
+        const controller = createZoomController(stream);
+        zoom = controller;
+        await restoreZoom(controller, zoomCarry, settings, showZoomError);
+        const digitalZoom = controller.range.mode === "digital" ? () => controller.getDigitalFactor() : null;
+        buffer = await createAndStartReplayBuffer(stream, {
+            ...settings, digitalZoom, onRecordFallback: showRecordFallback, onAudioLost: showAudioLost, audioContext
+        });
         await wakeLock.enable();
         launchedWith = settings;
         watchedTrack = stream.getVideoTracks()[0] ?? null;
@@ -411,6 +580,7 @@ export function createCameraView(ctx) {
      * @returns {Promise<void>}
      */
     async function releaseCamera() {
+        zoom = null;
         window.clearInterval(statusTimer);
         watchedTrack?.removeEventListener("ended", onCameraEnded);
         watchedTrack = null;
@@ -436,6 +606,7 @@ export function createCameraView(ctx) {
             ctx.triggers.stop();
             state.error = describeError(error);
         } finally {
+            zoomCarry = null;
             state.starting = false;
             render();
         }
@@ -448,6 +619,11 @@ export function createCameraView(ctx) {
     function onStartClick() {
         if (state.running || state.starting) {
             return;
+        }
+        recordFallbackWarned = false;
+        audioLostWarned = false;
+        if (ctx.getSettings().audioEnabled && audioContext === null) {
+            audioContext = primeAudioContext();
         }
         ctx.triggers.start();
         state.starting = true;
@@ -465,6 +641,7 @@ export function createCameraView(ctx) {
         window.clearTimeout(restartTimer);
         ctx.triggers.stop();
         await releaseCamera();
+        closeAudioContext();
         state.error = null;
         render();
     }
@@ -487,6 +664,7 @@ export function createCameraView(ctx) {
         }
         state.starting = true;
         render();
+        zoomCarry = captureZoomCarry();
         await releaseCamera();
         await launch();
         if (state.running) {
@@ -539,7 +717,7 @@ export function createCameraView(ctx) {
         runFlash("photo-flash");
         render();
         try {
-            const summary = await savePhoto(layout.video);
+            const summary = await savePhoto(layout.video, zoom?.getDigitalFactor() ?? 1);
             ctx.showToast(t("camera.photoSaved"));
             emit(ctx.events, "replay-saved", summary);
         } catch {
@@ -577,11 +755,14 @@ export function createCameraView(ctx) {
         render();
         const countdownTimer = startCountdown(settings.afterSeconds);
         try {
+            const thumbPromise = Promise.resolve()
+                .then(() => createVideoFrameThumbnail(layout.video, zoom?.getDigitalFactor() ?? 1))
+                .catch(() => null);
             const clip = await activeBuffer.capture({
                 beforeMs: settings.beforeSeconds * 1000,
                 afterMs: settings.afterSeconds * 1000
             });
-            const thumbnail = await createThumbnail(clip.blob);
+            const thumbnail = (await thumbPromise) ?? (await createThumbnail(clip.blob));
             const summary = await saveReplay({ ...clip, thumbnail });
             void rememberPersistence();
             ctx.showToast(savedMessage(settings, clip));
@@ -633,25 +814,36 @@ export function createCameraView(ctx) {
     layout.replayButton.addEventListener("click", () => void capture());
     layout.photoButton.addEventListener("click", () => void takePhoto());
     onFullscreenChange(render);
+    const zoomSource = {
+        getRange: () => usableZoomRange(zoom),
+        getValue: () => zoom?.getValue() ?? 1,
+        request: requestZoom
+    };
+    attachZoomGestures(layout.stage, zoomSource);
+    attachZoomKeys(zoomSource, () => routeActive);
     ctx.events.addEventListener("trigger", () => void capture());
     ctx.events.addEventListener("settings-changed", (event) => {
         const settings = /** @type {CustomEvent<Settings>} */ (event).detail;
         const changed = launchedWith !== null && hasLaunchChange(launchedWith, settings);
         applyPreviewFit(layout.stage, settings);
+        applyPreviewAudio(layout.video, settings);
         if (state.starting || (state.running && changed)) {
             scheduleRestart();
         }
     });
     applyPreviewFit(layout.stage, ctx.getSettings());
+    applyPreviewAudio(layout.video, ctx.getSettings());
     render();
 
     return {
         element: layout.root,
         onShow() {
+            routeActive = true;
             render();
             refreshPreview();
         },
         onHide() {
+            routeActive = false;
             if (isFullscreen(layout.stage)) {
                 void toggleFullscreen(layout.stage).then(render);
             }

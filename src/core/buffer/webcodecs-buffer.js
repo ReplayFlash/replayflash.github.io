@@ -1,18 +1,15 @@
 // @ts-check
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
-import {
-    AUDIO_BITRATE, AUDIO_CODECS, BUFFER_MARGIN_SECONDS, KEYFRAME_INTERVAL_US
-} from "../../config/constants.js";
+import { BUFFER_MARGIN_SECONDS, KEYFRAME_INTERVAL_US } from "../../config/constants.js";
 import { bitrateForSize } from "../bitrate.js";
+import { drawCropped } from "../zoom.js";
+import { AudioRecorder } from "./audio-recorder.js";
+import { createAudioFrameSource, isAudioCaptureSupported } from "./audio-source.js";
 
 /** @typedef {import("./types.js").ReplayClip} ReplayClip */
 /** @typedef {import("./types.js").BufferOptions} BufferOptions */
-/** @typedef {{ type: "key" | "delta", timestamp: number, duration: number, data: Uint8Array }} StoredChunk */
-/** @typedef {{ codec: "aac" | "opus", numberOfChannels: number, sampleRate: number }} AudioMuxFormat */
-/** @typedef {{ chunks: StoredChunk[], decoderConfig: AudioDecoderConfig, format: AudioMuxFormat }} AudioTrack */
-/** @typedef {{ readable: ReadableStream<AudioData> }} AudioTrackProcessor */
-/** @typedef {import("../../config/constants.js").AudioCodecOption} AudioCodecOption */
-/** @typedef {new (init: { track: MediaStreamTrack }) => AudioTrackProcessor} AudioTrackProcessorConstructor */
+/** @typedef {import("./types.js").StoredChunk} StoredChunk */
+/** @typedef {import("./types.js").AudioTrack} AudioTrack */
 
 /**
  * Codecs H.264 (AVC) para até 1080p, em ordem de preferência; o primeiro suportado pelo aparelho é usado.
@@ -34,29 +31,8 @@ export function codecsFor(width, height) {
 
 const HAVE_CURRENT_DATA = 2;
 const MAX_ENCODE_QUEUE_SIZE = 2;
-const MAX_AUDIO_QUEUE_SIZE = 10;
-const OPUS_SAMPLE_RATE = 48000;
-const OPUS_FRAME_SAMPLES = 960;
-const AAC_FRAME_SAMPLES = 1024;
 const US_PER_SECOND = 1_000_000;
 const METADATA_TIMEOUT_MS = 3000;
-
-/**
- * Fonte de áudio do WebCodecs; só Chrome/Edge/Android. Não está no lib.dom, por isso o tipo é local.
- * @returns {AudioTrackProcessorConstructor | null}
- */
-function getAudioTrackProcessor() {
-    const scope = /** @type {{ MediaStreamTrackProcessor?: AudioTrackProcessorConstructor }} */ (/** @type {unknown} */ (globalThis));
-    return scope.MediaStreamTrackProcessor ?? null;
-}
-
-/**
- * Indica se o aparelho consegue capturar áudio para o buffer WebCodecs.
- * @returns {boolean}
- */
-export function isAudioTrackProcessorSupported() {
-    return getAudioTrackProcessor() !== null;
-}
 
 /**
  * @param {number} ms
@@ -134,34 +110,12 @@ export async function isCodecSupported(codec, width, height, bitrate, frameRate)
 }
 
 /**
- * Descobre o primeiro codec de áudio de AUDIO_CODECS que o aparelho codifica com o formato pedido.
- * @param {number} sampleRate
- * @param {number} numberOfChannels
- * @returns {Promise<AudioCodecOption | null>}
- */
-async function findAudioCodec(sampleRate, numberOfChannels) {
-    for (const option of AUDIO_CODECS) {
-        if (option.muxCodec === "opus" && sampleRate !== OPUS_SAMPLE_RATE) {
-            continue;
-        }
-        const result = await AudioEncoder.isConfigSupported({
-            codec: option.codec, sampleRate, numberOfChannels, bitrate: AUDIO_BITRATE
-        });
-        if (result.supported === true) {
-            return option;
-        }
-    }
-    return null;
-}
-
-/**
- * Duração de um frame de áudio quando o encoder não informa (Opus: 960 amostras; AAC: 1024).
- * @param {AudioMuxFormat} format
+ * Duração de um chunk de vídeo quando o encoder não informa.
+ * @param {number} frameRate
  * @returns {number}
  */
-function fallbackAudioDurationUs({ codec, sampleRate }) {
-    const samples = codec === "opus" ? OPUS_FRAME_SAMPLES : AAC_FRAME_SAMPLES;
-    return Math.round(samples * US_PER_SECOND / sampleRate);
+function frameDurationUs(frameRate) {
+    return Math.round(US_PER_SECOND / frameRate);
 }
 
 /**
@@ -180,7 +134,7 @@ function muxChunks(chunks, decoderConfig, { width, height, frameRate }, audio) {
         fastStart: "in-memory",
         firstTimestampBehavior: audio ? "cross-track-offset" : "offset"
     });
-    const lastFrameDuration = Math.round(US_PER_SECOND / frameRate);
+    const lastFrameDuration = frameDurationUs(frameRate);
     chunks.forEach((chunk, i) => {
         const next = chunks[i + 1];
         const duration = next ? next.timestamp - chunk.timestamp : lastFrameDuration;
@@ -248,26 +202,8 @@ export class WebCodecsReplayBuffer {
     /** @type {boolean} */
     #hasAudio;
 
-    /** @type {boolean} */
-    #audioFailed = false;
-
-    /** @type {AudioEncoder | null} */
-    #audioEncoder = null;
-
-    /** @type {ReadableStreamDefaultReader<AudioData> | null} */
-    #audioReader = null;
-
-    /** @type {AudioMuxFormat | null} */
-    #audioFormat = null;
-
-    /** @type {AudioDecoderConfig | null} */
-    #audioDecoderConfig = null;
-
-    /** @type {number | null} */
-    #audioOffsetUs = null;
-
-    /** @type {StoredChunk[]} */
-    #audioChunks = [];
+    /** @type {AudioRecorder | null} */
+    #audio = null;
 
     /**
      * @param {MediaStream} stream
@@ -280,17 +216,17 @@ export class WebCodecsReplayBuffer {
     }
 
     /**
+     * Rejeita quando o vídeo ou o áudio do AudioWorklet não iniciam (o chamador cai para MediaRecorder).
      * @returns {Promise<void>}
      */
     async start() {
         if (this.#running) {
             return;
         }
-        if (this.#hasAudio && !isAudioTrackProcessorSupported()) {
+        if (this.#hasAudio && !isAudioCaptureSupported()) {
             throw new Error("unsupported");
         }
         this.#running = true;
-        this.#audioFailed = false;
         const video = document.createElement("video");
         video.muted = true;
         video.playsInline = true;
@@ -303,12 +239,12 @@ export class WebCodecsReplayBuffer {
                 await waitForMetadata(video);
             }
             await this.#configure(video.videoWidth, video.videoHeight);
+            this.#scheduleTick();
+            await this.#startAudio();
         } catch (error) {
             await this.stop();
             throw error;
         }
-        this.#scheduleTick();
-        this.#startAudio();
     }
 
     /**
@@ -326,7 +262,8 @@ export class WebCodecsReplayBuffer {
         this.#video = null;
         this.#chunks = [];
         this.#decoderConfig = null;
-        await this.#stopAudio();
+        this.#audio?.stop();
+        this.#audio = null;
     }
 
     /**
@@ -357,7 +294,7 @@ export class WebCodecsReplayBuffer {
             const pressUs = performance.now() * 1000;
             await wait(afterMs);
             await this.#flushEncoder();
-            await this.#flushAudio();
+            await this.#audio?.flush();
             return this.#buildClip(pressUs, beforeMs, afterMs);
         } finally {
             this.#capturing = false;
@@ -499,7 +436,7 @@ export class WebCodecsReplayBuffer {
             return;
         }
         const timestamp = Math.round(nowMs * 1000);
-        context.drawImage(video, 0, 0, this.#width, this.#height);
+        this.#drawVideo(video, context);
         const frame = new VideoFrame(canvas, { timestamp });
         try {
             const keyFrame = timestamp - this.#lastKeyTimestamp >= KEYFRAME_INTERVAL_US;
@@ -511,6 +448,17 @@ export class WebCodecsReplayBuffer {
         } finally {
             frame.close();
         }
+    }
+
+    /**
+     * Desenha no tamanho do encoder; com zoom digital, amplia o recorte central (ver drawCropped).
+     * @param {HTMLVideoElement} video
+     * @param {CanvasRenderingContext2D} context
+     * @returns {void}
+     */
+    #drawVideo(video, context) {
+        const factor = this.#options.digitalZoom?.() ?? 1;
+        drawCropped(context, video, this.#width, this.#height, factor);
     }
 
     /**
@@ -534,7 +482,7 @@ export class WebCodecsReplayBuffer {
     #onChunk(chunk, meta) {
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
-        const duration = chunk.duration ?? Math.round(US_PER_SECOND / this.#options.frameRate);
+        const duration = chunk.duration ?? frameDurationUs(this.#options.frameRate);
         this.#chunks.push({ type: chunk.type, timestamp: chunk.timestamp, duration, data });
         if (meta?.decoderConfig) {
             this.#decoderConfig = meta.decoderConfig;
@@ -567,193 +515,21 @@ export class WebCodecsReplayBuffer {
     }
 
     /**
-     * Inicia a captura de áudio sem derrubar o vídeo: qualquer falha só marca `#audioFailed`.
-     * @returns {void}
+     * Sem fonte de áudio (track ausente ou sem caminho disponível) o clipe sai só com vídeo.
+     * O aviso `onAudioLost` vem do gravador quando o áudio falha depois de iniciado.
+     * @returns {Promise<void>}
      */
-    #startAudio() {
+    async #startAudio() {
         if (!this.#hasAudio) {
             return;
         }
-        const Processor = getAudioTrackProcessor();
         const track = this.#stream.getAudioTracks()[0];
-        if (!Processor || !track) {
-            this.#failAudio();
+        const source = track ? createAudioFrameSource(track, this.#options.audioContext ?? null) : null;
+        if (!source) {
             return;
         }
-        try {
-            const reader = new Processor({ track }).readable.getReader();
-            this.#audioReader = reader;
-            this.#readAudio(reader);
-        } catch {
-            this.#failAudio();
-        }
-    }
-
-    /**
-     * @param {ReadableStreamDefaultReader<AudioData>} reader
-     * @returns {Promise<void>}
-     */
-    async #readAudio(reader) {
-        try {
-            for (;;) {
-                const { value, done } = await reader.read();
-                if (done) {
-                    break;
-                }
-                await this.#handleAudioData(value);
-            }
-        } catch {
-            this.#failAudio();
-            return;
-        }
-        if (reader === this.#audioReader && this.#running) {
-            this.#failAudio();
-        }
-    }
-
-    /**
-     * @param {AudioData} data
-     * @returns {Promise<void>}
-     */
-    async #handleAudioData(data) {
-        try {
-            await this.#encodeAudioData(data);
-        } catch {
-            this.#failAudio();
-        } finally {
-            data.close();
-        }
-    }
-
-    /**
-     * @param {AudioData} data
-     * @returns {Promise<void>}
-     */
-    async #encodeAudioData(data) {
-        if (!this.#running || this.#audioFailed) {
-            return;
-        }
-        if (this.#audioOffsetUs === null) {
-            this.#audioOffsetUs = Math.round(performance.now() * 1000) - data.timestamp;
-        }
-        if (!this.#audioEncoder) {
-            await this.#configureAudio(data);
-        }
-        const encoder = this.#audioEncoder;
-        if (!this.#running || this.#audioFailed || !encoder || encoder.encodeQueueSize > MAX_AUDIO_QUEUE_SIZE) {
-            return;
-        }
-        encoder.encode(data);
-    }
-
-    /**
-     * Configura o AudioEncoder com o formato do primeiro AudioData. Sem codec suportado, o áudio é desligado.
-     * @param {AudioData} data
-     * @returns {Promise<void>}
-     */
-    async #configureAudio(data) {
-        const { sampleRate, numberOfChannels } = data;
-        const option = await findAudioCodec(sampleRate, numberOfChannels);
-        if (!this.#running) {
-            return;
-        }
-        if (!option) {
-            this.#failAudio();
-            return;
-        }
-        const encoder = new AudioEncoder({
-            output: (chunk, meta) => this.#onAudioChunk(chunk, meta),
-            error: () => this.#failAudio()
-        });
-        encoder.configure({ codec: option.codec, sampleRate, numberOfChannels, bitrate: AUDIO_BITRATE });
-        this.#audioEncoder = encoder;
-        this.#audioFormat = { codec: option.muxCodec, numberOfChannels, sampleRate };
-    }
-
-    /**
-     * @param {EncodedAudioChunk} chunk
-     * @param {EncodedAudioChunkMetadata | undefined} meta
-     */
-    #onAudioChunk(chunk, meta) {
-        const format = this.#audioFormat;
-        if (!format) {
-            return;
-        }
-        const data = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(data);
-        const timestamp = chunk.timestamp + (this.#audioOffsetUs ?? 0);
-        const duration = chunk.duration ?? fallbackAudioDurationUs(format);
-        this.#audioChunks.push({ type: chunk.type, timestamp, duration, data });
-        if (meta?.decoderConfig) {
-            this.#audioDecoderConfig = meta.decoderConfig;
-        }
-        this.#trimAudio();
-    }
-
-    /**
-     * Mesma janela do vídeo, mas o áudio não tem keyframe: descarta direto do início.
-     * @returns {void}
-     */
-    #trimAudio() {
-        const newest = this.#audioChunks[this.#audioChunks.length - 1];
-        if (!newest) {
-            return;
-        }
-        const maxSpanUs = this.#maxSpanUs();
-        let stale = 0;
-        while (stale < this.#audioChunks.length && newest.timestamp - this.#audioChunks[stale].timestamp > maxSpanUs) {
-            stale++;
-        }
-        if (stale > 0) {
-            this.#audioChunks.splice(0, stale);
-        }
-    }
-
-    /**
-     * Desliga o áudio e descarta o que já foi codificado; o vídeo continua.
-     * @returns {void}
-     */
-    #failAudio() {
-        this.#audioFailed = true;
-        this.#audioChunks = [];
-        this.#audioDecoderConfig = null;
-        this.#audioFormat = null;
-        this.#closeAudioEncoder();
-    }
-
-    /**
-     * @returns {Promise<void>}
-     */
-    async #flushAudio() {
-        if (!this.#audioEncoder || this.#audioFailed) {
-            return;
-        }
-        try {
-            await this.#audioEncoder.flush();
-        } catch {
-            this.#failAudio();
-        }
-    }
-
-    /**
-     * @returns {Promise<void>}
-     */
-    async #stopAudio() {
-        const reader = this.#audioReader;
-        this.#audioReader = null;
-        this.#closeAudioEncoder();
-        this.#audioChunks = [];
-        this.#audioDecoderConfig = null;
-        this.#audioFormat = null;
-        this.#audioOffsetUs = null;
-        await reader?.cancel().catch(() => undefined);
-    }
-
-    #closeAudioEncoder() {
-        if (this.#audioEncoder && this.#audioEncoder.state !== "closed") {
-            this.#audioEncoder.close();
-        }
-        this.#audioEncoder = null;
+        this.#audio = new AudioRecorder(source, this.#maxSpanUs(), () => this.#options.onAudioLost?.());
+        await this.#audio.start();
     }
 
     /**
@@ -784,30 +560,30 @@ export class WebCodecsReplayBuffer {
         if (chunks.length === 0 || !decoderConfig) {
             throw new Error("emptyBuffer");
         }
-        const width = this.#width;
-        const height = this.#height;
-        const audio = this.#selectAudioTrack(chunks);
-        const { blob, durationMs } = muxChunks(chunks, decoderConfig, { width, height, frameRate: this.#options.frameRate }, audio);
+        const size = { width: this.#width, height: this.#height, frameRate: this.#options.frameRate };
+        const audio = this.#audio?.selectTrack(chunks) ?? null;
+        const { blob, durationMs, hasAudio } = this.#mux(chunks, decoderConfig, size, audio);
         const targetDurationMs = beforeMs + afterMs;
-        return { blob, mimeType: "video/mp4", durationMs, targetDurationMs, width, height, hasAudio: audio !== null };
+        return { blob, mimeType: "video/mp4", durationMs, targetDurationMs, width: size.width, height: size.height, hasAudio };
     }
 
     /**
-     * Áudio que cobre o mesmo intervalo do vídeo selecionado; sem ele, o clipe sai só com vídeo.
-     * @param {StoredChunk[]} videoChunks
-     * @returns {AudioTrack | null}
+     * Se a mux com áudio falhar, refaz sem áudio para não perder o replay.
+     * @param {StoredChunk[]} chunks
+     * @param {VideoDecoderConfig} decoderConfig
+     * @param {{ width: number, height: number, frameRate: number }} size
+     * @param {AudioTrack | null} audio
+     * @returns {{ blob: Blob, durationMs: number, hasAudio: boolean }}
      */
-    #selectAudioTrack(videoChunks) {
-        const decoderConfig = this.#audioDecoderConfig;
-        const format = this.#audioFormat;
-        const first = videoChunks[0];
-        const last = videoChunks[videoChunks.length - 1];
-        if (!decoderConfig || !format || !first || !last) {
-            return null;
+    #mux(chunks, decoderConfig, size, audio) {
+        try {
+            return { ...muxChunks(chunks, decoderConfig, size, audio), hasAudio: audio !== null };
+        } catch (error) {
+            if (!audio) {
+                throw error;
+            }
+            return { ...muxChunks(chunks, decoderConfig, size, null), hasAudio: false };
         }
-        const endUs = last.timestamp + last.duration;
-        const chunks = this.#audioChunks.filter((chunk) => chunk.timestamp >= first.timestamp && chunk.timestamp <= endUs);
-        return chunks.length > 0 ? { chunks, decoderConfig, format } : null;
     }
 
     /**
