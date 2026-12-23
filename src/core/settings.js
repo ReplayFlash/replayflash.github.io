@@ -125,14 +125,69 @@ export function normalizeSettings(raw) {
 }
 
 /**
+ * Subconjunto do Navigator usado na detecção; o `navigator` real satisfaz este tipo.
+ * @typedef {{ userAgent?: string, platform?: string, maxTouchPoints?: number, deviceMemory?: number,
+ *   hardwareConcurrency?: number, userAgentData?: { platform?: string } }} NavigatorLike
+ */
+
+const ANDROID_MIN_MEMORY_GB = 4;
+const ANDROID_MIN_CORES = 6;
+
+/**
+ * Android só fica em 1080p com memória e núcleos suficientes; sem `deviceMemory` vale só a contagem de núcleos.
+ * @param {NavigatorLike} nav
+ * @returns {boolean}
+ */
+function isCapableAndroid(nav) {
+    const enoughCores = (nav.hardwareConcurrency ?? 0) >= ANDROID_MIN_CORES;
+    if (nav.deviceMemory === undefined) {
+        return enoughCores;
+    }
+    return enoughCores && nav.deviceMemory >= ANDROID_MIN_MEMORY_GB;
+}
+
+/**
+ * Android pelo userAgentData quando existe; senão pelo texto da user agent.
+ * @param {NavigatorLike} nav
+ * @returns {boolean}
+ */
+function isAndroid(nav) {
+    const platform = nav.userAgentData?.platform;
+    if (platform) {
+        return platform === "Android";
+    }
+    return /Android/.test(nav.userAgent ?? "");
+}
+
+/**
+ * Resolução do primeiro uso. iOS/iPadOS e desktop começam em 1080p; Android só em 1080p com hardware suficiente, senão 720p.
+ * @param {NavigatorLike} [nav]
+ * @returns {Resolution}
+ */
+export function detectDefaultResolution(nav = globalThis.navigator) {
+    if (isAndroid(nav)) {
+        return isCapableAndroid(nav) ? "1080p" : "720p";
+    }
+    return "1080p";
+}
+
+/**
+ * Configurações do primeiro uso (nada salvo): padrão, com a resolução detectada no aparelho.
+ * @returns {Settings}
+ */
+function firstUseSettings() {
+    return normalizeSettings({ resolution: detectDefaultResolution() });
+}
+
+/**
  * @returns {Settings}
  */
 export function loadSettings() {
     try {
         const stored = localStorage.getItem(SETTINGS_STORAGE_KEY);
-        return normalizeSettings(stored === null ? null : JSON.parse(stored));
+        return stored === null ? firstUseSettings() : normalizeSettings(JSON.parse(stored));
     } catch {
-        return normalizeSettings(null);
+        return firstUseSettings();
     }
 }
 

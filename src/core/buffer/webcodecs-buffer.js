@@ -216,7 +216,7 @@ export class WebCodecsReplayBuffer {
     }
 
     /**
-     * Rejeita quando o vídeo ou o áudio do AudioWorklet não iniciam (o chamador cai para MediaRecorder).
+     * Rejeita quando o vídeo não inicia (o chamador cai para MediaRecorder). Falha de áudio não rejeita: vira `onAudioLost`.
      * @returns {Promise<void>}
      */
     async start() {
@@ -524,7 +524,7 @@ export class WebCodecsReplayBuffer {
             return;
         }
         const track = this.#stream.getAudioTracks()[0];
-        const source = track ? createAudioFrameSource(track, this.#options.audioContext ?? null) : null;
+        const source = track ? createAudioFrameSource(track) : null;
         if (!source) {
             return;
         }

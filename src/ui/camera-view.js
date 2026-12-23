@@ -14,7 +14,6 @@ import { RESOLUTIONS } from "../config/constants.js";
 import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
 import { createThumbnail, createVideoFrameThumbnail } from "../core/thumbnail.js";
-import { primeAudioContext, releaseAudioContext } from "../core/audio-context.js";
 import { createZoomController } from "../core/zoom.js";
 import { requestPersistentStorage, saveReplay } from "../core/replay-store.js";
 import { createWakeLock } from "../core/wake-lock.js";
@@ -305,8 +304,6 @@ export function createCameraView(ctx) {
     let lastZoomErrorAt = -Infinity;
     let recordFallbackWarned = false;
     let audioLostWarned = false;
-    /** @type {AudioContext | null} */
-    let audioContext = null;
     let routeActive = false;
     /** @type {Settings | null} */
     let launchedWith = null;
@@ -413,15 +410,6 @@ export function createCameraView(ctx) {
     }
 
     /**
-     * Fecha o contexto de áudio criado no clique; só chamada em stop e em fim da câmera, nunca em reinício.
-     * @returns {void}
-     */
-    function closeAudioContext() {
-        releaseAudioContext(audioContext);
-        audioContext = null;
-    }
-
-    /**
      * Aviso de que o áudio parou de ser gravado; mostrado uma vez por sessão de câmera.
      * @returns {void}
      */
@@ -507,7 +495,6 @@ export function createCameraView(ctx) {
             return;
         }
         await releaseCamera();
-        closeAudioContext();
         ctx.triggers.stop();
         state.error = t("camera.error.ended");
         render();
@@ -565,7 +552,7 @@ export function createCameraView(ctx) {
         await restoreZoom(controller, zoomCarry, settings, showZoomError);
         const digitalZoom = controller.range.mode === "digital" ? () => controller.getDigitalFactor() : null;
         buffer = await createAndStartReplayBuffer(stream, {
-            ...settings, digitalZoom, onRecordFallback: showRecordFallback, onAudioLost: showAudioLost, audioContext
+            ...settings, digitalZoom, onRecordFallback: showRecordFallback, onAudioLost: showAudioLost
         });
         await wakeLock.enable();
         launchedWith = settings;
@@ -622,9 +609,6 @@ export function createCameraView(ctx) {
         }
         recordFallbackWarned = false;
         audioLostWarned = false;
-        if (ctx.getSettings().audioEnabled && audioContext === null) {
-            audioContext = primeAudioContext();
-        }
         ctx.triggers.start();
         state.starting = true;
         render();
@@ -641,7 +625,6 @@ export function createCameraView(ctx) {
         window.clearTimeout(restartTimer);
         ctx.triggers.stop();
         await releaseCamera();
-        closeAudioContext();
         state.error = null;
         render();
     }

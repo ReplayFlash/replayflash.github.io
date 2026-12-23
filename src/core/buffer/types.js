@@ -6,6 +6,6 @@
 /** @typedef {{ type: "key" | "delta", timestamp: number, duration: number, data: Uint8Array }} StoredChunk */
 /** @typedef {{ codec: "aac" | "opus", numberOfChannels: number, sampleRate: number }} AudioMuxFormat */
 /** @typedef {{ chunks: StoredChunk[], decoderConfig: AudioDecoderConfig, format: AudioMuxFormat }} AudioTrack */
-/** @typedef {{ beforeSeconds: number, afterSeconds: number, frameRate: number, resolution: import("../settings.js").Resolution, digitalZoom?: (() => number) | null, onRecordFallback?: (() => void) | null, onAudioLost?: (() => void) | null, audioContext?: AudioContext | null }} BufferOptions */
+/** @typedef {{ beforeSeconds: number, afterSeconds: number, frameRate: number, resolution: import("../settings.js").Resolution, digitalZoom?: (() => number) | null, onRecordFallback?: (() => void) | null, onAudioLost?: (() => void) | null }} BufferOptions */
 
 export {};

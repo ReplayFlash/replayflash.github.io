@@ -53,9 +53,8 @@ export async function isWebCodecsSupported() {
 }
 
 /**
- * WebCodecs grava áudio por MediaStreamTrackProcessor ou, sem ele, por AudioWorklet + AudioEncoder (ex.: Safari).
- * Se nenhum dos dois estiver disponível o clipe sairia mudo, então usa MediaRecorder. Falha ao iniciar o AudioWorklet
- * também cai para MediaRecorder (ver createAndStartReplayBuffer).
+ * WebCodecs grava áudio só por MediaStreamTrackProcessor. Sem ele (ex.: Safari) o clipe sairia mudo, então com áudio
+ * usa MediaRecorder.
  * @param {MediaStream} stream
  * @param {"auto" | "mediarecorder"} engine
  * @returns {Promise<boolean>}

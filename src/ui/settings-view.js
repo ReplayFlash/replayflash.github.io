@@ -200,6 +200,19 @@ function settingsCard(titleText, children) {
 }
 
 /**
+ * Troca a resolução; escolher 4K avisa que pode travar.
+ * @param {AppContext} ctx
+ * @param {string} value
+ * @returns {void}
+ */
+function chooseResolution(ctx, value) {
+    ctx.updateSettings({ resolution: /** @type {Settings["resolution"]} */ (value) });
+    if (value === "2160p") {
+        ctx.showToast(t("settings.resolution.4kToast"));
+    }
+}
+
+/**
  * Controles de captura: tempos, resolução, fps, câmera, microfone, áudio e enquadramento da prévia.
  * @param {AppContext} ctx
  * @returns {{
@@ -215,7 +228,7 @@ function createCaptureControls(ctx) {
         resolutionSelect: createSelect(
             t("settings.resolution"),
             Object.keys(RESOLUTIONS).map((key) => ({ value: key, text: t(`settings.resolution.${key}`) })),
-            (value) => ctx.updateSettings({ resolution: /** @type {Settings["resolution"]} */ (value) })
+            (value) => chooseResolution(ctx, value)
         ),
         frameRateSelect: createSelect(
             t("settings.fps"),

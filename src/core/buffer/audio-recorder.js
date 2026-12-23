@@ -1,7 +1,6 @@
 // @ts-check
 import { AUDIO_BITRATE } from "../../config/constants.js";
 import { findAudioCodec } from "./audio-codec.js";
-import { batchDurationUs } from "./pcm-batch.js";
 
 /** @typedef {import("./types.js").StoredChunk} StoredChunk */
 /** @typedef {import("./types.js").AudioMuxFormat} AudioMuxFormat */
@@ -76,18 +75,11 @@ export class AudioRecorder {
     }
 
     /**
-     * Inicia a fonte. Com formato conhecido antes do dado (AudioWorklet), confere o codec já aqui:
-     * sem codec, para tudo e rejeita, para o buffer cair para MediaRecorder.
      * @returns {Promise<void>}
      */
     async start() {
         this.#active = true;
         await this.#source.start((data) => this.#onData(data), () => this.#fail());
-        const format = this.#source.format;
-        if (format && !(await this.#enqueue(() => this.#ensureCodec(format.sampleRate, format.numberOfChannels)))) {
-            this.stop();
-            throw new Error("unsupported");
-        }
         this.#started = true;
     }
 
@@ -189,7 +181,7 @@ export class AudioRecorder {
             return;
         }
         if (this.#offsetUs === null) {
-            this.#offsetUs = this.#firstOffsetUs(data);
+            this.#offsetUs = Math.round(performance.now() * 1000) - data.timestamp;
         }
         if (!this.#encoder && !(await this.#configure(data))) {
             return;
@@ -199,21 +191,6 @@ export class AudioRecorder {
             return;
         }
         encoder.encode(data);
-    }
-
-    /**
-     * Desloca o relógio da fonte para o de performance.now() (µs). Com linha do tempo "performance", não há deslocamento.
-     * No MediaStreamTrackProcessor, o primeiro lote só fica pronto depois de tocado inteiro: a chegada é a duração
-     * depois do início, então ela é descontada (sem isso o áudio sairia atrasado em relação ao vídeo).
-     * @param {AudioData} data
-     * @returns {number}
-     */
-    #firstOffsetUs(data) {
-        if (this.#source.timeline === "performance") {
-            return 0;
-        }
-        const durationUs = batchDurationUs(data.numberOfFrames, data.sampleRate);
-        return Math.round(performance.now() * 1000) - data.timestamp - durationUs;
     }
 
     /**
