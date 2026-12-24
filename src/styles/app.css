@@ -1655,6 +1655,19 @@ ui5-button {
     color: var(--rf-text-muted);
 }
 
+.probe-log {
+    max-height: 12rem;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: 12px;
+    background: var(--rf-surface-2);
+    color: var(--rf-text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
 .button-row {
     display: flex;
     flex-wrap: wrap;

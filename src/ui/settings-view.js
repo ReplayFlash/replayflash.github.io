@@ -6,7 +6,8 @@ import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/StepInput.js";
 import "@ui5/webcomponents/dist/Switch.js";
 import "@ui5/webcomponents-icons/dist/add.js";
-import { DEFAULT_SETTINGS, LIMITS, RESOLUTIONS, FRAME_RATES } from "../config/constants.js";
+import "@ui5/webcomponents-icons/dist/lab.js";
+import { DEFAULT_SETTINGS, LIMITS, PROBE_TIMEOUT_MS, RESOLUTIONS, FRAME_RATES } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
 import { listMediaDevices } from "../core/camera.js";
 import { maxBeforeSeconds } from "../core/settings.js";
@@ -20,6 +21,7 @@ import { asUiInput, h, setVisible } from "./dom.js";
 
 const DEVICE_PREFIX = "device:";
 const FACING_PREFIX = "facing:";
+const PROBE_MAX_LINES = 20;
 
 /**
  * @param {string} labelText
@@ -267,9 +269,9 @@ function createCaptureControls(ctx) {
 }
 
 /**
- * Gatilhos: teclado, controle, fone e os botões de aprender/restaurar.
+ * Gatilhos: teclado, controle, fone, os botões de aprender/restaurar e o teste de botões.
  * @param {AppContext} ctx
- * @returns {{ keyboardSwitch: HTMLElement, gamepadSwitch: HTMLElement, mediaSessionSwitch: HTMLElement, triggerList: HTMLElement, learnButton: HTMLElement, restoreButton: HTMLElement }}
+ * @returns {{ keyboardSwitch: HTMLElement, gamepadSwitch: HTMLElement, mediaSessionSwitch: HTMLElement, triggerList: HTMLElement, learnButton: HTMLElement, restoreButton: HTMLElement, probeButton: HTMLElement, probeLog: HTMLElement }}
  */
 function createTriggerControls(ctx) {
     return {
@@ -278,8 +280,33 @@ function createTriggerControls(ctx) {
         mediaSessionSwitch: createSwitch(t("settings.mediaSession"), (checked) => ctx.updateSettings({ mediaSessionEnabled: checked })),
         triggerList: h("div", { class: "trigger-list" }),
         learnButton: h("ui5-button", { icon: "add" }, [t("settings.learn")]),
-        restoreButton: h("ui5-button", { design: "Transparent" }, [t("settings.restoreTriggers")])
+        restoreButton: h("ui5-button", { design: "Transparent" }, [t("settings.restoreTriggers")]),
+        probeButton: h("ui5-button", { icon: "lab" }, [t("settings.probe.start")]),
+        probeLog: h("div", { class: "probe-log" }, [probeEmptyNote()])
     };
+}
+
+/**
+ * Aviso do log do teste enquanto nenhum sinal chegou.
+ * @returns {HTMLElement}
+ */
+function probeEmptyNote() {
+    return h("span", { class: "setting-help probe-empty" }, [t("settings.probe.empty")]);
+}
+
+/**
+ * Adiciona um sinal bruto no topo do log; passando do limite, descarta as linhas mais antigas.
+ * @param {HTMLElement} log
+ * @param {string} signal
+ * @returns {void}
+ */
+function addProbeLine(log, signal) {
+    const time = new Date().toLocaleTimeString(undefined, { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    log.querySelector(".probe-empty")?.remove();
+    log.prepend(h("div", {}, [`${time}  ${signal}`]));
+    while (log.childElementCount > PROBE_MAX_LINES) {
+        log.lastElementChild?.remove();
+    }
 }
 
 /**
@@ -377,9 +404,11 @@ export function createSettingsView(ctx) {
      */
     async function learnTrigger() {
         triggers.learnButton.setAttribute("disabled", "");
+        triggers.probeButton.setAttribute("disabled", "");
         ctx.showToast(t("settings.learn.waiting"));
         const token = await ctx.triggers.learnNext();
         triggers.learnButton.removeAttribute("disabled");
+        triggers.probeButton.removeAttribute("disabled");
         if (token === null) {
             ctx.showToast(t("settings.learn.timeout"));
             return;
@@ -393,7 +422,52 @@ export function createSettingsView(ctx) {
         ctx.showToast(t("settings.learn.added"));
     }
 
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let probeTimer;
+    let probing = false;
+
+    /**
+     * Encerra o teste de botões e restaura os botões de aprender.
+     * @returns {void}
+     */
+    function stopProbe() {
+        if (!probing) {
+            return;
+        }
+        probing = false;
+        clearTimeout(probeTimer);
+        document.removeEventListener("visibilitychange", onProbeVisibility);
+        ctx.triggers.probe(null);
+        triggers.probeButton.textContent = t("settings.probe.start");
+        triggers.learnButton.removeAttribute("disabled");
+    }
+
+    /**
+     * Página oculta (app em segundo plano ou tela apagada): o teste termina.
+     * @returns {void}
+     */
+    function onProbeVisibility() {
+        if (document.hidden) {
+            stopProbe();
+        }
+    }
+
+    /**
+     * Começa o teste de botões: todo sinal bruto vai para o log, sem disparar replay.
+     * @returns {void}
+     */
+    function startProbe() {
+        probing = true;
+        triggers.probeLog.replaceChildren(probeEmptyNote());
+        triggers.probeButton.textContent = t("settings.probe.stop");
+        triggers.learnButton.setAttribute("disabled", "");
+        document.addEventListener("visibilitychange", onProbeVisibility);
+        probeTimer = setTimeout(stopProbe, PROBE_TIMEOUT_MS);
+        ctx.triggers.probe((signal) => addProbeLine(triggers.probeLog, signal));
+    }
+
     triggers.learnButton.addEventListener("click", () => void learnTrigger());
+    triggers.probeButton.addEventListener("click", () => (probing ? stopProbe() : startProbe()));
     triggers.restoreButton.addEventListener("click", () => {
         ctx.updateSettings({ triggerTokens: [...DEFAULT_SETTINGS.triggerTokens] });
         ctx.showToast(t("settings.restored"));
@@ -421,7 +495,10 @@ export function createSettingsView(ctx) {
         h("div", { class: "trigger-block" }, [
             h("span", { class: "setting-label" }, [t("settings.triggers.current")]),
             triggers.triggerList,
-            h("div", { class: "button-row" }, [triggers.learnButton, triggers.restoreButton])
+            h("div", { class: "button-row" }, [triggers.learnButton, triggers.restoreButton]),
+            h("div", { class: "button-row" }, [triggers.probeButton]),
+            triggers.probeLog,
+            h("p", { class: "card-note" }, [t("settings.probe.help")])
         ])
     ]);
     const appearanceCard = settingsCard(t("settings.section.appearance"), [
@@ -443,6 +520,8 @@ export function createSettingsView(ctx) {
             void refreshEngineHelp();
             void refreshDevices();
         },
-        onHide() {}
+        onHide() {
+            stopProbe();
+        }
     };
 }

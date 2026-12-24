@@ -2,7 +2,7 @@
 import { LEARN_TIMEOUT_MS, TRIGGER_COOLDOWN_MS } from "../config/constants.js";
 
 /** @typedef {import("./settings.js").Settings} Settings */
-/** @typedef {{ start(): void, stop(): void, updateSettings(settings: Settings): void, learnNext(): Promise<string | null> }} TriggerController */
+/** @typedef {{ start(): void, stop(): void, updateSettings(settings: Settings): void, learnNext(): Promise<string | null>, probe(listener: ((signal: string) => void) | null): void }} TriggerController */
 
 const WAV_SAMPLE_RATE = 8000;
 const WAV_SECONDS = 1;
@@ -16,6 +16,7 @@ const UI5_PREFIX = "UI5-";
 const UI5_SHELLBAR = "UI5-SHELLBAR";
 const REPLAY_BUTTON_CLASS = "replay-button";
 const DEFAULT_MEDIA_TITLE = "Replay";
+const SIGNAL_WINDOW_MS = 300;
 
 /**
  * @param {DataView} view
@@ -89,6 +90,16 @@ function mediaToken(action) {
 }
 
 /**
+ * Sinal bruto de teclado para o modo teste.
+ * @param {"keydown" | "keyup"} kind
+ * @param {KeyboardEvent} event
+ * @returns {string}
+ */
+function keySignal(kind, event) {
+    return `${kind} key=${event.key} code=${event.code}`;
+}
+
+/**
  * Detecta a borda de subida de cada botão de cada controle conectado.
  * @param {(token: string) => void} onButtonPress
  * @returns {{ setActive(value: boolean): void }}
@@ -158,21 +169,87 @@ function createGamepadPoller(onButtonPress) {
 }
 
 /**
- * Sessão de mídia com WAV silencioso: o fone/controle envia play/pause/próxima como ação de mídia.
- * @param {(action: string) => void} onAction
- * @param {string} title
+ * Sinais do modo teste que não passam pelos gatilhos: keyup, foco da janela e visibilidade.
+ * @param {(signal: string) => void} report
  * @returns {{ setActive(value: boolean): void }}
  */
-function createMediaSession(onAction, title) {
+function createProbeListeners(report) {
+    let attached = false;
+    /** @param {KeyboardEvent} event */
+    const onKeyUp = (event) => report(keySignal("keyup", event));
+    const onBlur = () => report("window blur");
+    const onFocus = () => report("window focus");
+    const onVisibility = () => report(`visibility ${document.visibilityState}`);
+
+    return {
+        setActive(value) {
+            if (value === attached) {
+                return;
+            }
+            attached = value;
+            if (value) {
+                window.addEventListener("keyup", onKeyUp, { capture: true });
+                window.addEventListener("blur", onBlur);
+                window.addEventListener("focus", onFocus);
+                document.addEventListener("visibilitychange", onVisibility);
+            } else {
+                window.removeEventListener("keyup", onKeyUp, { capture: true });
+                window.removeEventListener("blur", onBlur);
+                window.removeEventListener("focus", onFocus);
+                document.removeEventListener("visibilitychange", onVisibility);
+            }
+        }
+    };
+}
+
+/**
+ * Sessão de mídia com WAV silencioso: o fone/controle envia play/pause/próxima como ação de mídia.
+ * Também observa pause/play do próprio <audio> (iOS pode pausar direto, sem chamar o handler).
+ * @param {(action: string, source: "session" | "element") => void} onAction
+ * @param {string} title
+ * @param {(message: string) => void} onError
+ * @returns {{ setActive(value: boolean): void }}
+ */
+function createMediaSession(onAction, title, onError) {
     let active = false;
+    let selfChanges = 0;
+    let lastSelfChangeAt = -Infinity;
     /** @type {HTMLAudioElement | null} */
     let audio = null;
     /** @type {string | null} */
     let objectUrl = null;
 
-    const playSilence = () => {
-        audio?.play().catch(() => {});
+    /** @param {Error} error */
+    const onPlayRejected = (error) => {
+        if (error.name !== "AbortError") {
+            onError(`audio play rejected: ${error.name}`);
+        }
     };
+
+    const playSilence = () => {
+        if (!audio) {
+            return;
+        }
+        selfChanges++;
+        lastSelfChangeAt = performance.now();
+        audio.play().catch(onPlayRejected).finally(() => {
+            selfChanges--;
+        });
+    };
+
+    /** @param {"pause" | "play"} action */
+    const onElementEvent = (action) => {
+        const echoOfSelf = performance.now() - lastSelfChangeAt < SIGNAL_WINDOW_MS;
+        if (selfChanges > 0 || echoOfSelf || document.hidden) {
+            return;
+        }
+        onAction(action, "element");
+        if (action === "pause") {
+            playSilence();
+        }
+    };
+    const onElementPause = () => onElementEvent("pause");
+    const onElementPlay = () => onElementEvent("play");
 
     /**
      * @param {typeof MEDIA_ACTIONS[number]} action
@@ -190,12 +267,14 @@ function createMediaSession(onAction, title) {
         objectUrl = URL.createObjectURL(new Blob([buildSilentWav()], { type: "audio/wav" }));
         audio = new Audio(objectUrl);
         audio.loop = true;
+        audio.addEventListener("pause", onElementPause);
+        audio.addEventListener("play", onElementPlay);
         playSilence();
         navigator.mediaSession.metadata = new MediaMetadata({ title });
         navigator.mediaSession.playbackState = "playing";
         for (const action of MEDIA_ACTIONS) {
             setHandler(action, () => {
-                onAction(action);
+                onAction(action, "session");
                 if (KEEP_ALIVE_ACTIONS.includes(action)) {
                     playSilence();
                 }
@@ -207,7 +286,11 @@ function createMediaSession(onAction, title) {
         for (const action of MEDIA_ACTIONS) {
             setHandler(action, null);
         }
-        audio?.pause();
+        if (audio) {
+            audio.removeEventListener("pause", onElementPause);
+            audio.removeEventListener("play", onElementPlay);
+            audio.pause();
+        }
         audio = null;
         if (objectUrl) {
             URL.revokeObjectURL(objectUrl);
@@ -242,8 +325,18 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
     let running = false;
     let keyboardAttached = false;
     let lastTriggerAt = -Infinity;
+    let lastMediaActionAt = -Infinity;
+    /** @type {((signal: string) => void) | null} */
+    let probeListener = null;
     /** @type {{ resolve: (token: string | null) => void, timer: ReturnType<typeof setTimeout> } | null} */
     let pendingLearn = null;
+
+    /**
+     * @param {string} signal
+     */
+    const report = (signal) => {
+        probeListener?.(signal);
+    };
 
     /**
      * @param {string} source
@@ -283,6 +376,10 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
         if (event.repeat) {
             return;
         }
+        if (probeListener) {
+            report(keySignal("keydown", event));
+            return;
+        }
         const token = keyToken(event);
         if (pendingLearn) {
             event.preventDefault();
@@ -297,7 +394,9 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
      * @param {string} token
      */
     const onGamepadPress = (token) => {
-        if (pendingLearn) {
+        if (probeListener) {
+            report(token.replace("gamepad:", "gamepad "));
+        } else if (pendingLearn) {
             resolveLearn(token);
         } else if (isMapped(token) || isMapped("gamepad:any")) {
             fire("gamepad");
@@ -306,18 +405,43 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
 
     /**
      * @param {string} action
+     * @param {"session" | "element"} source
      */
-    const onMediaAction = (action) => {
+    const onMediaAction = (action, source) => {
+        if (probeListener) {
+            report(`${source === "element" ? "audio" : "media"} ${action}`);
+            return;
+        }
+        const now = performance.now();
+        if (now - lastMediaActionAt < SIGNAL_WINDOW_MS) {
+            return;
+        }
+        lastMediaActionAt = now;
         const token = mediaToken(action);
         if (pendingLearn) {
             resolveLearn(token);
-        } else if (current.mediaSessionEnabled || isMapped(token)) {
+        } else if (mayFireMedia(action, source)) {
             fire("media");
         }
     };
 
+    /**
+     * Interrupção do iOS (origem "element") só dispara replay se o botão foi aprendido, e nunca por "play".
+     * @param {string} action
+     * @param {"session" | "element"} source
+     * @returns {boolean}
+     */
+    const mayFireMedia = (action, source) => {
+        const mapped = isMapped(mediaToken(action));
+        if (source === "element") {
+            return mapped && action !== "play";
+        }
+        return current.mediaSessionEnabled || mapped;
+    };
+
     const gamepad = createGamepadPoller(onGamepadPress);
-    const media = createMediaSession(onMediaAction, mediaTitle);
+    const media = createMediaSession(onMediaAction, mediaTitle, report);
+    const probeListeners = createProbeListeners(report);
 
     /**
      * @param {boolean} active
@@ -341,9 +465,12 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
 
     function sync() {
         const learning = pendingLearn !== null;
-        setKeyboardListener(learning || (running && current.keyboardEnabled));
-        gamepad.setActive(learning || (running && current.gamepadEnabled));
-        media.setActive(learning || (running && (current.mediaSessionEnabled || hasMediaTokens())));
+        const probing = probeListener !== null;
+        const active = learning || probing;
+        setKeyboardListener(active || (running && current.keyboardEnabled));
+        gamepad.setActive(active || (running && current.gamepadEnabled));
+        media.setActive(active || (running && (current.mediaSessionEnabled || hasMediaTokens())));
+        probeListeners.setActive(probing);
     }
 
     return {
@@ -361,10 +488,15 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
         },
         learnNext() {
             resolveLearn(null);
+            probeListener = null;
             return new Promise((resolve) => {
                 pendingLearn = { resolve, timer: setTimeout(() => resolveLearn(null), LEARN_TIMEOUT_MS) };
                 sync();
             });
+        },
+        probe(listener) {
+            probeListener = listener;
+            sync();
         }
     };
 }

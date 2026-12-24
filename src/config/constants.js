@@ -36,6 +36,7 @@ export const RESOLUTIONS = Object.freeze({
 export const FRAME_RATES = Object.freeze([30, 60]);
 export const TRIGGER_COOLDOWN_MS = 1500;
 export const LEARN_TIMEOUT_MS = 10000;
+export const PROBE_TIMEOUT_MS = 60000;
 export const KEYFRAME_INTERVAL_US = 500_000;
 export const BUFFER_MARGIN_SECONDS = 2;
 export const RECORDER_SEGMENT_SECONDS = 10;
