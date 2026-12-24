@@ -8,7 +8,9 @@ const WAV_SAMPLE_RATE = 8000;
 const WAV_SECONDS = 1;
 const WAV_BITS_PER_SAMPLE = 16;
 const WAV_HEADER_BYTES = 44;
-const MEDIA_ACTIONS = /** @type {const} */ (["play", "pause", "nexttrack", "previoustrack"]);
+const MEDIA_ACTIONS = /** @type {const} */ (["play", "pause", "stop", "nexttrack", "previoustrack", "seekforward", "seekbackward"]);
+/** @type {string[]} */
+const KEEP_ALIVE_ACTIONS = ["pause", "stop"];
 const INTERACTIVE_TAGS = ["VIDEO", "AUDIO", "BUTTON", "A", "SELECT", "TEXTAREA", "INPUT"];
 const UI5_PREFIX = "UI5-";
 const UI5_SHELLBAR = "UI5-SHELLBAR";
@@ -76,6 +78,14 @@ function isInteractiveTarget(event) {
  */
 function keyToken(event) {
     return `key:${event.code || event.key}`;
+}
+
+/**
+ * @param {string} action
+ * @returns {string}
+ */
+function mediaToken(action) {
+    return `media:${action}`;
 }
 
 /**
@@ -149,11 +159,11 @@ function createGamepadPoller(onButtonPress) {
 
 /**
  * Sessão de mídia com WAV silencioso: o fone/controle envia play/pause/próxima como ação de mídia.
- * @param {() => void} onPress
+ * @param {(action: string) => void} onAction
  * @param {string} title
  * @returns {{ setActive(value: boolean): void }}
  */
-function createMediaSession(onPress, title) {
+function createMediaSession(onAction, title) {
     let active = false;
     /** @type {HTMLAudioElement | null} */
     let audio = null;
@@ -183,13 +193,14 @@ function createMediaSession(onPress, title) {
         playSilence();
         navigator.mediaSession.metadata = new MediaMetadata({ title });
         navigator.mediaSession.playbackState = "playing";
-        setHandler("play", onPress);
-        setHandler("pause", () => {
-            onPress();
-            playSilence();
-        });
-        setHandler("nexttrack", onPress);
-        setHandler("previoustrack", onPress);
+        for (const action of MEDIA_ACTIONS) {
+            setHandler(action, () => {
+                onAction(action);
+                if (KEEP_ALIVE_ACTIONS.includes(action)) {
+                    playSilence();
+                }
+            });
+        }
     };
 
     const stop = () => {
@@ -293,8 +304,20 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
         }
     };
 
+    /**
+     * @param {string} action
+     */
+    const onMediaAction = (action) => {
+        const token = mediaToken(action);
+        if (pendingLearn) {
+            resolveLearn(token);
+        } else if (current.mediaSessionEnabled || isMapped(token)) {
+            fire("media");
+        }
+    };
+
     const gamepad = createGamepadPoller(onGamepadPress);
-    const media = createMediaSession(() => fire("media"), mediaTitle);
+    const media = createMediaSession(onMediaAction, mediaTitle);
 
     /**
      * @param {boolean} active
@@ -311,11 +334,16 @@ export function createTriggerController({ settings, onTrigger, mediaTitle = DEFA
         }
     };
 
+    /**
+     * @returns {boolean}
+     */
+    const hasMediaTokens = () => current.triggerTokens.some((token) => token.startsWith("media:"));
+
     function sync() {
         const learning = pendingLearn !== null;
         setKeyboardListener(learning || (running && current.keyboardEnabled));
         gamepad.setActive(learning || (running && current.gamepadEnabled));
-        media.setActive(running && current.mediaSessionEnabled);
+        media.setActive(learning || (running && (current.mediaSessionEnabled || hasMediaTokens())));
     }
 
     return {

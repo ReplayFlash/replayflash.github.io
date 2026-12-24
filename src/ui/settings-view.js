@@ -70,8 +70,28 @@ function createSwitch(labelText, onChange) {
     return toggle;
 }
 
+/** @type {Readonly<Record<string, string>>} */
+const MEDIA_ACTION_KEYS = Object.freeze({
+    play: "settings.media.play",
+    pause: "settings.media.pause",
+    stop: "settings.media.stop",
+    nexttrack: "settings.media.nexttrack",
+    previoustrack: "settings.media.previoustrack",
+    seekforward: "settings.media.seekforward",
+    seekbackward: "settings.media.seekbackward"
+});
+
 /**
- * Texto legível para um token de gatilho ("key:Space", "gamepad:2", "gamepad:any").
+ * Nome legível de uma ação de mídia ("play" → "Play"); ação desconhecida aparece crua.
+ * @param {string} action
+ * @returns {string}
+ */
+function mediaActionName(action) {
+    return Object.keys(MEDIA_ACTION_KEYS).includes(action) ? t(MEDIA_ACTION_KEYS[action]) : action;
+}
+
+/**
+ * Texto legível para um token de gatilho ("key:Space", "gamepad:2", "gamepad:any", "media:play").
  * @param {string} token
  * @returns {string}
  */
@@ -87,6 +107,9 @@ function describeToken(token) {
     }
     if (kind === "gamepad") {
         return t("settings.token.gamepad", name);
+    }
+    if (kind === "media") {
+        return t("settings.token.media", mediaActionName(name));
     }
     return t("settings.token.other", token);
 }
@@ -361,7 +384,12 @@ export function createSettingsView(ctx) {
             ctx.showToast(t("settings.learn.timeout"));
             return;
         }
-        ctx.updateSettings({ triggerTokens: [...ctx.getSettings().triggerTokens, token] });
+        const { triggerTokens } = ctx.getSettings();
+        if (triggerTokens.includes(token)) {
+            ctx.showToast(t("settings.learn.duplicate"));
+            return;
+        }
+        ctx.updateSettings({ triggerTokens: [...triggerTokens, token] });
         ctx.showToast(t("settings.learn.added"));
     }
 
