@@ -125,10 +125,12 @@ function fillCombo(combo, names, value) {
 /**
  * Diálogo de edição do lance do replay: lance, time, jogador, 2ª pessoa e observação.
  * Salvar grava pelo setReplayPlay e emite "replay-updated" com o resumo novo; "Remover lance" tira só o lance.
+ * onClose roda sempre que o diálogo fecha (salvar, cancelar ou fechamento pela tela).
  * @param {AppContext} ctx
+ * @param {() => void} [onClose]
  * @returns {{ element: HTMLElement, open: (replay: ReplaySummary) => void, close: () => void }}
  */
-export function createTagEditor(ctx) {
+export function createTagEditor(ctx, onClose) {
     /** @type {ReplaySummary | null} */
     let current = null;
     /** @type {Sport} */
@@ -323,6 +325,7 @@ export function createTagEditor(ctx) {
     dialog.addEventListener("close", () => {
         if (!dialog.hasAttribute("open")) {
             current = null;
+            onClose?.();
         }
     });
 

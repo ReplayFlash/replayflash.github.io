@@ -91,6 +91,7 @@ export const SHARE_PART_MAX_BYTES = 150 * 1024 * 1024;
 export const SHARE_PART_MAX_FILES = 10;
 export const TAG_BAR_TIMEOUT_MS = 10000;
 export const SETTINGS_STORAGE_KEY = "replay-flash.settings";
+export const BUBBLE_POSITION_KEY = "replay-flash.bubble";
 export const DB_NAME = "replay-flash";
 export const DB_VERSION = 3;
 export const STORE_REPLAYS = "replays";

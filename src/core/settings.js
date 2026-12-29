@@ -402,6 +402,15 @@ export function activePlayersOf(team) {
 }
 
 /**
+ * A barra de anotação aparece só com esporte escolhido ou jogadores ativos (no genérico sem jogadores, nada muda).
+ * @param {Settings} settings
+ * @returns {boolean}
+ */
+export function wantsTagBar(settings) {
+    return settings.sport !== "generic" || playingTeams(settings).some((team) => activePlayersOf(team).length > 0);
+}
+
+/**
  * Subconjunto do Navigator usado na detecção; o `navigator` real satisfaz este tipo.
  * @typedef {{ userAgent?: string, platform?: string, maxTouchPoints?: number, deviceMemory?: number,
  *   hardwareConcurrency?: number, userAgentData?: { platform?: string } }} NavigatorLike

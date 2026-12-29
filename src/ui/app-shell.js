@@ -11,6 +11,7 @@ import { loadSettings, saveSettings } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { createCameraView } from "./camera-view.js";
 import { emit, h, setVisible } from "./dom.js";
+import { createReplayBubble } from "./replay-bubble.js";
 import { createReplaysView } from "./replays-view.js";
 import { createSettingsView } from "./settings-view.js";
 import { createSummaryView } from "./summary-view.js";
@@ -153,6 +154,7 @@ export function mountApp(root, updates) {
 
     const tabs = NAV_ITEMS.map(createTab);
     const tabbar = h("nav", { class: "app-tabbar", "aria-label": t("nav.label") }, tabs);
+    const bubble = createReplayBubble({ ctx, area: content });
 
     let currentRoute = "";
     let currentKey = "";
@@ -187,6 +189,7 @@ export function mountApp(root, updates) {
         if (routeChanged) {
             views[currentRoute]?.onHide();
             currentRoute = route;
+            bubble.setRoute(route);
             for (const [name, view] of Object.entries(views)) {
                 if (view) {
                     showView(name, view.element, name === route);
@@ -197,7 +200,7 @@ export function mountApp(root, updates) {
         syncNavigation(route);
     }
 
-    const shell = h("div", { class: "app-shell" }, [createHeader(), content, tabbar, toast]);
+    const shell = h("div", { class: "app-shell" }, [createHeader(), content, tabbar, toast, bubble.element]);
     root.append(shell);
     window.addEventListener("hashchange", showRoute);
     showRoute();

@@ -12,6 +12,8 @@ export const MESSAGES = Object.freeze({
     "camera.exitFullscreen": "Sair da tela cheia",
     "camera.stop": "Parar câmera",
     "camera.replay": "Salvar replay",
+    "bubble.replay": "Salvar replay",
+    "bubble.tag": "Anotar",
     "camera.saved": "Replay salvo ({0} s)",
     "camera.savedNoAudio": "Replay salvo ({0} s), sem áudio.",
     "camera.saveError": "Não foi possível salvar o replay.",

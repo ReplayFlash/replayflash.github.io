@@ -17,7 +17,7 @@ import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
 import { createThumbnail, createVideoFrameThumbnail } from "../core/thumbnail.js";
 import { createZoomController } from "../core/zoom.js";
-import { activePlayersOf, playingTeams } from "../core/settings.js";
+import { wantsTagBar } from "../core/settings.js";
 import { requestPersistentStorage, saveReplay } from "../core/replay-store.js";
 import { createWakeLock } from "../core/wake-lock.js";
 import { isFullscreen, onFullscreenChange, toggleFullscreen } from "../core/fullscreen.js";
@@ -55,6 +55,7 @@ const ZOOM_ERROR_INTERVAL_MS = 3000;
 const MAX_RECOVERIES = 3;
 const RECOVERY_WINDOW_MS = 120000;
 const RENEW_COALESCE_MS = 500;
+const RESTART_RENEW_DELAY_MS = 300;
 /** @type {(keyof Settings)[]} */
 const LAUNCH_FIELDS = [
     "beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "videoDeviceId", "audioDeviceId", "engine", "audioEnabled"
@@ -68,15 +69,6 @@ const LAUNCH_FIELDS = [
  */
 function hasLaunchChange(launched, current) {
     return LAUNCH_FIELDS.some((field) => launched[field] !== current[field]);
-}
-
-/**
- * A barra de anotação aparece só com esporte escolhido ou jogadores ativos (no genérico sem jogadores, nada muda).
- * @param {Settings} settings
- * @returns {boolean}
- */
-function wantsTagBar(settings) {
-    return settings.sport !== "generic" || playingTeams(settings).some((team) => activePlayersOf(team).length > 0);
 }
 
 /**
@@ -340,10 +332,20 @@ export function createCameraView(ctx) {
     let launchedWith = null;
     /** @type {boolean | null} */
     let lastBusy = null;
+    /** @type {boolean | null} */
+    let lastLive = null;
+    /** Liga durante releaseCamera: a prévia não inicia watch nem renova enquanto a câmera é solta. */
+    let releasing = false;
     let statusTimer = 0;
     let restartTimer = 0;
     let renewTimer = 0;
     let lastRenewAt = -Infinity;
+    let restartRenewTimer = 0;
+    /** Renovação pedida enquanto a câmera subia (onShow durante o reinício); roda quando startCamera termina. */
+    let renewPending = false;
+    /** Último tamanho de quadro conhecido da prévia; mudança depois disso renova o <video>. */
+    let lastFrameWidth = 0;
+    let lastFrameHeight = 0;
     let persistRequested = false;
     /** @type {string | null} */
     let warnedResolutionKey = null;
@@ -386,9 +388,11 @@ export function createCameraView(ctx) {
      */
     function notifyCameraState() {
         const busy = state.running || state.starting;
-        if (busy !== lastBusy) {
+        const live = state.running;
+        if (busy !== lastBusy || live !== lastLive) {
             lastBusy = busy;
-            emit(ctx.events, "camera-state", { running: busy });
+            lastLive = live;
+            emit(ctx.events, "camera-state", { running: busy, live });
         }
     }
 
@@ -718,7 +722,7 @@ export function createCameraView(ctx) {
         stream = await openCamera(settings);
         warnIfAudioMissing(settings, stream);
         warnIfResolutionShort(settings, stream);
-        layout.video.srcObject = stream;
+        swapPreviewVideo(stream);
         const controller = createZoomController(stream);
         zoom = controller;
         await restoreZoom(controller, zoomCarry, settings, showZoomError);
@@ -739,6 +743,10 @@ export function createCameraView(ctx) {
         watchdog.start();
         refreshLayout();
         syncPreviewWatch();
+        if (renewPending) {
+            renewPending = false;
+            renewAfterRestart();
+        }
     }
 
     /**
@@ -746,21 +754,32 @@ export function createCameraView(ctx) {
      * @returns {Promise<void>}
      */
     async function releaseCamera() {
+        releasing = true;
         watchdog.stop();
         previewFitter.stopWatch();
         cancelDeferredRecovery();
-        await waitForCaptureIdle();
-        zoom = null;
-        window.clearInterval(statusTimer);
-        watchedTrack?.removeEventListener("ended", requestRecovery);
-        watchedTrack = null;
-        await buffer?.stop();
-        buffer = null;
-        closeCamera(stream);
-        stream = null;
-        layout.video.srcObject = null;
-        await wakeLock.disable();
-        state.running = false;
+        cancelRestartRenew();
+        renewPending = false;
+        try {
+            await waitForCaptureIdle();
+            zoom = null;
+            window.clearInterval(statusTimer);
+            watchedTrack?.removeEventListener("ended", requestRecovery);
+            watchedTrack = null;
+            await buffer?.stop();
+            buffer = null;
+            closeCamera(stream);
+            stream = null;
+            layout.video.srcObject = null;
+            await wakeLock.disable();
+            state.running = false;
+        } finally {
+            previewFitter.stopWatch();
+            window.clearTimeout(renewTimer);
+            renewTimer = 0;
+            cancelRestartRenew();
+            releasing = false;
+        }
     }
 
     /**
@@ -840,7 +859,32 @@ export function createCameraView(ctx) {
         await launch();
         if (state.running) {
             ctx.showToast(t("camera.restarted"));
+            renewAfterRestart();
         }
+    }
+
+    /**
+     * Renova a prévia depois de um reinício com a tela da câmera ativa; a espera dá tempo ao WebKit de acertar o quadro.
+     * Fora da tela não faz nada: o onShow renova ao voltar.
+     * @returns {void}
+     */
+    function renewAfterRestart() {
+        cancelRestartRenew();
+        if (!routeActive) {
+            return;
+        }
+        restartRenewTimer = window.setTimeout(() => {
+            restartRenewTimer = 0;
+            renewPreviewVideo();
+        }, RESTART_RENEW_DELAY_MS);
+    }
+
+    /**
+     * @returns {void}
+     */
+    function cancelRestartRenew() {
+        window.clearTimeout(restartRenewTimer);
+        restartRenewTimer = 0;
     }
 
     /**
@@ -936,12 +980,14 @@ export function createCameraView(ctx) {
     async function runCapture(activeBuffer) {
         const settings = ctx.getSettings();
         const rotation = rotationFor(settings);
+        let countdownTimer = 0;
         state.capturing = true;
-        runFlash("flash");
-        navigator.vibrate?.(VIBRATION_MS);
-        render();
-        const countdownTimer = startCountdown(settings.afterSeconds);
         try {
+            emit(ctx.events, "capture-state", { capturing: true });
+            runFlash("flash");
+            navigator.vibrate?.(VIBRATION_MS);
+            render();
+            countdownTimer = startCountdown(settings.afterSeconds);
             const thumbPromise = Promise.resolve()
                 .then(() => createVideoFrameThumbnail(layout.video, zoom?.getDigitalFactor() ?? 1, rotation))
                 .catch(() => null);
@@ -966,6 +1012,7 @@ export function createCameraView(ctx) {
         } finally {
             window.clearInterval(countdownTimer);
             state.capturing = false;
+            emit(ctx.events, "capture-state", { capturing: false });
             render();
         }
     }
@@ -1005,7 +1052,7 @@ export function createCameraView(ctx) {
      * @returns {void}
      */
     function syncPreviewWatch() {
-        if (routeActive && state.running) {
+        if (routeActive && state.running && !releasing) {
             previewFitter.startWatch();
         } else {
             previewFitter.stopWatch();
@@ -1019,7 +1066,25 @@ export function createCameraView(ctx) {
      */
     function watchPreviewVideo(video) {
         video.addEventListener("loadedmetadata", fitIfActive);
-        video.addEventListener("resize", fitIfActive);
+        video.addEventListener("resize", onPreviewResize);
+    }
+
+    /**
+     * Quadro da prévia mudou de tamanho (ex.: a câmera reiniciou com outra resolução): ajusta e, com a tela ativa,
+     * renova o <video>. O primeiro tamanho conhecido não conta como mudança.
+     * @returns {void}
+     */
+    function onPreviewResize() {
+        const { videoWidth, videoHeight } = layout.video;
+        const changed = videoWidth !== 0 && lastFrameWidth !== 0 && (videoWidth !== lastFrameWidth || videoHeight !== lastFrameHeight);
+        if (videoWidth !== 0) {
+            lastFrameWidth = videoWidth;
+            lastFrameHeight = videoHeight;
+        }
+        fitIfActive();
+        if (changed && routeActive) {
+            renewPreviewVideo();
+        }
     }
 
     /**
@@ -1029,7 +1094,7 @@ export function createCameraView(ctx) {
      */
     function unwatchPreviewVideo(video) {
         video.removeEventListener("loadedmetadata", fitIfActive);
-        video.removeEventListener("resize", fitIfActive);
+        video.removeEventListener("resize", onPreviewResize);
     }
 
     /**
@@ -1039,7 +1104,7 @@ export function createCameraView(ctx) {
      * @returns {void}
      */
     function renewPreviewVideo() {
-        if (!state.running || stream === null) {
+        if (releasing || !state.running || stream === null) {
             return;
         }
         const wait = RENEW_COALESCE_MS - (performance.now() - lastRenewAt);
@@ -1192,6 +1257,9 @@ export function createCameraView(ctx) {
         onShow() {
             routeActive = true;
             render();
+            if (state.starting) {
+                renewPending = true;
+            }
             renewPreviewVideo();
             previewFitter.refit();
             syncPreviewWatch();
@@ -1199,6 +1267,7 @@ export function createCameraView(ctx) {
         },
         onHide() {
             routeActive = false;
+            cancelRestartRenew();
             previewFitter.cancel();
             tagBar.close();
             if (isFullscreen(layout.stage)) {

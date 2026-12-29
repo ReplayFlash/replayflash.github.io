@@ -258,7 +258,7 @@ export function createReplaysView(ctx) {
     } = createPlayer();
     const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
     const deleteAllDialog = createConfirmDialog(t("replays.deleteAll.title"), "");
-    const tagEditor = createTagEditor(ctx);
+    const tagEditor = createTagEditor(ctx, onTagEditorClose);
     const sharePartsDialog = createSharePartsDialog(ctx, { onZip: saveArchive, onDone: () => { if (selectMode) { exitSelectMode(); } } });
     const liveRegion = h("p", { class: "visually-hidden", "aria-live": "polite" });
     const root = h("section", { class: "view replays-view" }, [
@@ -754,6 +754,16 @@ export function createReplaysView(ctx) {
     }
 
     /**
+     * Editor de lance fechado: sem o player aberto, volta para a tela que pediu a anotação (se houver).
+     * @returns {void}
+     */
+    function onTagEditorClose() {
+        if (!player.hasAttribute("open")) {
+            returnToRequester();
+        }
+    }
+
+    /**
      * @param {ReplaySummary} replay
      * @param {Blob} blob
      * @returns {File}
@@ -810,16 +820,46 @@ export function createReplaysView(ctx) {
         if (window.location.hash !== "#/replays") {
             window.location.hash = "/replays";
         }
-        if (!allReplays.some((replay) => replay.id === id)) {
-            await refresh();
-        }
-        const replay = allReplays.find((item) => item.id === id);
+        const replay = await findReplay(id);
         if (!replay) {
             ctx.showToast(t("replays.missingVideo"));
             returnToRequester();
             return;
         }
         await openReplay(replay);
+    }
+
+    /**
+     * Acha o replay pelo id; se a lista ainda não o tem, recarrega antes.
+     * @param {string} id
+     * @returns {Promise<ReplaySummary | null>}
+     */
+    async function findReplay(id) {
+        if (!allReplays.some((replay) => replay.id === id)) {
+            await refresh();
+        }
+        return allReplays.find((item) => item.id === id) ?? null;
+    }
+
+    /**
+     * Pedido da bolinha para anotar o replay salvo: leva à aba Replays e abre o editor de lance.
+     * Com returnHash (outra tela), o editor volta para ela ao fechar; a partir de Replays não há retorno.
+     * @param {string} id
+     * @param {string | undefined} returnHash
+     * @returns {Promise<void>}
+     */
+    async function openTagRequested(id, returnHash) {
+        if (window.location.hash !== "#/replays") {
+            requesterHash = returnHash ?? null;
+            window.location.hash = "/replays";
+        }
+        const replay = await findReplay(id);
+        if (!replay) {
+            ctx.showToast(t("replays.missingVideo"));
+            returnToRequester();
+            return;
+        }
+        tagEditor.open(replay);
     }
 
     /**
@@ -1065,6 +1105,10 @@ export function createReplaysView(ctx) {
     ctx.events.addEventListener("replay-open-request", (event) => {
         const { id, returnHash } = /** @type {CustomEvent<{ id: string, returnHash?: string }>} */ (event).detail;
         void openRequested(id, returnHash);
+    });
+    ctx.events.addEventListener("replay-tag-request", (event) => {
+        const { id, returnHash } = /** @type {CustomEvent<{ id: string, returnHash?: string }>} */ (event).detail;
+        void openTagRequested(id, returnHash);
     });
     ctx.events.addEventListener("replay-updated", (event) => onReplayUpdated(/** @type {CustomEvent<ReplaySummary>} */ (event).detail));
     setVisible(batch.shareButton, canShareAll);
