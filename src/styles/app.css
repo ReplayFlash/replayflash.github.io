@@ -1818,10 +1818,10 @@ ui5-button {
         display: flex;
         flex-direction: column;
         box-sizing: border-box;
-        width: calc(72px + env(safe-area-inset-left, 0px));
-        padding: 0 0 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+        width: calc(72px + env(safe-area-inset-right, 0px));
+        padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0;
         border-top: none;
-        border-right: 1px solid var(--rf-border);
+        border-left: 1px solid var(--rf-border);
     }
 
     .app-tab {
@@ -1852,10 +1852,18 @@ ui5-button {
     }
 
     .camera-stage {
+        --safe-left: env(safe-area-inset-left, 0px);
+        --safe-right: 0px;
         --controls-width: 120px;
         --controls-right: calc(var(--safe-right) + 8px);
         --toolbar-width: calc(3 * 40px + 2 * 6px);
         --tag-top: calc(var(--safe-top) + 56px);
+    }
+
+    .camera-stage:fullscreen,
+    .camera-stage.pseudo-fullscreen {
+        --safe-left: env(safe-area-inset-left, 0px);
+        --safe-right: env(safe-area-inset-right, 0px);
     }
 
     .camera-controls {

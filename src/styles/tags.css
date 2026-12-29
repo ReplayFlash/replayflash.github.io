@@ -208,10 +208,10 @@
     .tag-bar,
     .tag-bar.is-typing {
         top: var(--tag-top);
-        bottom: calc(8px + var(--safe-bottom));
+        bottom: auto;
         left: calc(8px + var(--safe-left));
         right: calc(var(--controls-right) + var(--controls-width) + 8px);
-        max-height: none;
+        max-height: calc(100% - var(--tag-top) - 8px - var(--safe-bottom));
     }
 }
 

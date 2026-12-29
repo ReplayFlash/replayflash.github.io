@@ -98,11 +98,15 @@ export function createTagBar(ctx) {
     let timer;
     /** @type {number | undefined} */
     let blurTimer;
+    /** Passo atual: o "Pular" do cabeçalho salva o que já foi escolhido. @type {"action" | "player" | "assist"} */
+    let step = "action";
+    /** Jogador escolhido antes da assistência (o "Pular" no passo 3 salva com ele). */
+    let pendingPlayer = "";
 
     const status = h("p", { class: "tag-bar-status is-hidden", role: "status" });
     const title = h("span", { class: "tag-bar-title" });
     const skip = h("button", { type: "button", class: "tag-bar-skip" }, [t("tag.bar.skip")]);
-    skip.addEventListener("click", close);
+    skip.addEventListener("click", skipStep);
     const actionRow = h("div", { class: "tag-bar-row", role: "group", "aria-label": t("tag.action") });
     const whoLabel = h("span", { class: "tag-bar-label" });
     const whoRow = h("div", { class: "tag-bar-row", role: "group" });
@@ -270,6 +274,8 @@ export function createTagBar(ctx) {
         hideOtherForm();
         setFooter(null, null);
         setVisible(status, status.textContent !== "");
+        step = "action";
+        pendingPlayer = "";
         setStep("action");
         const actions = SPORT_ACTIONS[ctx.getSettings().sport];
         actionRow.replaceChildren(...actions.map((action) => createChip(actionLabel(action), () => chooseAction(action))));
@@ -297,6 +303,7 @@ export function createTagBar(ctx) {
     function showPlayerStep() {
         hideOtherForm();
         setVisible(status, false);
+        step = "player";
         setStep("player");
         setVisible(actionRow, false);
         setVisible(whoLabel, false);
@@ -329,6 +336,8 @@ export function createTagBar(ctx) {
      * @returns {void}
      */
     function showAssistStep(player, others) {
+        step = "assist";
+        pendingPlayer = player;
         setVisible(status, false);
         whoLabel.textContent = t("tag.bar.assist");
         setVisible(whoLabel, true);
@@ -380,6 +389,18 @@ export function createTagBar(ctx) {
         asUiInput(otherInput).value = "";
         hideOtherForm();
         restartTimer();
+    }
+
+    /**
+     * "Pular" do cabeçalho: no tipo de lance fecha sem anotar; quem fez salva só a ação; assistência salva ação e jogador.
+     * @returns {void}
+     */
+    function skipStep() {
+        if (step === "action") {
+            close();
+            return;
+        }
+        void save(step === "assist" ? pendingPlayer : "", "");
     }
 
     /**
