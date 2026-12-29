@@ -7,8 +7,8 @@
 
 .tag-bar {
     position: absolute;
-    left: 8px;
-    right: 8px;
+    left: calc(8px + var(--safe-left));
+    right: calc(8px + var(--safe-right));
     bottom: var(--tag-bottom);
     z-index: 3;
     display: flex;
@@ -31,8 +31,8 @@
     position: fixed;
     top: 8px;
     bottom: auto;
-    left: 8px;
-    right: 8px;
+    left: calc(8px + var(--safe-left));
+    right: calc(8px + var(--safe-right));
 }
 
 /* Digitando o nome, só sobram título, Pular, o campo e Cancelar/OK: as linhas de chips somem para caber acima do teclado. */
@@ -208,8 +208,8 @@
     .tag-bar,
     .tag-bar.is-typing {
         top: var(--tag-top);
-        bottom: 8px;
-        left: 8px;
+        bottom: calc(8px + var(--safe-bottom));
+        left: calc(8px + var(--safe-left));
         right: calc(var(--controls-right) + var(--controls-width) + 8px);
         max-height: none;
     }
