@@ -216,6 +216,9 @@ export function createReplaysView(ctx) {
     let selected = null;
     /** @type {Blob | null} */
     let selectedBlob = null;
+    /** Hash da tela que pediu o replay (Resumo); ao fechar o player, volta para ela. */
+    /** @type {string | null} */
+    let requesterHash = null;
     /** @type {ReplaySummary[]} */
     let allReplays = [];
     /** @type {ReplaySummary[]} */
@@ -386,6 +389,7 @@ export function createReplaysView(ctx) {
         setVisible(select.selectButton, !selectMode && currentReplays.length > 0);
         setVisible(select.selectAllButton, selectMode);
         setVisible(select.cancelButton, selectMode);
+        renderSummaryButton();
         select.selectAllButton.textContent = areAllSelected(selectedIds, visibleIds) ? t("replays.clearSelection") : t("replays.selectAll");
         setBatchLabels(batch, selectMode);
         grid.querySelectorAll(".replay-card").forEach((card) => applyCardSelection(/** @type {HTMLElement} */ (card)));
@@ -573,7 +577,15 @@ export function createReplaysView(ctx) {
             option.element.setAttribute("aria-checked", String(active));
         }
         playFilterBar.render(filterByKind(allReplays, filter), playFilter);
-        setVisible(summaryButton, allReplays.length > 0);
+        renderSummaryButton();
+    }
+
+    /**
+     * Botão Resumo: some sem replays e no modo seleção, para o título ter a linha toda.
+     * @returns {void}
+     */
+    function renderSummaryButton() {
+        setVisible(summaryButton, allReplays.length > 0 && !selectMode);
     }
 
     /**
@@ -709,6 +721,7 @@ export function createReplaysView(ctx) {
             const blob = await getReplayBlob(replay.id);
             if (!blob) {
                 ctx.showToast(t("replays.loadError"));
+                returnToRequester();
                 return;
             }
             revokePlayerUrl();
@@ -723,6 +736,20 @@ export function createReplaysView(ctx) {
             player.setAttribute("open", "");
         } catch {
             ctx.showToast(t("replays.loadError"));
+            returnToRequester();
+        }
+    }
+
+    /**
+     * Volta para a tela que pediu o replay (ex.: Resumo, mesmo dia e filtros) e esquece o pedido.
+     * Sem pedido pendente, não faz nada.
+     * @returns {void}
+     */
+    function returnToRequester() {
+        const hash = requesterHash;
+        requesterHash = null;
+        if (hash) {
+            window.location.replace(`${window.location.pathname}${window.location.search}${hash}`);
         }
     }
 
@@ -773,10 +800,13 @@ export function createReplaysView(ctx) {
 
     /**
      * Pedido de outra tela (ex.: resumo) para abrir um vídeo: leva à aba, atualiza a lista se preciso e abre o replay.
+     * Com returnHash, o player volta para essa tela ao fechar.
      * @param {string} id
+     * @param {string | undefined} returnHash
      * @returns {Promise<void>}
      */
-    async function openRequested(id) {
+    async function openRequested(id, returnHash) {
+        requesterHash = returnHash ?? null;
         if (window.location.hash !== "#/replays") {
             window.location.hash = "/replays";
         }
@@ -784,11 +814,12 @@ export function createReplaysView(ctx) {
             await refresh();
         }
         const replay = allReplays.find((item) => item.id === id);
-        if (replay) {
-            await openReplay(replay);
+        if (!replay) {
+            ctx.showToast(t("replays.missingVideo"));
+            returnToRequester();
             return;
         }
-        ctx.showToast(t("replays.missingVideo"));
+        await openReplay(replay);
     }
 
     /**
@@ -1007,7 +1038,10 @@ export function createReplaysView(ctx) {
     closeButton.addEventListener("click", closePlayer);
     deleteDialog.cancelButton.addEventListener("click", () => deleteDialog.dialog.removeAttribute("open"));
     deleteDialog.confirmButton.addEventListener("click", () => void confirmDelete());
-    player.addEventListener("close", releasePlayer);
+    player.addEventListener("close", () => {
+        releasePlayer();
+        returnToRequester();
+    });
     select.selectButton.addEventListener("click", () => enterSelectMode());
     select.selectAllButton.addEventListener("click", toggleSelectAll);
     select.cancelButton.addEventListener("click", exitSelectMode);
@@ -1028,7 +1062,10 @@ export function createReplaysView(ctx) {
         }
     });
     ctx.events.addEventListener("replay-saved", () => void refresh());
-    ctx.events.addEventListener("replay-open-request", (event) => void openRequested(/** @type {CustomEvent<{ id: string }>} */ (event).detail.id));
+    ctx.events.addEventListener("replay-open-request", (event) => {
+        const { id, returnHash } = /** @type {CustomEvent<{ id: string, returnHash?: string }>} */ (event).detail;
+        void openRequested(id, returnHash);
+    });
     ctx.events.addEventListener("replay-updated", (event) => onReplayUpdated(/** @type {CustomEvent<ReplaySummary>} */ (event).detail));
     setVisible(batch.shareButton, canShareAll);
 
@@ -1038,6 +1075,7 @@ export function createReplaysView(ctx) {
             void refresh();
         },
         onHide() {
+            requesterHash = null;
             closePlayer();
             tagEditor.close();
             sharePartsDialog.close();

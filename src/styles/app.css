@@ -1445,6 +1445,32 @@ ui5-button {
     background: var(--rf-red-strong);
 }
 
+/* Telas estreitas (320 a 430px): ícone em cima e rótulo curto embaixo, sem cortar o texto. */
+
+@media (max-width: 480px) {
+    .player-actions {
+        gap: 6px;
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    .player-actions .player-action {
+        flex-direction: column;
+        gap: 4px;
+        height: 60px;
+        padding: 0 4px;
+        font-size: 12px;
+    }
+}
+
+/* Paisagem baixa: a altura do botão não cresce em relação à linha única de hoje (52px). */
+
+@media (max-width: 480px) and (max-height: 500px) {
+    .player-actions .player-action {
+        height: 52px;
+    }
+}
+
 /* Filtro Todos / Vídeos / Fotos: grupo segmentado; ativo com fundo da superfície e sublinhado amarelo */
 
 .kind-filter {

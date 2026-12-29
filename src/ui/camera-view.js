@@ -24,7 +24,7 @@ import { isFullscreen, onFullscreenChange, toggleFullscreen } from "../core/full
 import { t } from "../i18n/i18n.js";
 import { emit, h, setVisible } from "./dom.js";
 import { createTagBar } from "./tag-bar.js";
-import { fitPreview } from "./preview-fit.js";
+import { createPreviewFitter } from "./preview-fit.js";
 import { createZoomControl } from "./zoom-control.js";
 import { attachZoomGestures, attachZoomKeys } from "./zoom-input.js";
 
@@ -345,13 +345,12 @@ export function createCameraView(ctx) {
     /** Recuperação adiada até a página voltar a ficar visível. */
     /** @type {(() => void) | null} */
     let resumeRecovery = null;
-    /**
-     * Redimensiona a prévia ao palco e à track atual (o iOS não refaz o cover sozinho quando a track muda).
-     * @returns {void}
-     */
-    function fitPreviewNow() {
-        fitPreview(layout.stage, layout.video, ctx.getSettings().previewFit);
-    }
+    const previewFitter = createPreviewFitter({
+        stage: layout.stage,
+        video: layout.video,
+        getFit: () => ctx.getSettings().previewFit,
+        onStuck: () => reattachPreview()
+    });
     const watchdog = createCameraWatchdog({
         video: layout.video,
         getTrack: () => watchedTrack,
@@ -727,6 +726,7 @@ export function createCameraView(ctx) {
         statusTimer = window.setInterval(updateBadge, BUFFER_TICK_MS);
         watchdog.start();
         refreshLayout();
+        syncPreviewWatch();
     }
 
     /**
@@ -735,6 +735,7 @@ export function createCameraView(ctx) {
      */
     async function releaseCamera() {
         watchdog.stop();
+        previewFitter.stopWatch();
         cancelDeferredRecovery();
         await waitForCaptureIdle();
         zoom = null;
@@ -984,7 +985,19 @@ export function createCameraView(ctx) {
         }
         void layout.video.play().catch(() => undefined);
         applyPreviewZoom(layout.video, zoom);
-        fitPreviewNow();
+        previewFitter.refit();
+    }
+
+    /**
+     * A verificação contínua da prévia só roda com a tela da câmera visível e a câmera ligada.
+     * @returns {void}
+     */
+    function syncPreviewWatch() {
+        if (routeActive && state.running) {
+            previewFitter.startWatch();
+        } else {
+            previewFitter.stopWatch();
+        }
     }
 
     /**
@@ -1032,12 +1045,45 @@ export function createCameraView(ctx) {
         }
     }
 
+    /**
+     * Página escondida para a verificação da prévia; visível de volta, retoma se a câmera estiver na tela.
+     * @returns {void}
+     */
+    function onPreviewVisibility() {
+        if (document.visibilityState === "hidden") {
+            previewFitter.stopWatch();
+        } else {
+            syncPreviewWatch();
+        }
+    }
+
+    /**
+     * Refaz o fit só com a tela da câmera ativa (fora dela o onShow refaz).
+     * @returns {void}
+     */
+    function refitIfActive() {
+        if (routeActive) {
+            previewFitter.refit();
+        }
+    }
+
+    /**
+     * Faz o fit só com a tela da câmera ativa.
+     * @returns {void}
+     */
+    function fitIfActive() {
+        if (routeActive) {
+            previewFitter.fit();
+        }
+    }
+
     document.addEventListener("visibilitychange", onPageVisible);
+    document.addEventListener("visibilitychange", onPreviewVisibility);
     window.visualViewport?.addEventListener("resize", onViewportResize);
-    window.addEventListener("orientationchange", fitPreviewNow);
-    layout.video.addEventListener("loadedmetadata", fitPreviewNow);
-    layout.video.addEventListener("resize", fitPreviewNow);
-    const stageResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(fitPreviewNow) : null;
+    window.addEventListener("orientationchange", refitIfActive);
+    layout.video.addEventListener("loadedmetadata", fitIfActive);
+    layout.video.addEventListener("resize", fitIfActive);
+    const stageResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(fitIfActive) : null;
     stageResizeObserver?.observe(layout.stage);
 
     layout.startButton.addEventListener("click", onStartClick);
@@ -1048,7 +1094,10 @@ export function createCameraView(ctx) {
     });
     layout.replayButton.addEventListener("click", () => void capture());
     layout.photoButton.addEventListener("click", () => void takePhoto());
-    onFullscreenChange(render);
+    onFullscreenChange(() => {
+        render();
+        previewFitter.refit();
+    });
     const zoomSource = {
         getRange: () => usableZoomRange(zoom),
         getValue: () => zoom?.getValue() ?? 1,
@@ -1061,7 +1110,7 @@ export function createCameraView(ctx) {
         const settings = /** @type {CustomEvent<Settings>} */ (event).detail;
         const changed = launchedWith !== null && hasLaunchChange(launchedWith, settings);
         applyPreviewFit(layout.stage, settings);
-        fitPreviewNow();
+        refitIfActive();
         applyPreviewAudio(layout.video, settings);
         setOrientationSensor(settings.autoRotate && (state.running || state.starting));
         if (state.starting || (state.running && changed)) {
@@ -1078,11 +1127,13 @@ export function createCameraView(ctx) {
             routeActive = true;
             render();
             reattachPreview();
-            fitPreviewNow();
+            previewFitter.refit();
+            syncPreviewWatch();
             window.scrollTo(0, 0);
         },
         onHide() {
             routeActive = false;
+            previewFitter.cancel();
             tagBar.close();
             if (isFullscreen(layout.stage)) {
                 void toggleFullscreen(layout.stage).then(render);

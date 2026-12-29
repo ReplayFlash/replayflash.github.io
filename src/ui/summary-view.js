@@ -468,7 +468,7 @@ export function createSummaryView(ctx) {
     function timelineSection(scope) {
         const available = new Set(replays.map((replay) => replay.id));
         const sorted = [...scope.plays].sort((a, b) => a.createdAt - b.createdAt);
-        const openReplay = (/** @type {string} */ id) => emit(ctx.events, "replay-open-request", { id });
+        const openReplay = (/** @type {string} */ id) => emit(ctx.events, "replay-open-request", { id, returnHash: window.location.hash });
         const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay)]));
         return section(t("summary.timeline"), h("ol", { class: "summary-plays" }, items));
     }
