@@ -1,0 +1,525 @@
+// @ts-check
+import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, SECOND_ROLES, SPORTS, TEAM_NAME_MAX } from "../config/constants.js";
+import { t } from "../i18n/i18n.js";
+import { listPlays, upsertPlays } from "./play-store.js";
+import { getReplayBlob, importReplay, listReplays } from "./replay-store.js";
+import { normalizeSettings } from "./settings.js";
+import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
+
+/** @typedef {import("./settings.js").Settings} Settings */
+/** @typedef {import("./settings.js").Sport} Sport */
+/** @typedef {import("./settings.js").SecondRole} SecondRole */
+/** @typedef {import("./play-store.js").Play} Play */
+/** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
+/** @typedef {import("./zip.js").ZipEntry} ZipEntry */
+
+/**
+ * @typedef {"settings" | "plays" | "full"} BackupKind
+ */
+
+/**
+ * Metadados de um vídeo no backup: `file` e `thumb` são nomes de entrada dentro do ZIP (thumb null sem miniatura).
+ * @typedef {Omit<ReplaySummary, "thumbnail" | "play"> & { file: string, thumb: string | null }} BackupReplayMeta
+ */
+
+/**
+ * Conteúdo do backup.json (ou do arquivo .json inteiro).
+ * @typedef {{ app: "replay-flash", kind: BackupKind, version: 1, exportedAt: number, settings?: Settings, plays?: Play[], replays?: BackupReplayMeta[] }} BackupFile
+ */
+
+/**
+ * Backup lido e validado, pronto para confirmação e para applyBackup. Vídeos já vêm com o blob e a miniatura.
+ * @typedef {{ kind: BackupKind, settings: Settings | null, plays: Play[], replays: { summary: ReplaySummary, blob: Blob, play: Play | null }[] }} BackupContents
+ */
+
+export const INVALID_BACKUP = "invalidBackup";
+
+const APP_ID = "replay-flash";
+const BACKUP_VERSION = 1;
+const BACKUP_ENTRY = "backup.json";
+const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04];
+const BACKUP_KINDS = /** @type {readonly BackupKind[]} */ (["settings", "plays", "full"]);
+const MEDIA_KINDS = /** @type {readonly string[]} */ (["video", "photo"]);
+const FILE_PREFIXES = /** @type {Record<BackupKind, string>} */ ({
+    settings: "replay-flash-config",
+    plays: "replay-flash-lances",
+    full: "replay-flash-backup"
+});
+const MIME_EXTENSIONS = /** @type {[string, string][]} */ ([
+    ["webm", "webm"], ["mp4", "mp4"], ["quicktime", "mov"], ["png", "png"], ["jpeg", "jpg"], ["gif", "gif"]
+]);
+const ID_MAX = 40;
+const NOTE_MAX = 500;
+const BYTES_PER_MB = 1024 * 1024;
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is number}
+ */
+function isNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is BackupKind}
+ */
+function isBackupKind(value) {
+    return BACKUP_KINDS.some((kind) => kind === value);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Sport}
+ */
+function isSport(value) {
+    return SPORTS.some((sport) => sport === value);
+}
+
+/**
+ * Texto aparado e limitado a `max` caracteres; o que não é texto vira "".
+ * @param {unknown} value
+ * @param {number} max
+ * @returns {string}
+ */
+function textOf(value, max) {
+    return typeof value === "string" ? Array.from(value.trim()).slice(0, max).join("") : "";
+}
+
+/**
+ * @param {unknown} value
+ * @returns {SecondRole}
+ */
+function toSecondRole(value) {
+    const role = SECOND_ROLES.find((candidate) => candidate === value);
+    return /** @type {SecondRole} */ (role ?? "none");
+}
+
+/**
+ * Lance com os campos validados; sem id, data, esporte ou tipo de lance válidos ele é descartado.
+ * @param {unknown} value
+ * @returns {Play | null}
+ */
+function toPlay(value) {
+    if (!isRecord(value)) {
+        return null;
+    }
+    const { id, createdAt, sport, metricId } = value;
+    if (typeof id !== "string" || id === "" || !isNumber(createdAt) || !isSport(sport) || typeof metricId !== "string") {
+        return null;
+    }
+    return {
+        id,
+        replayId: typeof value.replayId === "string" ? value.replayId : null,
+        createdAt,
+        sport,
+        metricId,
+        metricLabel: textOf(value.metricLabel, METRIC_LABEL_MAX),
+        teamId: textOf(value.teamId, ID_MAX),
+        teamName: textOf(value.teamName, TEAM_NAME_MAX),
+        player: textOf(value.player, PLAYER_NAME_MAX),
+        secondRole: toSecondRole(value.secondRole),
+        secondLabel: textOf(value.secondLabel, METRIC_LABEL_MAX),
+        second: textOf(value.second, PLAYER_NAME_MAX),
+        note: textOf(value.note, NOTE_MAX)
+    };
+}
+
+/**
+ * Lances válidos do backup; itens inválidos são descartados.
+ * @param {unknown} value
+ * @returns {Play[]}
+ */
+function readPlays(value) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    /** @type {Play[]} */
+    const plays = [];
+    for (const item of value) {
+        const play = toPlay(item);
+        if (play !== null) {
+            plays.push(play);
+        }
+    }
+    return plays;
+}
+
+/**
+ * Metadados de vídeo válidos; campo faltando ou com tipo errado descarta o vídeo.
+ * @param {unknown} value
+ * @returns {BackupReplayMeta | null}
+ */
+function toReplayMeta(value) {
+    if (!isRecord(value)) {
+        return null;
+    }
+    const { id, kind, file, mimeType, createdAt, durationMs, targetDurationMs, size, width, height } = value;
+    if (typeof id !== "string" || id === "" || typeof kind !== "string" || !MEDIA_KINDS.includes(kind)
+        || typeof file !== "string" || typeof mimeType !== "string" || !isNumber(createdAt) || !isNumber(durationMs)
+        || !isNumber(targetDurationMs) || !isNumber(size) || !isNumber(width) || !isNumber(height)) {
+        return null;
+    }
+    return {
+        id,
+        kind: /** @type {"video" | "photo"} */ (kind),
+        createdAt,
+        durationMs,
+        targetDurationMs,
+        mimeType,
+        size,
+        width,
+        height,
+        file,
+        thumb: typeof value.thumb === "string" ? value.thumb : null
+    };
+}
+
+/**
+ * Resumo do vídeo com a miniatura (do ZIP) e o lance já juntado.
+ * @param {BackupReplayMeta} meta
+ * @param {Map<string, Blob>} files
+ * @param {Play | null} play
+ * @returns {ReplaySummary}
+ */
+function toSummary(meta, files, play) {
+    const { file, thumb, ...rest } = meta;
+    return { ...rest, thumbnail: thumb ? (files.get(thumb) ?? null) : null, play };
+}
+
+/**
+ * Vídeos do backup que estão no ZIP; sem o arquivo de mídia o vídeo é ignorado.
+ * @param {unknown} value
+ * @param {Map<string, Blob>} files
+ * @param {Play[]} plays
+ * @returns {BackupContents["replays"]}
+ */
+function readReplays(value, files, plays) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    /** @type {BackupContents["replays"]} */
+    const replays = [];
+    for (const item of value) {
+        const meta = toReplayMeta(item);
+        const media = meta ? files.get(meta.file) : undefined;
+        if (!meta || !media) {
+            continue;
+        }
+        const play = plays.find((candidate) => candidate.replayId === meta.id) ?? null;
+        replays.push({
+            summary: toSummary(meta, files, play),
+            blob: new Blob([media], { type: meta.mimeType }),
+            play
+        });
+    }
+    return replays;
+}
+
+/**
+ * Confere o que cada tipo de backup precisa e monta o conteúdo validado.
+ * @param {Record<string, unknown>} source
+ * @param {Map<string, Blob> | null} files
+ * @returns {BackupContents}
+ */
+function toContents(source, files) {
+    const kind = source.kind;
+    if (!isBackupKind(kind)) {
+        throw new Error(INVALID_BACKUP);
+    }
+    const settings = isRecord(source.settings) ? portableSettings(normalizeSettings(source.settings)) : null;
+    const needsSettings = kind !== "plays";
+    const needsPlays = kind !== "settings";
+    if ((needsSettings && settings === null) || (needsPlays && !Array.isArray(source.plays))) {
+        throw new Error(INVALID_BACKUP);
+    }
+    const plays = readPlays(source.plays);
+    const replays = files ? readReplays(source.replays, files, plays) : [];
+    return { kind, settings, plays, replays };
+}
+
+/**
+ * Confere o envelope: app, versão e tipo.
+ * @param {string} text
+ * @returns {Record<string, unknown>}
+ */
+function parseBackupFile(text) {
+    const source = JSON.parse(text);
+    if (!isRecord(source) || source.app !== APP_ID || source.version !== BACKUP_VERSION) {
+        throw new Error(INVALID_BACKUP);
+    }
+    return source;
+}
+
+/**
+ * @param {Blob} file
+ * @returns {Promise<boolean>}
+ */
+async function hasZipSignature(file) {
+    const head = new Uint8Array(await file.slice(0, ZIP_SIGNATURE.length).arrayBuffer());
+    return ZIP_SIGNATURE.every((byte, index) => head[index] === byte);
+}
+
+/**
+ * @param {Map<string, Blob>} files
+ * @returns {Promise<string>}
+ */
+async function backupEntryText(files) {
+    const entry = files.get(BACKUP_ENTRY);
+    if (!entry) {
+        throw new Error(INVALID_BACKUP);
+    }
+    return entry.text();
+}
+
+/**
+ * Lê um backup (.json ou .zip, detectado pelos bytes) e valida tudo. Arquivo inválido vira Error("invalidBackup");
+ * ZIP comprimido vira Error("unsupportedZip").
+ * @param {Blob & { name?: string }} file
+ * @returns {Promise<BackupContents>}
+ */
+export async function readBackup(file) {
+    try {
+        const files = (await hasZipSignature(file)) ? await readZip(file) : null;
+        const text = files ? await backupEntryText(files) : await file.text();
+        return toContents(parseBackupFile(text), files);
+    } catch (error) {
+        if (error instanceof Error && error.message === UNSUPPORTED_ZIP) {
+            throw error;
+        }
+        throw new Error(INVALID_BACKUP);
+    }
+}
+
+/**
+ * @param {number} count
+ * @param {string} oneKey
+ * @param {string} manyKey
+ * @returns {string}
+ */
+function countText(count, oneKey, manyKey) {
+    return count === 1 ? t(oneKey) : t(manyKey, count);
+}
+
+/**
+ * @param {Settings} settings
+ * @returns {string}
+ */
+function describeSettings(settings) {
+    const players = settings.teams.reduce((total, team) => total + team.players.length, 0);
+    return t(
+        "backup.settingsPart",
+        countText(settings.teams.length, "backup.teams.one", "backup.teams.many"),
+        countText(players, "backup.players.one", "backup.players.many")
+    );
+}
+
+/**
+ * @param {BackupContents["replays"]} replays
+ * @returns {string}
+ */
+function describeVideos(replays) {
+    const bytes = replays.reduce((total, item) => total + item.blob.size, 0);
+    return t(
+        "backup.videosPart",
+        countText(replays.length, "backup.videos.one", "backup.videos.many"),
+        t("backup.sizeMb", Math.round(bytes / BYTES_PER_MB))
+    );
+}
+
+/**
+ * Resumo curto do conteúdo para a tela de confirmação. Ex.: "Configurações (3 times, 18 jogadores) · 42 lances · 12 vídeos (380 MB)".
+ * @param {BackupContents} contents
+ * @returns {string}
+ */
+export function describeBackup(contents) {
+    /** @type {string[]} */
+    const parts = [];
+    if (contents.settings) {
+        parts.push(describeSettings(contents.settings));
+    }
+    if (contents.kind !== "settings") {
+        parts.push(countText(contents.plays.length, "backup.plays.one", "backup.plays.many"));
+    }
+    if (contents.kind === "full") {
+        parts.push(describeVideos(contents.replays));
+    }
+    return parts.join(t("backup.separator"));
+}
+
+/**
+ * Configurações sem os ids de câmera e microfone: são do aparelho de origem e não existem no de destino.
+ * @param {Settings} settings
+ * @returns {Settings}
+ */
+function portableSettings(settings) {
+    return { ...settings, videoDeviceId: "", audioDeviceId: "" };
+}
+
+/**
+ * @param {BackupFile} file
+ * @returns {Blob}
+ */
+function jsonBlob(file) {
+    return new Blob([JSON.stringify(file, null, 2)], { type: "application/json" });
+}
+
+/**
+ * @param {BackupKind} kind
+ * @param {Partial<Pick<BackupFile, "settings" | "plays" | "replays">>} parts
+ * @returns {BackupFile}
+ */
+function envelope(kind, parts) {
+    return { app: APP_ID, kind, version: BACKUP_VERSION, exportedAt: Date.now(), ...parts };
+}
+
+/**
+ * Backup só das configurações (times, jogadores, tipos de lance) em JSON.
+ * @param {Settings} settings
+ * @returns {Blob}
+ */
+export function buildSettingsBackup(settings) {
+    return jsonBlob(envelope("settings", { settings: portableSettings(settings) }));
+}
+
+/**
+ * Backup só dos lances (estatísticas) em JSON.
+ * @param {Play[]} plays
+ * @returns {Blob}
+ */
+export function buildPlaysBackup(plays) {
+    return jsonBlob(envelope("plays", { plays }));
+}
+
+/**
+ * @param {string} mimeType
+ * @returns {string}
+ */
+function mediaExtension(mimeType) {
+    const match = MIME_EXTENSIONS.find(([fragment]) => mimeType.includes(fragment));
+    return match ? match[1] : "bin";
+}
+
+/**
+ * Metadados do vídeo para o backup.json, sem blob e sem miniatura; os nomes dos arquivos dentro do ZIP.
+ * @param {ReplaySummary} summary
+ * @returns {BackupReplayMeta}
+ */
+function toBackupMeta(summary) {
+    const { thumbnail, play, ...rest } = summary;
+    return {
+        ...rest,
+        file: `media/${summary.id}.${mediaExtension(summary.mimeType)}`,
+        thumb: thumbnail ? `thumbs/${summary.id}.jpg` : null
+    };
+}
+
+/**
+ * Backup completo em ZIP (sem compressão): backup.json, media/<id>.<ext> e thumbs/<id>.jpg.
+ * Vídeos sem blob gravado são deixados de fora. Propaga Error("archiveTooLarge") se não couber num ZIP.
+ * @param {ReplaySummary[]} summaries
+ * @param {Play[]} plays
+ * @param {Settings} settings
+ * @returns {Promise<Blob>}
+ */
+export async function buildFullBackup(summaries, plays, settings) {
+    /** @type {ZipEntry[]} */
+    const mediaEntries = [];
+    /** @type {BackupReplayMeta[]} */
+    const replays = [];
+    for (const summary of summaries) {
+        const blob = await getReplayBlob(summary.id);
+        if (blob === null) {
+            continue;
+        }
+        const meta = toBackupMeta(summary);
+        replays.push(meta);
+        mediaEntries.push({ name: meta.file, blob, lastModified: summary.createdAt });
+        if (summary.thumbnail && meta.thumb) {
+            mediaEntries.push({ name: meta.thumb, blob: summary.thumbnail, lastModified: summary.createdAt });
+        }
+    }
+    const backup = jsonBlob(envelope("full", { settings: portableSettings(settings), plays, replays }));
+    return createZip([{ name: BACKUP_ENTRY, blob: backup, lastModified: Date.now() }, ...mediaEntries]);
+}
+
+/**
+ * Nome do arquivo de backup. Ex.: "replay-flash-config-2026-12-29.json".
+ * @param {BackupKind} kind
+ * @param {Date} [date]
+ * @returns {string}
+ */
+export function backupFileName(kind, date = new Date()) {
+    const pad = (/** @type {number} */ value) => String(value).padStart(2, "0");
+    const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const extension = kind === "full" ? "zip" : "json";
+    return `${FILE_PREFIXES[kind]}-${day}.${extension}`;
+}
+
+/**
+ * Ids dos vídeos que existem depois do backup: os já gravados no aparelho e os do próprio backup
+ * (que são importados, ou já existiam).
+ * @param {BackupContents} contents
+ * @returns {Promise<Set<string>>}
+ */
+async function availableReplayIds(contents) {
+    const ids = new Set((await listReplays()).map((summary) => summary.id));
+    for (const item of contents.replays) {
+        ids.add(item.summary.id);
+    }
+    return ids;
+}
+
+/**
+ * replayId do lance do backup se o vídeo existir; senão mantém o replayId local (se válido); senão null.
+ * @param {Play} play
+ * @param {Play | undefined} local
+ * @param {Set<string>} available
+ * @returns {Play}
+ */
+function linkToAvailableReplay(play, local, available) {
+    if (play.replayId !== null && available.has(play.replayId)) {
+        return play;
+    }
+    const localId = local?.replayId ?? null;
+    return { ...play, replayId: localId !== null && available.has(localId) ? localId : null };
+}
+
+/**
+ * Grava o backup. Ordem: vídeos primeiro (cada um com o seu lance, via importReplay); depois os lances do
+ * histórico (sem vídeo no backup) por id, com replayId null quando o vídeo não existe no aparelho.
+ * Vídeo já existente recebe o lance do backup (importReplay "linked"); vídeo existente sem lance no backup fica como está.
+ * As configurações NÃO são gravadas aqui: quem chama aplica contents.settings via ctx.updateSettings.
+ * options.settings não é usado aqui; existe só para a tela registrar a escolha.
+ * @param {BackupContents} contents
+ * @param {{ settings: boolean }} options
+ * @returns {Promise<{ plays: number, replays: number }>} lances novos e vídeos importados (novos; vínculos não contam)
+ */
+export async function applyBackup(contents, options) {
+    const localPlays = await listPlays();
+    const localIds = new Set(localPlays.map((play) => play.id));
+    const localById = new Map(localPlays.map((play) => [play.id, play]));
+    const outcomes = [];
+    for (const item of contents.replays) {
+        outcomes.push(await importReplay(item.summary, item.blob, item.play));
+    }
+    const videoPlayIds = new Set(contents.replays.flatMap((item) => (item.play ? [item.play.id] : [])));
+    const available = await availableReplayIds(contents);
+    const historyPlays = contents.plays
+        .filter((play) => !videoPlayIds.has(play.id))
+        .map((play) => linkToAvailableReplay(play, localById.get(play.id), available));
+    await upsertPlays(historyPlays);
+    const writtenIds = [...videoPlayIds, ...historyPlays.map((play) => play.id)];
+    return {
+        plays: new Set(writtenIds.filter((id) => !localIds.has(id))).size,
+        replays: outcomes.filter((outcome) => outcome === "imported").length
+    };
+}

@@ -1,0 +1,165 @@
+/* Seção Partida, Backup e editores de time/lances. Pensado para 320x568 até 932x430 (paisagem). */
+
+/* Wrapper só agrupa diálogos e seções: não ocupa espaço no grid de cards. */
+.dialog-host {
+    display: contents;
+}
+
+.match-dialog {
+    width: min(94vw, 480px);
+    max-width: 94vw;
+}
+
+.match-dialog:not([stretch]) {
+    max-height: calc(100dvh - 2rem);
+}
+
+/* Conteúdo rolável: rodapé (Fechar/Salvar) continua visível. */
+.match-dialog::part(content) {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.match-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 4px 0;
+}
+
+/* Campos com 16px: evita zoom automático no iPhone ao focar. */
+.match-dialog ui5-input,
+.match-dialog ui5-select,
+.match-dialog ui5-textarea {
+    width: 100%;
+    font-size: 16px;
+}
+
+.match-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.match-field > .card-note {
+    margin: 0;
+}
+
+.action-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.team-add-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.team-add-row ui5-input {
+    flex: 1 1 160px;
+    min-width: 0;
+}
+
+.import-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 12px;
+    background: var(--rf-surface-2);
+}
+
+.import-panel.is-hidden {
+    display: none;
+}
+
+.danger-zone {
+    padding-top: 12px;
+    border-top: 1px solid var(--rf-border);
+}
+
+.backup-summary {
+    margin: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+/* Bloco da seção Partida (times e lances) dentro do card. */
+.match-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--rf-border);
+}
+
+.match-block > .card-note {
+    margin: 0;
+}
+
+.team-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.team-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--rf-border);
+}
+
+.team-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.team-name {
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.team-row-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+
+.metric-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.metric-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--rf-border);
+}
+
+.metric-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.metric-text .setting-label {
+    overflow-wrap: anywhere;
+}
+
+.metric-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 2px;
+}

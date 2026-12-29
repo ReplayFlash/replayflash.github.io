@@ -8,6 +8,7 @@ import { registerSW } from "virtual:pwa-register";
 import "./styles/app.css";
 import "./styles/tags.css";
 import "./styles/replays-day.css";
+import "./styles/summary.css";
 import { loadSettings } from "./core/settings.js";
 import { getLanguage, t } from "./i18n/i18n.js";
 import { mountApp } from "./ui/app-shell.js";

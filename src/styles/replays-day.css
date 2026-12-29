@@ -32,6 +32,111 @@
     margin-left: auto;
 }
 
+/* Título da aba e o botão "Resumo" do topo: uma linha, o título encolhe com reticências se faltar espaço. */
+
+.replays-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.replays-title-row .view-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.replays-summary-action {
+    flex: none;
+}
+
+/*
+ * Filtros de esporte e time: uma linha por nível, chips na horizontal que rolam quando não cabem
+ * (telas de 320px e paisagem baixa). Nenhum chip quebra a linha nem é cortado sem como rolar.
+ */
+
+.play-filter {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+    min-width: 0;
+}
+
+.play-filter-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+}
+
+.play-filter-chip {
+    flex: none;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--rf-border);
+    border-radius: 999px;
+    background: var(--rf-surface-2);
+    color: var(--rf-text);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.play-filter-chip[aria-pressed="true"] {
+    border-color: var(--rf-yellow);
+    background: var(--rf-yellow);
+    color: var(--rf-on-yellow);
+    font-weight: 600;
+}
+
+.play-filter-chip:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+/*
+ * Rodapé do player em telas estreitas (320 a 430px): os 4 botões ficam com rótulo curto, sem reticências.
+ * Em telas maiores vale o rótulo completo.
+ */
+
+.action-label-short {
+    display: none;
+}
+
+@media (max-width: 480px) {
+    .player-action-short .action-label {
+        display: none;
+    }
+
+    .player-action-short .action-label-short {
+        display: inline;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+}
+
+.card-team {
+    display: block;
+    padding: 0 14px;
+    overflow: hidden;
+    color: var(--rf-text-muted);
+    font-size: 0.8rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .card-tag {
     display: block;
     padding: 4px 14px 0;
@@ -67,30 +172,6 @@
     width: 100%;
 }
 
-.day-report-text {
-    max-height: 40vh;
-    margin: 0;
-    overflow: auto;
-    font-family: inherit;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.day-report-actions {
-    display: flex;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    gap: 8px;
-    width: 100%;
-    margin-top: 12px;
-}
-
-.day-report-actions ui5-button {
-    flex: none;
-    width: 100%;
-}
-
-.day-report-dialog::part(content),
 .share-parts-dialog::part(content),
 .tag-editor::part(content) {
     min-height: 0;
@@ -143,6 +224,7 @@
 
     .card-date,
     .card-tag,
+    .card-team,
     .card-meta {
         padding-left: 10px;
         padding-right: 10px;

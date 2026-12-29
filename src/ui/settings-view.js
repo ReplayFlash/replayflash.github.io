@@ -1,65 +1,41 @@
 // @ts-check
 
+import "../styles/settings-match.css";
 import "@ui5/webcomponents/dist/Button.js";
-import "@ui5/webcomponents/dist/CheckBox.js";
-import "@ui5/webcomponents/dist/Dialog.js";
-import "@ui5/webcomponents/dist/Input.js";
-import "@ui5/webcomponents/dist/Option.js";
-import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/StepInput.js";
-import "@ui5/webcomponents/dist/Switch.js";
-import "@ui5/webcomponents/dist/TextArea.js";
 import "@ui5/webcomponents-icons/dist/add.js";
-import "@ui5/webcomponents-icons/dist/decline.js";
-import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/lab.js";
-import "@ui5/webcomponents-icons/dist/upload.js";
-import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_PLAYERS, PLAYER_NAME_MAX, PROBE_TIMEOUT_MS, RESOLUTIONS, SPORTS } from "../config/constants.js";
+import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_TEAMS, PROBE_TIMEOUT_MS, RESOLUTIONS, SPORTS } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
 import { listMediaDevices } from "../core/camera.js";
-import { formatPlayerList, mergePlayers, parsePlayerNames } from "../core/player-list.js";
-import { maxBeforeSeconds } from "../core/settings.js";
-import { canShareFile, downloadBlob, shareFile } from "../core/share.js";
+import { sportLabel, teamLabel } from "../core/metric-labels.js";
+import { maxBeforeSeconds, metricsFor, newId, teamsFor } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
+import { createBackupSection } from "./backup-section.js";
+import { createConfirmDialog } from "./confirm-dialog.js";
+import { createMetricsEditorDialog, metricsCountText } from "./metrics-editor-dialog.js";
+import { createTeamEditorDialog, patchTeam } from "./team-editor-dialog.js";
+import { createSelect, createSwitch, setOptions, settingRow, settingsCard } from "./settings-controls.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
+/** @typedef {import("../core/settings.js").Sport} Sport */
+/** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
-/** @typedef {{ value: string, text: string }} Option */
+/** @typedef {import("./settings-controls.js").SelectOption} Option */
 /** @typedef {Awaited<ReturnType<typeof listMediaDevices>>} DeviceLists */
-/** @typedef {import("../core/settings.js").Player} Player */
+/**
+ * Controles da seção Partida. openTeam abre o editor do time; openMetrics abre o editor de lances do esporte.
+ * @typedef {{
+ *   sportSelect: HTMLElement, teamList: HTMLElement, newTeamButton: HTMLElement,
+ *   metricsLabel: HTMLElement, metricsButton: HTMLElement,
+ *   openTeam: (team: Team) => void
+ * }} MatchControls
+ */
 
 const DEVICE_PREFIX = "device:";
 const FACING_PREFIX = "facing:";
 const PROBE_MAX_LINES = 20;
-const PLAYERS_FILE_NAME = "jogadores.txt";
-const PLAYERS_FILE_TYPE = "text/plain;charset=utf-8";
-
-/**
- * @param {string} labelText
- * @param {Option[]} options
- * @param {(value: string) => void} onChange
- * @returns {HTMLElement}
- */
-function createSelect(labelText, options, onChange) {
-    const select = h("ui5-select", { "accessible-name": labelText });
-    setOptions(select, options);
-    select.addEventListener("change", (event) => {
-        const { selectedOption } = /** @type {CustomEvent<{ selectedOption: HTMLElement }>} */ (event).detail;
-        onChange(selectedOption.getAttribute("value") ?? "");
-    });
-    return select;
-}
-
-/**
- * Troca as opções de um select (o listener de change continua o mesmo).
- * @param {HTMLElement} select
- * @param {Option[]} options
- * @returns {void}
- */
-function setOptions(select, options) {
-    select.replaceChildren(...options.map((option) => h("ui5-option", { value: option.value }, [option.text])));
-}
 
 /**
  * @param {string} labelText
@@ -71,17 +47,6 @@ function createStepInput(labelText, limits, onChange) {
     const input = h("ui5-step-input", { "accessible-name": labelText, min: limits.min, max: limits.max, step: 1 });
     input.addEventListener("change", () => onChange(Number(asUiInput(input).value)));
     return input;
-}
-
-/**
- * @param {string} labelText
- * @param {(checked: boolean) => void} onChange
- * @returns {HTMLElement}
- */
-function createSwitch(labelText, onChange) {
-    const toggle = h("ui5-switch", { "accessible-name": labelText });
-    toggle.addEventListener("change", () => onChange(asUiInput(toggle).checked));
-    return toggle;
 }
 
 /** @type {Readonly<Record<string, string>>} */
@@ -209,34 +174,6 @@ function lacksDeviceLabels(lists) {
 }
 
 /**
- * Linha de ajuste: rótulo e ajuda à esquerda, controle à direita (abaixo, em telas estreitas).
- * @param {string} labelText
- * @param {HTMLElement[]} controls
- * @param {string} [helpText]
- * @returns {HTMLElement}
- */
-function settingRow(labelText, controls, helpText) {
-    const textParts = [h("span", { class: "setting-label" }, [labelText])];
-    if (helpText) {
-        textParts.push(h("span", { class: "setting-help" }, [helpText]));
-    }
-    return h("div", { class: "setting-row" }, [
-        h("div", { class: "setting-text" }, textParts),
-        h("div", { class: "setting-control" }, controls)
-    ]);
-}
-
-/**
- * Card de uma seção de ajustes.
- * @param {string} titleText
- * @param {HTMLElement[]} children
- * @returns {HTMLElement}
- */
-function settingsCard(titleText, children) {
-    return h("section", { class: "settings-card" }, [h("h2", { class: "card-title" }, [titleText]), ...children]);
-}
-
-/**
  * Troca a resolução; escolher 4K avisa que pode travar.
  * @param {AppContext} ctx
  * @param {string} value
@@ -323,215 +260,133 @@ function addProbeLine(log, signal) {
 }
 
 /**
- * Seleção do esporte: define os tipos de lance da anotação.
+ * Seleção do esporte: define os tipos de lance e os times mostrados.
  * @param {AppContext} ctx
  * @returns {HTMLElement}
  */
 function createSportSelect(ctx) {
     const options = SPORTS.map((sport) => ({ value: sport, text: t(`settings.sport.${sport}`) }));
-    return createSelect(t("settings.sport"), options, (value) => ctx.updateSettings({ sport: /** @type {Settings["sport"]} */ (value) }));
+    return createSelect(t("settings.sport"), options, (value) => ctx.updateSettings({ sport: /** @type {Sport} */ (value) }));
 }
 
 /**
- * Já existe um jogador com este nome (sem diferenciar maiúsculas).
- * @param {Player[]} players
- * @param {string} name
- * @returns {boolean}
+ * Texto da contagem de jogadores do time ("1 jogador", "4 jogadores").
+ * @param {number} count
+ * @returns {string}
  */
-function hasPlayerNamed(players, name) {
-    return players.some((player) => player.name.toLowerCase() === name.toLowerCase());
+function playerCountText(count) {
+    return count === 1 ? t("settings.teams.players.one") : t("settings.teams.players.many", count);
 }
 
 /**
- * Cadastra o nome digitado como jogando hoje. Vazio, repetido ou acima do limite é ignorado.
+ * Marca ou desmarca o time como jogando hoje.
  * @param {AppContext} ctx
- * @param {HTMLElement} input
- * @returns {void}
- */
-function addPlayer(ctx, input) {
-    const name = String(asUiInput(input).value).trim();
-    const { players } = ctx.getSettings();
-    if (name === "" || hasPlayerNamed(players, name) || players.length >= MAX_PLAYERS) {
-        return;
-    }
-    ctx.updateSettings({ players: [...players, { name, active: true }] });
-    asUiInput(input).value = "";
-}
-
-/**
- * Marca ou desmarca um jogador como jogando hoje.
- * @param {AppContext} ctx
- * @param {string} name
+ * @param {string} teamId
  * @param {boolean} active
  * @returns {void}
  */
-function setPlayerActive(ctx, name, active) {
-    const players = ctx.getSettings().players.map((player) => (player.name === name ? { name, active } : player));
-    ctx.updateSettings({ players });
+function setTeamActive(ctx, teamId, active) {
+    ctx.updateSettings({ teams: patchTeam(ctx.getSettings().teams, teamId, { active }) });
 }
 
 /**
- * Remove o jogador do cadastro.
+ * Abre o editor com um time novo (rascunho com id novo): nada é gravado até o Salvar do editor.
  * @param {AppContext} ctx
- * @param {string} name
+ * @param {(team: Team) => void} openTeam
  * @returns {void}
  */
-function removePlayer(ctx, name) {
-    ctx.updateSettings({ players: ctx.getSettings().players.filter((player) => player.name !== name) });
+function addTeam(ctx, openTeam) {
+    const settings = ctx.getSettings();
+    if (settings.teams.length >= MAX_TEAMS) {
+        ctx.showToast(t("settings.teams.limit", MAX_TEAMS));
+        return;
+    }
+    openTeam({ id: newId("t"), name: "", sport: settings.sport, active: true, players: [] });
 }
 
 /**
- * Linha de um jogador: checkbox "jogando hoje" e botão para remover.
- * @param {Player} player
+ * Linha de um time: nome e Editar; embaixo, o switch "Jogando hoje" e a contagem de jogadores.
+ * @param {Team} team
  * @param {AppContext} ctx
+ * @param {(team: Team) => void} openTeam
  * @returns {HTMLElement}
  */
-function createPlayerRow(player, ctx) {
-    const checkbox = h("ui5-checkbox", { text: player.name, checked: player.active, title: t("settings.players.active") });
-    checkbox.addEventListener("change", () => setPlayerActive(ctx, player.name, asUiInput(checkbox).checked));
-    const removeLabel = t("settings.players.remove", player.name);
-    const remove = h("ui5-button", { design: "Transparent", icon: "decline", title: removeLabel, "accessible-name": removeLabel });
-    remove.addEventListener("click", () => removePlayer(ctx, player.name));
-    return h("div", { class: "player-row" }, [checkbox, remove]);
+function createTeamRow(team, ctx, openTeam) {
+    const name = teamLabel(team);
+    const editButton = h("ui5-button", { design: "Transparent" }, [t("settings.teams.edit")]);
+    editButton.addEventListener("click", () => openTeam(team));
+    const toggle = createSwitch(`${name}: ${t("settings.teams.playingToday")}`, (checked) => setTeamActive(ctx, team.id, checked));
+    toggle.toggleAttribute("checked", team.active);
+    return h("div", { class: "team-row" }, [
+        h("div", { class: "team-row-head" }, [h("span", { class: "team-name" }, [name]), editButton]),
+        h("div", { class: "team-row-foot" }, [
+            toggle,
+            h("span", { class: "setting-help" }, [t("settings.teams.playingToday")]),
+            h("span", { class: "setting-help" }, [playerCountText(team.players.length)])
+        ])
+    ]);
 }
 
 /**
- * Reconstrói só a lista de jogadores (o campo de digitar não é tocado, para não perder o foco).
- * @param {HTMLElement} list
+ * Controles da seção Partida: esporte, lista de times, novo time e a linha dos lances.
  * @param {AppContext} ctx
- * @returns {void}
+ * @param {(team: Team) => void} openTeam
+ * @param {(sport: Sport) => void} openMetrics
+ * @returns {MatchControls}
  */
-function renderPlayerList(list, ctx) {
-    const { players } = ctx.getSettings();
-    if (players.length === 0) {
-        list.replaceChildren(h("span", { class: "setting-help" }, [t("settings.players.empty")]));
-        return;
-    }
-    list.replaceChildren(...players.map((player) => createPlayerRow(player, ctx)));
-}
-
-/**
- * Compartilha o arquivo de jogadores (Web Share com arquivo); sem suporte, baixa.
- * O compartilhamento é chamado direto no clique, sem await antes (gesto do usuário).
- * @param {AppContext} ctx
- * @returns {void}
- */
-function exportPlayers(ctx) {
-    const text = formatPlayerList(ctx.getSettings().players);
-    const file = new File([text], PLAYERS_FILE_NAME, { type: PLAYERS_FILE_TYPE });
-    if (canShareFile(file)) {
-        shareFile(file).catch(() => ctx.showToast(t("replays.shareError")));
-        return;
-    }
-    downloadBlob(file, PLAYERS_FILE_NAME);
-}
-
-/**
- * Mescla a lista colada ou lida de um .txt aos jogadores atuais e avisa o resultado.
- * @param {AppContext} ctx
- * @param {string} text
- * @returns {void}
- */
-function importPlayerText(ctx, text) {
-    const result = mergePlayers(ctx.getSettings().players, parsePlayerNames(text));
-    ctx.updateSettings({ players: result.players });
-    ctx.showToast(result.added === 0
-        ? t("settings.players.importNone")
-        : t("settings.players.imported", result.added, result.skipped));
-}
-
-/**
- * Diálogo de importação: textarea (colar ou abrir .txt), Cancelar e Importar.
- * @param {AppContext} ctx
- * @returns {{ element: HTMLElement, open: () => void }}
- */
-function createPlayerImportDialog(ctx) {
-    const placeholder = t("settings.players.importPlaceholder");
-    const textarea = h("ui5-textarea", { rows: 8, placeholder, "accessible-name": placeholder });
-    const fileInput = /** @type {HTMLInputElement} */ (h("input", { type: "file", accept: ".txt,text/plain", hidden: true }));
-    const openFileButton = h("ui5-button", { design: "Transparent", icon: "upload" }, [t("settings.players.openFile")]);
-    const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
-    const importButton = h("ui5-button", { design: "Emphasized" }, [t("settings.players.import")]);
-    const body = h("div", { class: "players-io-body" }, [textarea, openFileButton, fileInput]);
-    const footer = h("div", { slot: "footer", class: "players-io-footer" }, [cancelButton, importButton]);
-    const dialog = h("ui5-dialog", { class: "players-io-dialog", "header-text": t("settings.players.importTitle") }, [body, footer]);
-
-    /**
-     * @returns {void}
-     */
-    function close() {
-        dialog.removeAttribute("open");
-    }
-
-    /**
-     * Lê o .txt escolhido e coloca o texto no campo; libera o input para escolher o mesmo arquivo de novo.
-     * @returns {Promise<void>}
-     */
-    async function loadFile() {
-        const file = fileInput.files?.[0];
-        fileInput.value = "";
-        if (file === undefined) {
-            return;
-        }
-        try {
-            asUiInput(textarea).value = await file.text();
-        } catch {
-            ctx.showToast(t("settings.players.fileError"));
-        }
-    }
-
-    /**
-     * @returns {void}
-     */
-    function open() {
-        asUiInput(textarea).value = "";
-        dialog.setAttribute("open", "");
-    }
-
-    /**
-     * @returns {void}
-     */
-    function importFromDialog() {
-        importPlayerText(ctx, String(asUiInput(textarea).value));
-        close();
-    }
-
-    openFileButton.addEventListener("click", () => fileInput.click());
-    fileInput.addEventListener("change", () => void loadFile());
-    cancelButton.addEventListener("click", close);
-    importButton.addEventListener("click", importFromDialog);
-    return { element: dialog, open };
-}
-
-/**
- * Controles da seção Partida: esporte, campo para novo jogador (Enter também adiciona), lista e importar/exportar.
- * @param {AppContext} ctx
- * @returns {{ sportSelect: HTMLElement, playerInput: HTMLElement, addButton: HTMLElement, playerList: HTMLElement, importButton: HTMLElement, exportButton: HTMLElement }}
- */
-function createMatchControls(ctx) {
-    const playerInput = h("ui5-input", {
-        placeholder: t("settings.players.placeholder"),
-        maxlength: PLAYER_NAME_MAX,
-        "accessible-name": t("settings.players.placeholder")
-    });
-    const addButton = h("ui5-button", { icon: "add" }, [t("settings.players.add")]);
-    playerInput.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-            addPlayer(ctx, playerInput);
-        }
-    });
-    addButton.addEventListener("click", () => addPlayer(ctx, playerInput));
-    const importButton = h("ui5-button", { design: "Transparent", icon: "upload" }, [t("settings.players.import")]);
-    const exportButton = h("ui5-button", { design: "Transparent", icon: "download" }, [t("settings.players.export")]);
-    exportButton.addEventListener("click", () => exportPlayers(ctx));
+function createMatchControls(ctx, openTeam, openMetrics) {
+    const newTeamButton = h("ui5-button", { icon: "add" }, [t("settings.teams.new")]);
+    newTeamButton.addEventListener("click", () => addTeam(ctx, openTeam));
+    const metricsButton = h("ui5-button", { design: "Transparent" }, [t("settings.metrics.customize")]);
+    metricsButton.addEventListener("click", () => openMetrics(ctx.getSettings().sport));
     return {
         sportSelect: createSportSelect(ctx),
-        playerInput,
-        addButton,
-        playerList: h("div", { class: "player-list" }),
-        importButton,
-        exportButton
+        teamList: h("div", { class: "team-list" }),
+        newTeamButton,
+        metricsLabel: h("span", { class: "setting-label" }),
+        metricsButton,
+        openTeam
     };
+}
+
+/**
+ * Seção Partida: esporte, times do esporte e tipos de lance.
+ * @param {MatchControls} match
+ * @returns {HTMLElement}
+ */
+function createMatchCard(match) {
+    return settingsCard(t("settings.section.match"), [
+        settingRow(t("settings.sport"), [match.sportSelect], t("settings.sport.help")),
+        h("div", { class: "match-block" }, [
+            h("span", { class: "setting-label" }, [t("settings.teams.title")]),
+            h("p", { class: "card-note" }, [t("settings.teams.help")]),
+            match.teamList,
+            h("div", { class: "action-row" }, [match.newTeamButton])
+        ]),
+        h("div", { class: "match-block" }, [
+            match.metricsLabel,
+            h("p", { class: "card-note" }, [t("settings.metrics.help")]),
+            h("div", { class: "action-row" }, [match.metricsButton])
+        ])
+    ]);
+}
+
+/**
+ * Atualiza a seção Partida com as configurações atuais.
+ * @param {MatchControls} match
+ * @param {AppContext} ctx
+ * @returns {void}
+ */
+function syncMatchControls(match, ctx) {
+    const settings = ctx.getSettings();
+    const teams = teamsFor(settings, settings.sport);
+    match.sportSelect.setAttribute("value", settings.sport);
+    match.teamList.replaceChildren(...(teams.length === 0
+        ? [h("p", { class: "card-note" }, [t("settings.teams.empty")])]
+        : teams.map((team) => createTeamRow(team, ctx, match.openTeam))));
+    match.newTeamButton.toggleAttribute("disabled", settings.teams.length >= MAX_TEAMS);
+    const count = metricsFor(settings, settings.sport).length;
+    match.metricsLabel.textContent = t("settings.metrics.line", sportLabel(settings.sport), metricsCountText(count));
 }
 
 /**
@@ -542,9 +397,11 @@ function createMatchControls(ctx) {
 export function createSettingsView(ctx) {
     const capture = createCaptureControls(ctx);
     const triggers = createTriggerControls(ctx);
-    const match = createMatchControls(ctx);
-    const importDialog = createPlayerImportDialog(ctx);
-    match.importButton.addEventListener("click", importDialog.open);
+    const confirm = createConfirmDialog();
+    const teamEditor = createTeamEditorDialog(ctx, confirm);
+    const metricsEditor = createMetricsEditorDialog(ctx, confirm);
+    const match = createMatchControls(ctx, teamEditor.open, metricsEditor.open);
+    const backup = createBackupSection(ctx, confirm);
     const deviceHelp = h("p", { class: "card-note" }, [t("settings.devices.help")]);
     const resolutionHelp = h("p", { class: "card-note" }, [
         `${t("settings.resolution.help")} ${t("settings.resolution.beforeLimit", maxBeforeSeconds("2160p"))}`
@@ -599,10 +456,7 @@ export function createSettingsView(ctx) {
         triggers.gamepadSwitch.toggleAttribute("checked", settings.gamepadEnabled);
         triggers.mediaSessionSwitch.toggleAttribute("checked", settings.mediaSessionEnabled);
         renderTriggers(settings.triggerTokens);
-        match.sportSelect.setAttribute("value", settings.sport);
-        match.addButton.toggleAttribute("disabled", settings.players.length >= MAX_PLAYERS);
-        match.exportButton.toggleAttribute("disabled", settings.players.length === 0);
-        renderPlayerList(match.playerList, ctx);
+        syncMatchControls(match, ctx);
     }
 
     /**
@@ -722,16 +576,6 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.autoRotate"), [capture.autoRotateSwitch], t("settings.autoRotate.help")),
         deviceHelp
     ]);
-    const matchCard = settingsCard(t("settings.section.match"), [
-        settingRow(t("settings.sport"), [match.sportSelect], t("settings.sport.help")),
-        h("div", { class: "player-block" }, [
-            h("span", { class: "setting-label" }, [t("settings.players")]),
-            h("div", { class: "player-add" }, [match.playerInput, match.addButton]),
-            match.playerList,
-            h("div", { class: "player-io-row" }, [match.importButton, match.exportButton]),
-            h("p", { class: "card-note" }, [t("settings.players.help")])
-        ])
-    ]);
     const triggerCard = settingsCard(t("settings.section.triggers"), [
         settingRow(t("settings.keyboard"), [triggers.keyboardSwitch], t("settings.keyboard.help")),
         settingRow(t("settings.gamepad"), [triggers.gamepadSwitch], t("settings.gamepad.help")),
@@ -752,7 +596,16 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.engine"), [engineSelect]),
         engineHelp
     ]);
-    const root = h("section", { class: "view settings-view" }, [captureCard, matchCard, triggerCard, appearanceCard, advancedCard, importDialog.element]);
+    const dialogs = h("div", { class: "dialog-host" }, [teamEditor.element, metricsEditor.element, confirm.element]);
+    const root = h("section", { class: "view settings-view" }, [
+        captureCard,
+        createMatchCard(match),
+        triggerCard,
+        appearanceCard,
+        advancedCard,
+        backup.element,
+        dialogs
+    ]);
 
     setVisible(deviceHelp, false);
     syncControls();

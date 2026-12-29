@@ -1,18 +1,26 @@
 // @ts-check
-import { DB_NAME, DB_VERSION, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/constants.js";
+import { STORE_PLAYS, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/constants.js";
+import { openTransaction } from "./db.js";
+import { awaitRequest, awaitTransaction } from "./idb.js";
+import { buildPlay, detachPlays, getStoredPlay } from "./play-store.js";
+
+/** @typedef {import("./play-store.js").Play} Play */
+/** @typedef {import("./play-store.js").PlayInput} PlayInput */
+/** @typedef {import("./play-migration.js").LegacyTag} LegacyTag */
 
 /**
- * Anotação do lance: quem fez, tipo e assistência. Campos vazios são strings "".
- * @typedef {{ action: string, player: string, assist: string, note: string }} ReplayTag
+ * Replay com o lance anotado (play) já juntado; null quando não há anotação.
+ * @typedef {{ id: string, kind: "video" | "photo", createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null, play: Play | null }} ReplaySummary
  */
 
 /**
- * @typedef {{ id: string, kind: "video" | "photo", createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null, tag: ReplayTag | null }} ReplaySummary
+ * Registro gravado na store de replays: guarda só o id do lance.
+ * @typedef {Omit<ReplaySummary, "play"> & { playId: string | null }} ReplayRecord
  */
 
 /**
- * Registro gravado antes dos campos `targetDurationMs`, `kind` e `tag` existirem.
- * @typedef {Omit<ReplaySummary, "targetDurationMs" | "kind" | "tag"> & { targetDurationMs?: number, kind?: "video" | "photo", tag?: ReplayTag | null }} StoredReplaySummary
+ * Registro gravado antes dos campos `targetDurationMs`, `kind` e `playId` existirem (ou com a anotação antiga `tag`).
+ * @typedef {Omit<ReplayRecord, "targetDurationMs" | "kind" | "playId"> & { targetDurationMs?: number, kind?: "video" | "photo", playId?: string | null, tag?: LegacyTag | null }} StoredReplayRecord
  */
 
 /**
@@ -28,89 +36,43 @@ import { DB_NAME, DB_VERSION, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../confi
  * @typedef {"all" | "video" | "photo"} MediaKindFilter
  */
 
-/** @type {Promise<IDBDatabase> | null} */
-let dbPromise = null;
-
 /**
- * @param {IDBRequest} request
- * @returns {Promise<unknown>}
+ * Preenche os campos de registros antigos: sem `targetDurationMs` vale a duração gravada; sem `kind` é vídeo.
+ * A anotação antiga `tag` é descartada (já virou lance na migração).
+ * @param {StoredReplayRecord} stored
+ * @returns {ReplayRecord}
  */
-function awaitRequest(request) {
-    return new Promise((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-    });
+function normalizeRecord(stored) {
+    const { tag, ...fields } = stored;
+    return {
+        ...fields,
+        kind: stored.kind ?? "video",
+        targetDurationMs: stored.targetDurationMs ?? stored.durationMs,
+        playId: stored.playId ?? null
+    };
 }
 
 /**
- * @param {IDBTransaction} transaction
- * @returns {Promise<void>}
+ * Junta o lance ao registro do replay; sem lance (ou lance removido) vira null.
+ * @param {ReplayRecord} record
+ * @param {Map<string, Play>} plays
+ * @returns {ReplaySummary}
  */
-function awaitTransaction(transaction) {
-    return new Promise((resolve, reject) => {
-        transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error);
-    });
+function toSummary(record, plays) {
+    const { playId, ...rest } = record;
+    const play = playId === null ? undefined : plays.get(playId);
+    return { ...rest, play: play ?? null };
 }
 
 /**
- * Versão 1 era só de teste: ao migrar, as duas stores são recriadas do zero.
- * @param {IDBDatabase} db
- * @param {number} oldVersion
+ * Registro a gravar: o lance vira só o id.
+ * @param {ReplaySummary} summary
+ * @param {string | null} playId
+ * @returns {ReplayRecord}
  */
-function migrate(db, oldVersion) {
-    if (oldVersion < 2) {
-        for (const name of [STORE_REPLAYS, STORE_REPLAY_BLOBS]) {
-            if (db.objectStoreNames.contains(name)) {
-                db.deleteObjectStore(name);
-            }
-        }
-    }
-    if (!db.objectStoreNames.contains(STORE_REPLAYS)) {
-        db.createObjectStore(STORE_REPLAYS, { keyPath: "id" }).createIndex("createdAt", "createdAt");
-    }
-    if (!db.objectStoreNames.contains(STORE_REPLAY_BLOBS)) {
-        db.createObjectStore(STORE_REPLAY_BLOBS, { keyPath: "id" });
-    }
-}
-
-/**
- * @returns {Promise<IDBDatabase>}
- */
-function openDatabase() {
-    if (!dbPromise) {
-        dbPromise = new Promise((resolve, reject) => {
-            const request = indexedDB.open(DB_NAME, DB_VERSION);
-            request.onupgradeneeded = (event) => migrate(request.result, event.oldVersion);
-            request.onsuccess = () => {
-                const db = request.result;
-                db.onclose = () => {
-                    dbPromise = null;
-                };
-                db.onversionchange = () => {
-                    db.close();
-                    dbPromise = null;
-                };
-                resolve(db);
-            };
-            request.onerror = () => {
-                dbPromise = null;
-                reject(request.error);
-            };
-        });
-    }
-    return dbPromise;
-}
-
-/**
- * @param {string[]} storeNames
- * @param {IDBTransactionMode} mode
- * @returns {Promise<IDBTransaction>}
- */
-async function openTransaction(storeNames, mode) {
-    const db = await openDatabase();
-    return db.transaction(storeNames, mode);
+function toRecord(summary, playId) {
+    const { play, ...rest } = summary;
+    return { ...rest, playId };
 }
 
 /**
@@ -118,8 +80,8 @@ async function openTransaction(storeNames, mode) {
  * @returns {Promise<ReplaySummary>}
  */
 export async function saveReplay(input) {
-    /** @type {ReplaySummary} */
-    const summary = {
+    /** @type {ReplayRecord} */
+    const record = {
         id: crypto.randomUUID(),
         kind: input.kind ?? "video",
         createdAt: Date.now(),
@@ -130,67 +92,47 @@ export async function saveReplay(input) {
         width: input.width,
         height: input.height,
         thumbnail: input.thumbnail,
-        tag: null
+        playId: null
     };
     const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS], "readwrite");
-    transaction.objectStore(STORE_REPLAYS).put(summary);
+    transaction.objectStore(STORE_REPLAYS).put(record);
     /** @type {ReplayBlobRecord} */
-    const blobRecord = { id: summary.id, blob: input.blob };
+    const blobRecord = { id: record.id, blob: input.blob };
     transaction.objectStore(STORE_REPLAY_BLOBS).put(blobRecord);
     await awaitTransaction(transaction);
-    return summary;
+    return toSummary(record, new Map());
 }
 
 /**
- * Preenche os campos de registros antigos: sem `targetDurationMs` vale a duração gravada; sem `kind` é vídeo.
- * @param {StoredReplaySummary} stored
- * @returns {ReplaySummary}
- */
-function normalizeSummary(stored) {
-    return {
-        ...stored,
-        kind: stored.kind ?? "video",
-        targetDurationMs: stored.targetDurationMs ?? stored.durationMs,
-        tag: stored.tag ?? null
-    };
-}
-
-/**
- * Apara os campos; anotação sem nenhum campo preenchido vira null.
- * @param {ReplayTag | null} tag
- * @returns {ReplayTag | null}
- */
-function normalizeTag(tag) {
-    if (tag === null) {
-        return null;
-    }
-    const normalized = {
-        action: tag.action.trim(),
-        player: tag.player.trim(),
-        assist: tag.assist.trim(),
-        note: tag.note.trim()
-    };
-    return Object.values(normalized).some((value) => value.length > 0) ? normalized : null;
-}
-
-/**
- * Grava a anotação do replay e devolve o resumo atualizado. Lança Error("notFound") se o replay não existir.
- * @param {string} id
- * @param {ReplayTag | null} tag
+ * Cria, troca ou remove (input null) o lance do replay e devolve o resumo atualizado.
+ * Lança Error("notFound") se o replay não existir.
+ * @param {string} replayId
+ * @param {PlayInput | null} input
  * @returns {Promise<ReplaySummary>}
  */
-export async function updateReplayTag(id, tag) {
-    const transaction = await openTransaction([STORE_REPLAYS], "readwrite");
-    const store = transaction.objectStore(STORE_REPLAYS);
-    const stored = /** @type {StoredReplaySummary | undefined} */ (await awaitRequest(store.get(id)));
+export async function setReplayPlay(replayId, input) {
+    const transaction = await openTransaction([STORE_REPLAYS, STORE_PLAYS], "readwrite");
+    const replays = transaction.objectStore(STORE_REPLAYS);
+    const stored = /** @type {StoredReplayRecord | undefined} */ (await awaitRequest(replays.get(replayId)));
     if (!stored) {
         throw new Error("notFound");
     }
-    const summary = normalizeSummary(stored);
-    summary.tag = normalizeTag(tag);
-    store.put(summary);
+    const record = normalizeRecord(stored);
+    const existing = record.playId ? await getStoredPlay(transaction, record.playId) : undefined;
+    /** @type {Play | null} */
+    let play = null;
+    if (input === null) {
+        if (record.playId) {
+            transaction.objectStore(STORE_PLAYS).delete(record.playId);
+        }
+    } else {
+        play = buildPlay(input, replayId, existing);
+        transaction.objectStore(STORE_PLAYS).put(play);
+    }
+    const nextRecord = { ...record, playId: play?.id ?? null };
+    replays.put(nextRecord);
     await awaitTransaction(transaction);
-    return summary;
+    return toSummary(nextRecord, new Map(play ? [[play.id, play]] : []));
 }
 
 /**
@@ -203,14 +145,19 @@ export function filterByKind(summaries, filter) {
 }
 
 /**
+ * Replays do mais novo para o mais antigo, cada um com o seu lance (ou null).
  * @returns {Promise<ReplaySummary[]>}
  */
 export async function listReplays() {
-    const transaction = await openTransaction([STORE_REPLAYS], "readonly");
+    const transaction = await openTransaction([STORE_REPLAYS, STORE_PLAYS], "readonly");
     const index = transaction.objectStore(STORE_REPLAYS).index("createdAt");
-    const stored = /** @type {StoredReplaySummary[]} */ (await awaitRequest(index.getAll()));
+    const stored = /** @type {StoredReplayRecord[]} */ (await awaitRequest(index.getAll()));
+    const plays = /** @type {Play[]} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).getAll()));
     await awaitTransaction(transaction);
-    return stored.map(normalizeSummary).sort((a, b) => b.createdAt - a.createdAt);
+    const playsById = new Map(plays.map((play) => [play.id, play]));
+    return stored
+        .map((record) => toSummary(normalizeRecord(record), playsById))
+        .sort((a, b) => b.createdAt - a.createdAt);
 }
 
 /**
@@ -239,28 +186,89 @@ export async function getReplayBlob(id) {
 }
 
 /**
- * @param {string} id
- * @returns {Promise<void>}
- */
-export async function deleteReplay(id) {
-    const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS], "readwrite");
-    transaction.objectStore(STORE_REPLAYS).delete(id);
-    transaction.objectStore(STORE_REPLAY_BLOBS).delete(id);
-    await awaitTransaction(transaction);
-}
-
-/**
- * Apaga os replays informados e seus vídeos numa única transação.
+ * Apaga os replays informados e seus vídeos numa única transação. Os lances ficam no histórico, sem vídeo.
  * @param {string[]} ids
  * @returns {Promise<void>}
  */
 export async function deleteReplays(ids) {
-    const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS], "readwrite");
+    const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS, STORE_PLAYS], "readwrite");
     for (const id of ids) {
         transaction.objectStore(STORE_REPLAYS).delete(id);
         transaction.objectStore(STORE_REPLAY_BLOBS).delete(id);
     }
+    await detachPlays(transaction, ids);
     await awaitTransaction(transaction);
+}
+
+/**
+ * @param {string} id
+ * @returns {Promise<void>}
+ */
+export function deleteReplay(id) {
+    return deleteReplays([id]);
+}
+
+/**
+ * "imported": vídeo novo, gravado com o seu lance. "linked": o vídeo já existia e recebeu o lance do backup.
+ * "skipped": o vídeo já existia e o backup não tem lance para ele (nada muda).
+ * @typedef {"imported" | "linked" | "skipped"} ImportOutcome
+ */
+
+/**
+ * Lance do backup passa a apontar para o vídeo; o lance antigo do vídeo (outro id) é apagado.
+ * @param {IDBTransaction} transaction
+ * @param {ReplayRecord} record
+ * @param {Play} play
+ * @returns {ImportOutcome}
+ */
+function linkExistingReplay(transaction, record, play) {
+    if (record.playId && record.playId !== play.id) {
+        transaction.objectStore(STORE_PLAYS).delete(record.playId);
+    }
+    transaction.objectStore(STORE_PLAYS).put({ ...play, replayId: record.id });
+    transaction.objectStore(STORE_REPLAYS).put({ ...record, playId: play.id });
+    return "linked";
+}
+
+/**
+ * Vídeo novo: registro, blob e lance (se houver) entram juntos.
+ * @param {IDBTransaction} transaction
+ * @param {ReplaySummary} summary
+ * @param {Blob} blob
+ * @param {Play | null} play
+ * @returns {ImportOutcome}
+ */
+function addImportedReplay(transaction, summary, blob, play) {
+    transaction.objectStore(STORE_REPLAYS).put(toRecord(summary, play?.id ?? null));
+    /** @type {ReplayBlobRecord} */
+    const blobRecord = { id: summary.id, blob };
+    transaction.objectStore(STORE_REPLAY_BLOBS).put(blobRecord);
+    if (play) {
+        transaction.objectStore(STORE_PLAYS).put({ ...play, replayId: summary.id });
+    }
+    return "imported";
+}
+
+/**
+ * Restaura um vídeo de backup com o id original e o seu lance (se houver). Se o vídeo já existe, não mexe no
+ * vídeo: só vincula o lance do backup a ele (quando o backup tem lance).
+ * @param {ReplaySummary} summary
+ * @param {Blob} blob
+ * @param {Play | null} play
+ * @returns {Promise<ImportOutcome>}
+ */
+export async function importReplay(summary, blob, play) {
+    const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS, STORE_PLAYS], "readwrite");
+    const stored = /** @type {StoredReplayRecord | undefined} */ (await awaitRequest(transaction.objectStore(STORE_REPLAYS).get(summary.id)));
+    /** @type {ImportOutcome} */
+    let outcome;
+    if (stored) {
+        outcome = play ? linkExistingReplay(transaction, normalizeRecord(stored), play) : "skipped";
+    } else {
+        outcome = addImportedReplay(transaction, summary, blob, play);
+    }
+    await awaitTransaction(transaction);
+    return outcome;
 }
 
 /**

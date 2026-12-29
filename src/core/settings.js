@@ -1,6 +1,7 @@
 // @ts-check
 import {
-    DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, MAX_PLAYERS, SETTINGS_STORAGE_KEY, SPORTS
+    DEFAULT_METRICS, DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, MAX_METRICS_PER_SPORT, MAX_PLAYERS,
+    MAX_TEAMS, METRIC_LABEL_MAX, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS, TEAM_NAME_MAX
 } from "../config/constants.js";
 import { cleanName } from "./player-list.js";
 
@@ -13,7 +14,22 @@ import { cleanName } from "./player-list.js";
  */
 
 /**
+ * Segunda pessoa do lance: "none" não pergunta; "custom" usa o nome do próprio tipo de lance.
+ * @typedef {"none" | "assist" | "pass" | "setter" | "fouled" | "custom"} SecondRole
+ */
+
+/**
+ * Tipo de lance. label "" usa o nome padrão traduzido pelo id; secondLabel só vale quando second é "custom".
+ * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string }} MetricDef
+ */
+
+/**
  * @typedef {{ name: string, active: boolean }} Player
+ */
+
+/**
+ * Time do esporte; active = jogando hoje. name "" mostra o nome padrão do time.
+ * @typedef {{ id: string, name: string, sport: Sport, active: boolean, players: Player[] }} Team
  */
 
 /**
@@ -36,7 +52,8 @@ import { cleanName } from "./player-list.js";
  *   triggerTokens: string[],
  *   theme: "sap_horizon_dark" | "sap_horizon",
  *   sport: Sport,
- *   players: Player[]
+ *   teams: Team[],
+ *   metrics: Record<Sport, MetricDef[]>
  * }} Settings
  */
 
@@ -47,6 +64,7 @@ const FACING_MODES = /** @type {const} */ (["environment", "user"]);
 const ENGINES = /** @type {const} */ (["auto", "mediarecorder"]);
 const THEMES = /** @type {const} */ (["sap_horizon_dark", "sap_horizon"]);
 const PREVIEW_FITS = /** @type {const} */ (["cover", "contain"]);
+const ID_PATTERN = /^[a-z0-9-]{1,40}$/;
 
 /**
  * @param {unknown} value
@@ -88,6 +106,28 @@ function asBoolean(value, fallback) {
  */
 function asString(value, fallback) {
     return typeof value === "string" ? value : fallback;
+}
+
+/**
+ * Texto aparado e com no máximo `max` caracteres (sem cortar emoji ao meio); não-texto vira "".
+ * @param {unknown} value
+ * @param {number} max
+ * @returns {string}
+ */
+function cleanText(value, max) {
+    if (typeof value !== "string") {
+        return "";
+    }
+    return Array.from(value.trim()).slice(0, max).join("").trim();
+}
+
+/**
+ * Gera um id novo: prefixo, hífen e 8 caracteres hexadecimais (ex.: "t-1a2b3c4d").
+ * @param {string} prefix
+ * @returns {string}
+ */
+export function newId(prefix) {
+    return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 }
 
 /**
@@ -149,6 +189,139 @@ function normalizePlayers(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {Team | null}
+ */
+function normalizeTeam(value) {
+    if (typeof value !== "object" || value === null) {
+        return null;
+    }
+    const source = /** @type {Record<string, unknown>} */ (value);
+    const id = typeof source.id === "string" && ID_PATTERN.test(source.id) ? source.id : newId("t");
+    return {
+        id,
+        name: cleanText(source.name, TEAM_NAME_MAX),
+        sport: pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport),
+        active: asBoolean(source.active, true),
+        players: normalizePlayers(source.players)
+    };
+}
+
+/**
+ * Times válidos com ids únicos e no máximo MAX_TEAMS; vale o primeiro.
+ * @param {unknown} value
+ * @returns {Team[]}
+ */
+function normalizeTeams(value) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    /** @type {Set<string>} */
+    const seen = new Set();
+    /** @type {Team[]} */
+    const teams = [];
+    for (const item of value) {
+        const team = normalizeTeam(item);
+        if (team === null || seen.has(team.id)) {
+            continue;
+        }
+        seen.add(team.id);
+        teams.push(team);
+        if (teams.length >= MAX_TEAMS) {
+            break;
+        }
+    }
+    return teams;
+}
+
+/**
+ * Antes dos times, os jogadores ficavam numa lista só: viram o time padrão (sem nome, mostra o nome padrão).
+ * @param {Record<string, unknown>} source
+ * @param {Sport} sport
+ * @returns {Team[]}
+ */
+function resolveTeams(source, sport) {
+    if (Array.isArray(source.teams)) {
+        return normalizeTeams(source.teams);
+    }
+    const players = normalizePlayers(source.players);
+    return players.length > 0 ? [{ id: "t-default", name: "", sport, active: true, players }] : [];
+}
+
+/**
+ * Cópia do padrão de um esporte, para não compartilhar objetos com DEFAULT_METRICS.
+ * @param {Sport} sport
+ * @returns {MetricDef[]}
+ */
+function defaultMetricList(sport) {
+    return DEFAULT_METRICS[sport].map((metric) => ({ ...metric }));
+}
+
+/**
+ * @param {unknown} value
+ * @returns {MetricDef | null}
+ */
+function normalizeMetric(value) {
+    if (typeof value !== "object" || value === null) {
+        return null;
+    }
+    const source = /** @type {Record<string, unknown>} */ (value);
+    const id = typeof source.id === "string" ? source.id : "";
+    if (!ID_PATTERN.test(id)) {
+        return null;
+    }
+    const second = pickAllowed(source.second, SECOND_ROLES, "none");
+    return {
+        id,
+        label: cleanText(source.label, METRIC_LABEL_MAX),
+        askWho: asBoolean(source.askWho, true),
+        second,
+        secondLabel: second === "custom" ? cleanText(source.secondLabel, METRIC_LABEL_MAX) : ""
+    };
+}
+
+/**
+ * Tipos de lance válidos de um esporte, sem ids repetidos e até MAX_METRICS_PER_SPORT; lista vazia vale o padrão.
+ * @param {unknown} value
+ * @param {Sport} sport
+ * @returns {MetricDef[]}
+ */
+function normalizeMetricList(value, sport) {
+    if (!Array.isArray(value)) {
+        return defaultMetricList(sport);
+    }
+    /** @type {Set<string>} */
+    const seen = new Set();
+    /** @type {MetricDef[]} */
+    const metrics = [];
+    for (const item of value) {
+        const metric = normalizeMetric(item);
+        if (metric === null || seen.has(metric.id)) {
+            continue;
+        }
+        seen.add(metric.id);
+        metrics.push(metric);
+        if (metrics.length >= MAX_METRICS_PER_SPORT) {
+            break;
+        }
+    }
+    return metrics.length > 0 ? metrics : defaultMetricList(sport);
+}
+
+/**
+ * Lista de tipos de lance de cada esporte; esporte ausente ou inválido recebe o padrão.
+ * @param {unknown} value
+ * @returns {Record<Sport, MetricDef[]>}
+ */
+function normalizeMetricsBySport(value) {
+    /** @type {Record<string, unknown>} */
+    const source = typeof value === "object" && value !== null ? /** @type {Record<string, unknown>} */ (value) : {};
+    return /** @type {Record<Sport, MetricDef[]>} */ (Object.fromEntries(
+        SPORT_KEYS.map((sport) => [sport, normalizeMetricList(source[sport], sport)])
+    ));
+}
+
+/**
  * Limite do tempo antes do botão; em 4K é menor para não estourar a memória do buffer.
  * @param {Resolution} resolution
  * @returns {number}
@@ -165,6 +338,7 @@ export function normalizeSettings(raw) {
     const source = typeof raw === "object" && raw !== null ? /** @type {Record<string, unknown>} */ (raw) : {};
     const resolution = pickAllowed(source.resolution, RESOLUTION_KEYS, DEFAULTS.resolution);
     const beforeRange = { min: LIMITS.beforeSeconds.min, max: maxBeforeSeconds(resolution) };
+    const sport = pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport);
     return {
         beforeSeconds: clampNumber(source.beforeSeconds, beforeRange, DEFAULTS.beforeSeconds),
         afterSeconds: clampNumber(source.afterSeconds, LIMITS.afterSeconds, DEFAULTS.afterSeconds),
@@ -183,18 +357,48 @@ export function normalizeSettings(raw) {
         mediaSessionEnabled: asBoolean(source.mediaSessionEnabled, DEFAULTS.mediaSessionEnabled),
         triggerTokens: normalizeTokens(source.triggerTokens),
         theme: pickAllowed(source.theme, THEMES, DEFAULTS.theme),
-        sport: pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport),
-        players: normalizePlayers(source.players)
+        sport,
+        teams: resolveTeams(source, sport),
+        metrics: normalizeMetricsBySport(source.metrics)
     };
 }
 
 /**
- * Nomes dos jogadores marcados como jogando hoje, na ordem cadastrada.
+ * Tipos de lance do esporte, na ordem dos chips.
  * @param {Settings} settings
+ * @param {Sport} sport
+ * @returns {MetricDef[]}
+ */
+export function metricsFor(settings, sport) {
+    return settings.metrics[sport];
+}
+
+/**
+ * Times cadastrados para o esporte, na ordem cadastrada.
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @returns {Team[]}
+ */
+export function teamsFor(settings, sport) {
+    return settings.teams.filter((team) => team.sport === sport);
+}
+
+/**
+ * Times do esporte atual marcados como jogando hoje, na ordem cadastrada.
+ * @param {Settings} settings
+ * @returns {Team[]}
+ */
+export function playingTeams(settings) {
+    return teamsFor(settings, settings.sport).filter((team) => team.active);
+}
+
+/**
+ * Nomes dos jogadores marcados como jogando hoje no time, na ordem cadastrada.
+ * @param {Team} team
  * @returns {string[]}
  */
-export function activePlayers(settings) {
-    return settings.players.filter((player) => player.active).map((player) => player.name);
+export function activePlayersOf(team) {
+    return team.players.filter((player) => player.active).map((player) => player.name);
 }
 
 /**

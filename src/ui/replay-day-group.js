@@ -6,6 +6,25 @@ import { dayKey, formatDayLabel } from "../core/match-report.js";
 import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
 
+/** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
+
+/**
+ * Replays agrupados por dia (AAAA-MM-DD), do dia mais recente para o mais antigo; dentro do dia, a ordem recebida.
+ * @param {ReplaySummary[]} replays
+ * @returns {{ day: string, replays: ReplaySummary[] }[]}
+ */
+export function groupReplaysByDay(replays) {
+    /** @type {Map<string, ReplaySummary[]>} */
+    const groups = new Map();
+    for (const replay of replays) {
+        const day = dayKey(replay.createdAt);
+        groups.set(day, [...(groups.get(day) ?? []), replay]);
+    }
+    return [...groups.entries()]
+        .sort(([dayA], [dayB]) => dayB.localeCompare(dayA))
+        .map(([day, items]) => ({ day, replays: items }));
+}
+
 /**
  * Rótulo do dia: "Hoje", "Ontem" ou a data curta do idioma atual.
  * @param {string} day AAAA-MM-DD

@@ -10,7 +10,7 @@ import "@ui5/webcomponents-icons/dist/play.js";
 import "@ui5/webcomponents-icons/dist/tag.js";
 import "@ui5/webcomponents-icons/dist/video.js";
 import { buildReplaysArchive, loadReplayFiles, planShareParts } from "../core/export.js";
-import { dayKey, groupByDay } from "../core/match-report.js";
+import { dayKey } from "../core/match-report.js";
 import {
     buildArchiveFileName, buildReplayFileName, canShareFile, canShareFiles, downloadBlob, shareFile, shareFiles
 } from "../core/share.js";
@@ -26,13 +26,14 @@ import { createHeader, playerAction, setBatchLabels } from "./replays-header.js"
 import {
     areAllSelected, pruneSelection, selectionTitle, toggleSelectedId
 } from "./replay-selection.js";
-import { createDayGroup } from "./replay-day-group.js";
-import { createDayReportDialog } from "./day-report-dialog.js";
+import { createDayGroup, groupReplaysByDay } from "./replay-day-group.js";
+import { ALL, matchesPlayFilter, sanitizeFilter, summaryHash } from "./replay-play-filter.js";
 import { createSharePartsDialog } from "./share-parts-dialog.js";
-import { createTagEditor, suggestedNames, tagSummaryText } from "./replay-tag-editor.js";
+import { createTagEditor, playSummaryText } from "./replay-tag-editor.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/replay-store.js").MediaKindFilter} MediaKindFilter */
+/** @typedef {import("./replay-play-filter.js").PlayFilter} PlayFilter */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ usage: number, quota: number } | null} StorageEstimate */
 
@@ -136,10 +137,10 @@ function createPlayer() {
         h("div", { class: "player-heading" }, [playerTitle, playerTag]),
         closeButton
     ]);
-    const shareButton = playerAction("share", "replays.share");
-    const tagButton = playerAction("tag", "tag.edit");
-    const downloadButton = playerAction("download", "replays.download");
-    const deleteButton = playerAction("delete", "replays.delete", true);
+    const shareButton = playerAction("share", "replays.share", false, "replays.short.share");
+    const tagButton = playerAction("tag", "tag.edit", false, "replays.short.tag");
+    const downloadButton = playerAction("download", "replays.download", false, "replays.short.download");
+    const deleteButton = playerAction("delete", "replays.delete", true, "replays.short.delete");
     const actions = h("div", { class: "player-actions" }, [shareButton, tagButton, downloadButton, deleteButton]);
     const player = h("ui5-dialog", { class: "replay-dialog" }, [
         header,
@@ -150,15 +151,44 @@ function createPlayer() {
 }
 
 /**
- * Linha de anotação do card; some quando o replay não tem anotação.
+ * Texto de uma linha que some quando vazia.
  * @param {HTMLElement} element
- * @param {ReplaySummary} replay
+ * @param {string} text
  * @returns {void}
  */
-function applyCardTag(element, replay) {
-    const text = tagSummaryText(replay.tag);
+function setText(element, text) {
     element.textContent = text;
     setVisible(element, text.length > 0);
+}
+
+/**
+ * Linhas do card: o lance ("Gol — João") e, com o filtro de time em "Todos", o time em texto pequeno.
+ * @param {HTMLElement} card
+ * @param {ReplaySummary} replay
+ * @param {boolean} showTeam
+ * @returns {void}
+ */
+function applyCardPlay(card, replay, showTeam) {
+    const tagLine = card.querySelector(".card-tag");
+    const teamLine = card.querySelector(".card-team");
+    if (tagLine instanceof HTMLElement) {
+        setText(tagLine, playSummaryText(replay.play));
+    }
+    if (teamLine instanceof HTMLElement) {
+        const teamName = replay.play?.teamName ?? "";
+        teamLine.textContent = teamName;
+        setVisible(teamLine, showTeam && teamName !== "");
+    }
+}
+
+/**
+ * Confirmação de exclusão: quando algum item tem anotação, avisa que ela continua no Resumo.
+ * @param {string} base
+ * @param {ReplaySummary[]} replays
+ * @returns {string}
+ */
+function deleteText(base, replays) {
+    return replays.some((replay) => replay.play !== null) ? `${base} ${t("replays.deleteNotesKept")}` : base;
 }
 
 /**
@@ -194,6 +224,8 @@ export function createReplaysView(ctx) {
     let estimate = null;
     /** @type {MediaKindFilter} */
     let filter = "all";
+    /** @type {PlayFilter} Esporte e time da aba; ficam lembrados enquanto o app está aberto. */
+    let playFilter = { sport: ALL, team: ALL };
     let batchBusy = false;
     let prepareTimer = 0;
     let refreshGeneration = 0;
@@ -207,10 +239,15 @@ export function createReplaysView(ctx) {
     /** @type {File[] | null} */
     let readyFiles = null;
 
-    const { header, title, storageBar, storageFill, kindFilter, select, batch } = createHeader((value) => {
+    const {
+        header, title, storageBar, storageFill, kindFilter, playFilter: playFilterBar, summaryButton, select, batch
+    } = createHeader((value) => {
         filter = value;
         render();
-    });
+    }, (next) => {
+        playFilter = next;
+        render();
+    }, () => openSummary(dayKey(Date.now())));
     const grid = h("div", { class: "day-list" });
     const { empty, emptyTitle, emptyAction } = createEmptyState();
     const {
@@ -219,12 +256,11 @@ export function createReplaysView(ctx) {
     const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
     const deleteAllDialog = createConfirmDialog(t("replays.deleteAll.title"), "");
     const tagEditor = createTagEditor(ctx);
-    const dayReport = createDayReportDialog(ctx, { onZip: saveArchive });
     const sharePartsDialog = createSharePartsDialog(ctx, { onZip: saveArchive, onDone: () => { if (selectMode) { exitSelectMode(); } } });
     const liveRegion = h("p", { class: "visually-hidden", "aria-live": "polite" });
     const root = h("section", { class: "view replays-view" }, [
         header, liveRegion, grid, empty, player, deleteDialog.dialog, deleteAllDialog.dialog,
-        tagEditor.element, dayReport.element, sharePartsDialog.element
+        tagEditor.element, sharePartsDialog.element
     ]);
     const narrowScreen = window.matchMedia(NARROW_SCREEN_QUERY);
     const canShareAll = canShareFiles([new File([], "replay.mp4", { type: "video/mp4" })]);
@@ -485,14 +521,14 @@ export function createReplaysView(ctx) {
      * @returns {HTMLElement}
      */
     function createCard(replay) {
-        const tagLine = h("span", { class: "card-tag" });
-        applyCardTag(tagLine, replay);
         const card = h("button", { class: "replay-card", type: "button" }, [
             createCardMedia(replay),
             h("span", { class: "card-date" }, [formatTime(replay.createdAt)]),
-            tagLine,
+            h("span", { class: "card-tag" }),
+            h("span", { class: "card-team" }),
             h("span", { class: "card-meta" }, [formatBytes(replay.size)])
         ]);
+        applyCardPlay(card, replay, playFilter.team === ALL);
         card.dataset.id = replay.id;
         bindLongPress(card, {
             onLongPress: () => enterSelectMode(replay.id),
@@ -512,17 +548,17 @@ export function createReplaysView(ctx) {
             day,
             count: countText(filter, replays.length),
             cards: replays.map(createCard),
-            onSummary: () => openDayReport(day)
+            onSummary: () => openSummary(day)
         });
     }
 
     /**
-     * Resumo do dia com os replays da lista atual (respeita o filtro).
+     * Abre o resumo do dia na tela própria, já com o esporte e o time filtrados nesta aba.
      * @param {string} day AAAA-MM-DD
      * @returns {void}
      */
-    function openDayReport(day) {
-        dayReport.open(day, currentReplays.filter((replay) => dayKey(replay.createdAt) === day));
+    function openSummary(day) {
+        window.location.hash = summaryHash(day, playFilter);
     }
 
     /**
@@ -536,6 +572,8 @@ export function createReplaysView(ctx) {
             option.element.classList.toggle("is-active", active);
             option.element.setAttribute("aria-checked", String(active));
         }
+        playFilterBar.render(filterByKind(allReplays, filter), playFilter);
+        setVisible(summaryButton, allReplays.length > 0);
     }
 
     /**
@@ -566,12 +604,14 @@ export function createReplaysView(ctx) {
      */
     function renderList() {
         revokeThumbnails();
-        currentReplays = filterByKind(allReplays, filter);
+        const byKind = filterByKind(allReplays, filter);
+        playFilter = sanitizeFilter(playFilter, byKind);
+        currentReplays = byKind.filter((replay) => matchesPlayFilter(replay, playFilter));
         selectedIds = pruneSelection(selectedIds, currentReplays.map((replay) => replay.id));
         if (currentReplays.length === 0) {
             selectMode = false;
         }
-        grid.replaceChildren(...groupByDay(currentReplays).map(createDayBlock));
+        grid.replaceChildren(...groupReplaysByDay(currentReplays).map(createDayBlock));
         setVisible(grid, currentReplays.length > 0);
         setVisible(empty, currentReplays.length === 0);
         emptyTitle.textContent = t(EMPTY_TITLE_KEYS[filter]);
@@ -677,7 +717,7 @@ export function createReplaysView(ctx) {
             playerUrl = URL.createObjectURL(blob);
             showMedia(replay, playerUrl);
             playerTitle.textContent = formatDateTime(replay.createdAt);
-            applyCardTag(playerTag, replay);
+            setText(playerTag, playSummaryText(replay.play));
             setVisible(shareButton, canShareFile(toFile(replay, blob)));
             player.toggleAttribute("stretch", narrowScreen.matches);
             player.setAttribute("open", "");
@@ -692,7 +732,7 @@ export function createReplaysView(ctx) {
      * @returns {File}
      */
     function toFile(replay, blob) {
-        return new File([blob], buildReplayFileName(replay.createdAt, replay.mimeType, replay.tag), { type: replay.mimeType });
+        return new File([blob], buildReplayFileName(replay.createdAt, replay.mimeType, replay.play), { type: replay.mimeType });
     }
 
     /**
@@ -701,7 +741,7 @@ export function createReplaysView(ctx) {
      */
     function openTagEditor() {
         if (selected) {
-            tagEditor.open(selected, suggestedNames(ctx.getSettings(), allReplays));
+            tagEditor.open(selected);
         }
     }
 
@@ -719,16 +759,36 @@ export function createReplaysView(ctx) {
         currentReplays = currentReplays.map((replay) => (replay.id === summary.id ? summary : replay));
         if (selected?.id === summary.id) {
             selected = summary;
-            applyCardTag(playerTag, summary);
+            setText(playerTag, playSummaryText(summary.play));
         }
-        const tagLine = grid.querySelector(`.replay-card[data-id="${summary.id}"] .card-tag`);
-        if (tagLine instanceof HTMLElement) {
-            applyCardTag(tagLine, summary);
+        const card = grid.querySelector(`.replay-card[data-id="${summary.id}"]`);
+        if (card instanceof HTMLElement) {
+            applyCardPlay(card, summary, playFilter.team === ALL);
         }
         if (batchTargets().some((replay) => replay.id === summary.id)) {
             scheduleSharePrepare();
         }
         void refresh();
+    }
+
+    /**
+     * Pedido de outra tela (ex.: resumo) para abrir um vídeo: leva à aba, atualiza a lista se preciso e abre o replay.
+     * @param {string} id
+     * @returns {Promise<void>}
+     */
+    async function openRequested(id) {
+        if (window.location.hash !== "#/replays") {
+            window.location.hash = "/replays";
+        }
+        if (!allReplays.some((replay) => replay.id === id)) {
+            await refresh();
+        }
+        const replay = allReplays.find((item) => item.id === id);
+        if (replay) {
+            await openReplay(replay);
+            return;
+        }
+        ctx.showToast(t("replays.missingVideo"));
     }
 
     /**
@@ -758,6 +818,7 @@ export function createReplaysView(ctx) {
     function openSingleDelete() {
         const photo = selected?.kind === "photo";
         deleteDialog.dialog.setAttribute("header-text", photo ? t("replays.deleteConfirm.photoTitle") : t("replays.deleteConfirm.title"));
+        deleteDialog.text.textContent = deleteText(t("replays.deleteConfirm.text"), selected ? [selected] : []);
         deleteDialog.dialog.setAttribute("open", "");
     }
 
@@ -782,7 +843,7 @@ export function createReplaysView(ctx) {
         if (!selected || !selectedBlob) {
             return;
         }
-        downloadBlob(selectedBlob, buildReplayFileName(selected.createdAt, selected.mimeType, selected.tag));
+        downloadBlob(selectedBlob, buildReplayFileName(selected.createdAt, selected.mimeType, selected.play));
     }
 
     /**
@@ -856,7 +917,7 @@ export function createReplaysView(ctx) {
                 ctx.showToast(t("replays.loadError"));
                 return;
             }
-            downloadBlob(blob, buildReplayFileName(replay.createdAt, replay.mimeType, replay.tag));
+            downloadBlob(blob, buildReplayFileName(replay.createdAt, replay.mimeType, replay.play));
             exitSelectMode();
         } catch {
             ctx.showToast(t("replays.loadError"));
@@ -913,7 +974,8 @@ export function createReplaysView(ctx) {
         const count = pendingDeleteIds.length;
         const titleKey = selectMode ? "replays.deleteSelected.title" : DELETE_ALL_TITLE_KEYS[filter];
         deleteAllDialog.dialog.setAttribute("header-text", t(titleKey));
-        deleteAllDialog.text.textContent = count === 1 ? t("replays.deleteAll.textOne") : t("replays.deleteAll.text", count);
+        const base = count === 1 ? t("replays.deleteAll.textOne") : t("replays.deleteAll.text", count);
+        deleteAllDialog.text.textContent = deleteText(base, batchTargets());
         deleteAllDialog.dialog.setAttribute("open", "");
     }
 
@@ -966,6 +1028,7 @@ export function createReplaysView(ctx) {
         }
     });
     ctx.events.addEventListener("replay-saved", () => void refresh());
+    ctx.events.addEventListener("replay-open-request", (event) => void openRequested(/** @type {CustomEvent<{ id: string }>} */ (event).detail.id));
     ctx.events.addEventListener("replay-updated", (event) => onReplayUpdated(/** @type {CustomEvent<ReplaySummary>} */ (event).detail));
     setVisible(batch.shareButton, canShareAll);
 
@@ -977,7 +1040,6 @@ export function createReplaysView(ctx) {
         onHide() {
             closePlayer();
             tagEditor.close();
-            dayReport.close();
             sharePartsDialog.close();
             exitSelectMode();
         }

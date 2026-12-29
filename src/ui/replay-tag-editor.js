@@ -7,110 +7,45 @@ import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/TextArea.js";
-import { SPORT_ACTIONS, SPORTS_WITH_ASSIST } from "../config/constants.js";
-import { actionLabel } from "../core/action-labels.js";
-import { activePlayers } from "../core/settings.js";
-import { updateReplayTag } from "../core/replay-store.js";
+import { metricLabel, secondQuestion, secondShort, secondTitle, teamLabel } from "../core/metric-labels.js";
+import { metricsFor, playingTeams, teamsFor } from "../core/settings.js";
+import { setReplayPlay } from "../core/replay-store.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
+import { createConfirmDialog } from "./confirm-dialog.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
-/** @typedef {import("../core/replay-store.js").ReplayTag} ReplayTag */
+/** @typedef {import("../core/play-store.js").Play} Play */
+/** @typedef {import("../core/play-store.js").PlayInput} PlayInput */
+/** @typedef {import("../core/settings.js").MetricDef} MetricDef */
 /** @typedef {import("../core/settings.js").Settings} Settings */
+/** @typedef {import("../core/settings.js").Sport} Sport */
+/** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 
-const NOTE_PREVIEW_MAX = 40;
-/** @type {ReplayTag} */
-const EMPTY_TAG = { action: "", player: "", assist: "", note: "" };
-
 /**
- * @param {string} text
- * @param {number} max
+ * Texto curto do lance: "Gol — Ailson (assist. James)". Vazio quando o replay não tem lance.
+ * @param {Play | null} play
  * @returns {string}
  */
-function truncate(text, max) {
-    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
-/**
- * Linha curta do card: "Gol — João". Sem ação nem jogador, mostra a observação truncada; sem anotação, vazio.
- * @param {ReplayTag | null} tag
- * @returns {string}
- */
-export function tagSummaryText(tag) {
-    if (tag === null) {
+export function playSummaryText(play) {
+    if (play === null) {
         return "";
     }
-    const parts = [tag.action ? actionLabel(tag.action) : "", tag.player].filter((part) => part.length > 0);
-    return parts.length > 0 ? parts.join(" — ") : truncate(tag.note, NOTE_PREVIEW_MAX);
+    const main = [play.metricLabel, play.player].filter((part) => part.length > 0).join(" — ");
+    const second = play.second ? ` (${secondShort(play.secondRole, play.secondLabel)} ${play.second})` : "";
+    return `${main}${second}`;
 }
 
 /**
- * Remove espaços, vazios e repetidos, mantendo a ordem.
- * @param {string[]} names
- * @returns {string[]}
+ * Rótulo visível acima do campo, com a referência para atualizar o texto depois.
+ * @param {string} labelText
+ * @param {HTMLElement} control
+ * @returns {{ element: HTMLElement, label: HTMLElement }}
  */
-function uniqueNames(names) {
-    /** @type {string[]} */
-    const unique = [];
-    for (const name of names) {
-        const trimmed = name.trim();
-        if (trimmed.length > 0 && !unique.includes(trimmed)) {
-            unique.push(trimmed);
-        }
-    }
-    return unique;
-}
-
-/**
- * Nomes para os combobox: jogadores ativos primeiro, depois os demais cadastrados e por fim os já usados em anotações.
- * @param {Settings} settings
- * @param {ReplaySummary[]} replays
- * @returns {string[]}
- */
-export function suggestedNames(settings, replays) {
-    const inactive = settings.players.filter((player) => !player.active).map((player) => player.name);
-    const used = replays.flatMap((replay) => (replay.tag === null ? [] : [replay.tag.player, replay.tag.assist]));
-    return uniqueNames([...activePlayers(settings), ...inactive, ...used]);
-}
-
-/**
- * Tipos de lance do esporte; a anotação atual entra no fim se não estiver na lista, para não se perder.
- * @param {Settings["sport"]} sport
- * @param {string} current
- * @returns {string[]}
- */
-function actionChoices(sport, current) {
-    const actions = [...SPORT_ACTIONS[sport]];
-    if (current && !actions.includes(current)) {
-        actions.push(current);
-    }
-    return actions;
-}
-
-/**
- * Opções do select: primeiro "Sem anotação", depois os tipos de lance.
- * @param {HTMLElement} select
- * @param {string[]} actions
- * @param {string} current
- * @returns {void}
- */
-function renderActionOptions(select, actions, current) {
-    const none = h("ui5-option", { value: "", selected: current === "" }, [t("tag.none")]);
-    const options = actions.map((action) => h("ui5-option", { value: action, selected: action === current }, [actionLabel(action)]));
-    select.replaceChildren(none, ...options);
-}
-
-/**
- * Preenche as sugestões do combobox e define o texto digitado.
- * @param {HTMLElement} combo
- * @param {string[]} names
- * @param {string} value
- * @returns {void}
- */
-function fillCombo(combo, names, value) {
-    combo.replaceChildren(...names.map((name) => h("ui5-cb-item", { text: name })));
-    asUiInput(combo).value = value;
+function field(labelText, control) {
+    const label = h("span", { class: "tag-editor-label", "aria-hidden": "true" }, [labelText]);
+    return { element: h("div", { class: "tag-editor-field" }, [label, control]), label };
 }
 
 /**
@@ -122,53 +57,168 @@ function textOf(element) {
 }
 
 /**
- * Rótulo visível acima do campo (o nome acessível fica no próprio componente).
- * @param {string} labelText
- * @param {HTMLElement} control
- * @returns {HTMLElement}
+ * Nomes do time para as sugestões: quem está jogando hoje vem primeiro.
+ * @param {Team | undefined} team
+ * @returns {string[]}
  */
-function field(labelText, control) {
-    return h("div", { class: "tag-editor-field" }, [h("span", { class: "tag-editor-label", "aria-hidden": "true" }, [labelText]), control]);
+function playerNames(team) {
+    if (!team) {
+        return [];
+    }
+    return [...team.players].sort((a, b) => Number(b.active) - Number(a.active)).map((player) => player.name);
 }
 
 /**
- * Diálogo de anotação do lance: tipo, jogador, assistência e observação.
- * Salvar (ou limpar) grava no armazenamento e emite "replay-updated" com o resumo novo.
+ * Tipos de lance do editor; se o lance usa um tipo que já foi removido, ele entra no fim para não se perder.
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @param {Play | null} play
+ * @returns {MetricDef[]}
+ */
+function metricChoices(settings, sport, play) {
+    const defs = [...metricsFor(settings, sport)];
+    if (play && !defs.some((def) => def.id === play.metricId)) {
+        defs.push({ id: play.metricId, label: play.metricLabel, askWho: true, second: play.secondRole, secondLabel: play.secondLabel });
+    }
+    return defs;
+}
+
+/**
+ * Times do esporte; se o lance aponta para um time apagado, ele entra no fim para não se perder.
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @param {Play | null} play
+ * @returns {Team[]}
+ */
+function teamChoices(settings, sport, play) {
+    const teams = [...teamsFor(settings, sport)];
+    if (play && play.teamId !== "" && !teams.some((team) => team.id === play.teamId)) {
+        teams.push({ id: play.teamId, name: play.teamName, sport, active: false, players: [] });
+    }
+    return teams;
+}
+
+/**
+ * Preenche um select com opções de valor e rótulo, marcando a atual.
+ * @param {HTMLElement} select
+ * @param {{ value: string, label: string }[]} options
+ * @param {string} current
+ * @returns {void}
+ */
+function renderOptions(select, options, current) {
+    select.replaceChildren(...options.map((option) => h("ui5-option", { value: option.value, selected: option.value === current }, [option.label])));
+    asUiInput(select).value = current;
+}
+
+/**
+ * Preenche as sugestões do combobox e define o texto atual.
+ * @param {HTMLElement} combo
+ * @param {string[]} names
+ * @param {string} value
+ * @returns {void}
+ */
+function fillCombo(combo, names, value) {
+    combo.replaceChildren(...names.map((name) => h("ui5-cb-item", { text: name })));
+    asUiInput(combo).value = value;
+}
+
+/**
+ * Diálogo de edição do lance do replay: lance, time, jogador, 2ª pessoa e observação.
+ * Salvar grava pelo setReplayPlay e emite "replay-updated" com o resumo novo; "Remover lance" tira só o lance.
  * @param {AppContext} ctx
- * @returns {{ element: HTMLElement, open: (replay: ReplaySummary, names: string[]) => void, close: () => void }}
+ * @returns {{ element: HTMLElement, open: (replay: ReplaySummary) => void, close: () => void }}
  */
 export function createTagEditor(ctx) {
     /** @type {ReplaySummary | null} */
     let current = null;
-    let selectedAction = "";
-    let assistEnabled = false;
+    /** @type {Sport} */
+    let sport = "generic";
+    /** @type {MetricDef[]} */
+    let defs = [];
+    /** @type {Team[]} */
+    let teams = [];
     let busy = false;
 
-    const actionSelect = h("ui5-select", { "accessible-name": t("tag.action") });
+    const metricSelect = h("ui5-select", { "accessible-name": t("tag.editor.metric") });
+    const teamSelect = h("ui5-select", { "accessible-name": t("tag.editor.team") });
     const playerInput = h("ui5-combobox", { "accessible-name": t("tag.player") });
-    const assistInput = h("ui5-combobox", { "accessible-name": t("tag.assist") });
-    const assistRow = field(t("tag.assist"), assistInput);
+    const secondInput = h("ui5-combobox", { "accessible-name": t("tag.bar.playerName") });
+    const metricField = field(t("tag.editor.metric"), metricSelect);
+    const teamField = field(t("tag.editor.team"), teamSelect);
+    const playerField = field(t("tag.player"), playerInput);
+    const secondField = field("", secondInput);
     const noteInput = h("ui5-textarea", { "accessible-name": t("tag.note"), rows: 3 });
     const saveButton = h("ui5-button", { design: "Emphasized" }, [t("tag.save")]);
-    const clearButton = h("ui5-button", { design: "Transparent" }, [t("tag.clear")]);
+    const removeButton = h("ui5-button", { design: "Transparent" }, [t("tag.remove")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const body = h("div", { class: "tag-editor-body" }, [
-        field(t("tag.action"), actionSelect),
-        field(t("tag.player"), playerInput),
-        assistRow,
-        field(t("tag.note"), noteInput)
+        metricField.element, teamField.element, playerField.element, secondField.element, field(t("tag.note"), noteInput).element
     ]);
-    const footer = h("div", { slot: "footer", class: "dialog-footer" }, [saveButton, clearButton, cancelButton]);
+    const footer = h("div", { slot: "footer", class: "dialog-footer" }, [saveButton, removeButton, cancelButton]);
     const dialog = h("ui5-dialog", { class: "tag-editor", "header-text": t("tag.edit") }, [body, footer]);
+    const removeConfirm = createConfirmDialog();
+    const host = h("div", { class: "tag-editor-host" }, [dialog, removeConfirm.element]);
 
     /**
-     * @returns {ReplayTag}
+     * @returns {MetricDef | null}
      */
-    function readTag() {
+    function selectedDef() {
+        const id = textOf(metricSelect);
+        return defs.find((def) => def.id === id) ?? null;
+    }
+
+    /**
+     * @returns {Team | null}
+     */
+    function selectedTeam() {
+        const id = textOf(teamSelect);
+        return teams.find((team) => team.id === id) ?? null;
+    }
+
+    /**
+     * Pergunta da 2ª pessoa só quando o tipo de lance tem uma; sem tipo escolhido, o salvar fica desabilitado.
+     * @returns {void}
+     */
+    function refreshFields() {
+        const def = selectedDef();
+        const question = def ? secondQuestion(def) : "";
+        secondField.label.textContent = question;
+        secondInput.setAttribute("accessible-name", question);
+        setVisible(secondField.element, question !== "");
+        saveButton.toggleAttribute("disabled", def === null);
+    }
+
+    /**
+     * Sugestões de jogador e 2ª pessoa seguem o time escolhido; o texto digitado é mantido.
+     * @returns {void}
+     */
+    function refreshPlayerNames() {
+        const names = playerNames(selectedTeam() ?? undefined);
+        fillCombo(playerInput, names, textOf(playerInput));
+        fillCombo(secondInput, names, textOf(secondInput));
+    }
+
+    /**
+     * Monta a entrada do lance a partir do que está no editor.
+     * @param {MetricDef} def
+     * @param {ReplaySummary} replay
+     * @returns {PlayInput}
+     */
+    function buildInput(def, replay) {
+        const team = selectedTeam();
+        const hasSecond = def.second !== "none";
         return {
-            action: selectedAction,
+            replayId: replay.id,
+            createdAt: replay.play?.createdAt ?? replay.createdAt,
+            sport,
+            metricId: def.id,
+            metricLabel: metricLabel(def),
+            teamId: team?.id ?? "",
+            teamName: team ? teamLabel(team) : "",
             player: textOf(playerInput),
-            assist: assistEnabled ? textOf(assistInput) : "",
+            secondRole: def.second,
+            secondLabel: hasSecond ? secondTitle(def.second, def.secondLabel) : "",
+            second: hasSecond ? textOf(secondInput) : "",
             note: textOf(noteInput)
         };
     }
@@ -178,21 +228,36 @@ export function createTagEditor(ctx) {
      */
     function close() {
         dialog.removeAttribute("open");
+        removeConfirm.element.removeAttribute("open");
     }
 
     /**
-     * Grava a anotação (ou remove, com null) e avisa as outras partes por "replay-updated".
-     * @param {ReplayTag | null} tag
+     * Pede confirmação antes de remover o lance (o replay continua, sem anotação).
+     * @returns {void}
+     */
+    function askRemove() {
+        removeConfirm.open({
+            title: t("tag.remove"),
+            text: t("replays.deleteConfirm.text"),
+            confirmText: t("tag.remove"),
+            negative: true,
+            onConfirm: () => void persist(null)
+        });
+    }
+
+    /**
+     * Grava (ou remove, com null) o lance e avisa as outras partes por "replay-updated".
+     * @param {PlayInput | null} input
      * @returns {Promise<void>}
      */
-    async function persist(tag) {
+    async function persist(input) {
         if (current === null || busy) {
             return;
         }
         const id = current.id;
         busy = true;
         try {
-            const summary = await updateReplayTag(id, tag);
+            const summary = await setReplayPlay(id, input);
             close();
             emit(ctx.events, "replay-updated", summary);
         } catch {
@@ -203,31 +268,57 @@ export function createTagEditor(ctx) {
     }
 
     /**
-     * Abre o editor preenchido com a anotação atual do replay.
-     * @param {ReplaySummary} replay
-     * @param {string[]} names sugestões para jogador e assistência
+     * Salvar: exige um tipo de lance escolhido.
      * @returns {void}
      */
-    function open(replay, names) {
+    function onSave() {
+        const def = selectedDef();
+        if (current === null || def === null) {
+            return;
+        }
+        void persist(buildInput(def, current));
+    }
+
+    /**
+     * Preenche os campos com o lance atual (ou com o padrão de um replay sem lance).
+     * @param {ReplaySummary} replay
+     * @returns {void}
+     */
+    function fillFields(replay) {
+        const { play } = replay;
+        const settings = ctx.getSettings();
+        sport = play?.sport ?? settings.sport;
+        defs = metricChoices(settings, sport, play);
+        teams = teamChoices(settings, sport, play);
+        const metricOptions = defs.map((def) => ({ value: def.id, label: metricLabel(def) }));
+        const placeholder = play === null ? [{ value: "", label: t("tag.editor.pickMetric") }] : [];
+        renderOptions(metricSelect, [...placeholder, ...metricOptions], play?.metricId ?? "");
+        const teamId = play ? play.teamId : (playingTeams(settings)[0]?.id ?? "");
+        const teamOptions = teams.map((team) => ({ value: team.id, label: teamLabel(team) }));
+        renderOptions(teamSelect, [{ value: "", label: t("tag.editor.noTeam") }, ...teamOptions], teamId);
+        asUiInput(noteInput).value = play?.note ?? "";
+        refreshPlayerNames();
+        asUiInput(playerInput).value = play?.player ?? "";
+        asUiInput(secondInput).value = play?.second ?? "";
+        setVisible(removeButton, play !== null);
+    }
+
+    /**
+     * Abre o editor preenchido com o lance atual do replay.
+     * @param {ReplaySummary} replay
+     * @returns {void}
+     */
+    function open(replay) {
         current = replay;
-        const tag = replay.tag ?? EMPTY_TAG;
-        const { sport } = ctx.getSettings();
-        selectedAction = tag.action;
-        assistEnabled = SPORTS_WITH_ASSIST.includes(sport) || tag.assist !== "";
-        renderActionOptions(actionSelect, actionChoices(sport, tag.action), tag.action);
-        fillCombo(playerInput, names, tag.player);
-        fillCombo(assistInput, names, tag.assist);
-        setVisible(assistRow, assistEnabled);
-        asUiInput(noteInput).value = tag.note;
+        fillFields(replay);
+        refreshFields();
         dialog.setAttribute("open", "");
     }
 
-    actionSelect.addEventListener("change", (event) => {
-        const { selectedOption } = /** @type {CustomEvent<{ selectedOption: HTMLElement }>} */ (event).detail;
-        selectedAction = selectedOption.getAttribute("value") ?? "";
-    });
-    saveButton.addEventListener("click", () => void persist(readTag()));
-    clearButton.addEventListener("click", () => void persist(null));
+    metricSelect.addEventListener("change", refreshFields);
+    teamSelect.addEventListener("change", refreshPlayerNames);
+    saveButton.addEventListener("click", onSave);
+    removeButton.addEventListener("click", askRemove);
     cancelButton.addEventListener("click", close);
     dialog.addEventListener("close", () => {
         if (!dialog.hasAttribute("open")) {
@@ -235,5 +326,5 @@ export function createTagEditor(ctx) {
         }
     });
 
-    return { element: dialog, open, close };
+    return { element: host, open, close };
 }

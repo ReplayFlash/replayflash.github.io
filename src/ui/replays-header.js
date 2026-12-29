@@ -1,12 +1,17 @@
 // @ts-check
 
+import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents-icons/dist/delete.js";
+import "@ui5/webcomponents-icons/dist/document-text.js";
 import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/share.js";
 import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
+import { createPlayFilterBar } from "./replay-play-filter.js";
 
 /** @typedef {import("../core/replay-store.js").MediaKindFilter} MediaKindFilter */
+/** @typedef {import("./replay-play-filter.js").PlayFilter} PlayFilter */
+/** @typedef {ReturnType<typeof createPlayFilterBar>} PlayFilterBar */
 /** @typedef {ReturnType<typeof createKindFilter>} KindFilter */
 /** @typedef {ReturnType<typeof createBatchActions>} BatchActions */
 /** @typedef {ReturnType<typeof createSelectRow>} SelectRow */
@@ -25,14 +30,19 @@ const FILTER_OPTIONS = [
  * @param {boolean} [danger]
  * @returns {HTMLElement}
  */
-export function playerAction(icon, labelKey, danger = false) {
+export function playerAction(icon, labelKey, danger = false, shortKey = "") {
     const label = t(labelKey);
+    const classes = ["player-action", danger ? "player-action--danger" : "", shortKey ? "player-action-short" : ""];
+    const children = [h("ui5-icon", { name: icon }), h("span", { class: "action-label" }, [label])];
+    if (shortKey) {
+        children.push(h("span", { class: "action-label-short" }, [t(shortKey)]));
+    }
     return h("button", {
         type: "button",
-        class: danger ? "player-action player-action--danger" : "player-action",
+        class: classes.filter((name) => name !== "").join(" "),
         "aria-label": label,
         title: label
-    }, [h("ui5-icon", { name: icon }), h("span", { class: "action-label" }, [label])]);
+    }, children);
 }
 
 /**
@@ -114,15 +124,21 @@ export function createSelectRow() {
 }
 
 /**
- * Título, filtro, linha do resumo, barra fina de armazenamento e ações em lote.
+ * Título com o botão "Resumo" (vai ao resumo de hoje), filtro por tipo, filtro por esporte e time, linha do resumo,
+ * barra fina de armazenamento e ações em lote.
  * @param {(filter: MediaKindFilter) => void} onFilter
+ * @param {(filter: PlayFilter) => void} onPlayFilter
+ * @param {() => void} onSummary
  * @returns {{
  *   header: HTMLElement, title: HTMLElement, storageBar: HTMLElement, storageFill: HTMLElement,
- *   kindFilter: KindFilter, select: SelectRow, batch: BatchActions
+ *   kindFilter: KindFilter, playFilter: PlayFilterBar, summaryButton: HTMLElement, select: SelectRow, batch: BatchActions
  * }}
  */
-export function createHeader(onFilter) {
+export function createHeader(onFilter, onPlayFilter, onSummary) {
     const title = h("h1", { class: "view-title" }, [t("replays.title")]);
+    const summaryButton = h("ui5-button", { design: "Transparent", icon: "document-text", class: "replays-summary-action" }, [t("replays.day.summary")]);
+    summaryButton.addEventListener("click", onSummary);
+    const titleRow = h("div", { class: "replays-title-row" }, [title, summaryButton]);
     const storageFill = h("span", { class: "storage-fill" });
     const storageBar = h("div", {
         class: "storage-bar",
@@ -132,14 +148,16 @@ export function createHeader(onFilter) {
         "aria-valuemax": 100
     }, [storageFill]);
     const kindFilter = createKindFilter(onFilter);
+    const playFilter = createPlayFilterBar(onPlayFilter);
     const select = createSelectRow();
     const batch = createBatchActions();
     const header = h("header", { class: "replays-header" }, [
-        title,
+        titleRow,
         kindFilter.row,
+        playFilter.element,
         select.row,
         storageBar,
         batch.row
     ]);
-    return { header, title, storageBar, storageFill, kindFilter, select, batch };
+    return { header, title, storageBar, storageFill, kindFilter, playFilter, summaryButton, select, batch };
 }

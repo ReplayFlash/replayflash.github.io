@@ -60,8 +60,7 @@
     min-height: 40px;
 }
 
-.tag-bar-title,
-.tag-bar-label {
+.tag-bar-title {
     font-size: 0.95rem;
     font-weight: 600;
     color: var(--rf-text);
@@ -97,7 +96,7 @@
     outline-offset: 2px;
 }
 
-/* Cada linha de chips quebra em várias linhas, com no máximo três linhas de altura; muitos jogadores rolam por dentro. */
+/* Linha de chips: quebra em linhas. Jogadores e "+ Novo lance" (tag-bar-players) ocupam o que sobra da barra e rolam por dentro. */
 
 .tag-bar-row {
     display: flex;
@@ -105,10 +104,43 @@
     flex-wrap: wrap;
     gap: 6px;
     min-height: 0;
-    max-height: calc(3 * 36px + 2 * 6px);
-    overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+}
+
+.tag-bar-players {
+    flex: 1 1 auto;
+    align-content: flex-start;
+    overflow-y: auto;
+}
+
+/* Degradê embaixo da lista só quando há mais chips do que cabe (a classe é calculada pela barra). */
+
+.tag-bar-players.is-scrollable {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
+/* Times: seletor segmentado numa linha só, fora da área de rolagem; rola na horizontal sem barra visível. */
+
+.tag-bar-teams {
+    flex: none;
+    flex-wrap: nowrap;
+    height: 32px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+.tag-bar-teams::-webkit-scrollbar {
+    display: none;
+}
+
+.tag-bar-teams .tag-chip {
+    flex: none;
+    min-height: 32px;
+    height: 32px;
+    font-size: 14px;
 }
 
 /* Linha de status acima da pergunta (ex.: "Replay salvo, 30 s"): uma linha, com reticências. */
@@ -141,6 +173,22 @@
     cursor: pointer;
 }
 
+/*
+ * Zoom visível: o controle tem 44px (a pílula; o slider fica escondido até o toque), não os 80px do --zoom-height.
+ * A barra termina 8px acima da pílula. Seletor mais específico que o de app.css.
+ */
+
+.camera-view .camera-stage.zoom-visible {
+    --tag-bottom: calc(var(--zoom-bottom) + 44px + 8px);
+}
+
+/* Chip de adicionar ("+ Novo lance", "+ Outro nome"): borda tracejada e texto amarelo, para parecer ação e não opção. */
+
+.tag-chip-add {
+    border-style: dashed;
+    color: var(--rf-yellow-text);
+}
+
 .tag-chip[aria-pressed="true"] {
     border-color: var(--rf-yellow);
     background: var(--rf-yellow);
@@ -169,23 +217,6 @@
     flex: 1 1 0;
     min-width: 0;
     min-height: 44px;
-}
-
-.player-block {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.player-add {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-}
-
-.player-add ui5-input {
-    flex: 1;
-    min-width: 0;
 }
 
 .player-list {

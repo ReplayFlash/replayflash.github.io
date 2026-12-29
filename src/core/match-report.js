@@ -1,17 +1,16 @@
 // @ts-check
-import { actionLabel } from "./action-labels.js";
 import { getLanguage, t } from "../i18n/i18n.js";
-import { buildReplayFileName } from "./share.js";
+import { secondShort, sportLabel } from "./metric-labels.js";
 
-/** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
-/** @typedef {import("./replay-store.js").ReplayTag} ReplayTag */
-/** @typedef {ReplaySummary & { tag: ReplayTag }} TaggedReplay */
+/** @typedef {import("./play-store.js").Play} Play */
+/** @typedef {{ name: string, team: string, count: number }} RankingEntry */
+/** @typedef {{ key: string, title: string, total: number, ranking: RankingEntry[] }} StatCard */
+/** @typedef {{ total: number, cards: StatCard[] }} MatchStats */
+/** @typedef {{ key: string, title: string, total: number, entries: Map<string, RankingEntry> }} CardBuilder */
 
 const CSV_BOM = "\uFEFF";
 const CSV_SEPARATOR = ";";
 const CSV_LINE_END = "\r\n";
-/** @type {ReplayTag} */
-const EMPTY_TAG = { action: "", player: "", assist: "", note: "" };
 
 /**
  * @param {number} value
@@ -44,25 +43,6 @@ export function dayKey(createdAt) {
 }
 
 /**
- * Agrupa por dia, do mais recente para o mais antigo; dentro do dia mantém a ordem recebida.
- * @param {ReplaySummary[]} summaries
- * @returns {{ day: string, replays: ReplaySummary[] }[]}
- */
-export function groupByDay(summaries) {
-    /** @type {Map<string, ReplaySummary[]>} */
-    const groups = new Map();
-    for (const replay of summaries) {
-        const day = dayKey(replay.createdAt);
-        const replays = groups.get(day) ?? [];
-        replays.push(replay);
-        groups.set(day, replays);
-    }
-    return [...groups.entries()]
-        .sort(([dayA], [dayB]) => dayB.localeCompare(dayA))
-        .map(([day, replays]) => ({ day, replays }));
-}
-
-/**
  * Data curta do dia no idioma do app, por exemplo 28/12/2026.
  * @param {string} day AAAA-MM-DD
  * @returns {string}
@@ -74,121 +54,128 @@ export function formatDayLabel(day) {
 }
 
 /**
- * @param {ReplaySummary} replay
- * @returns {replay is TaggedReplay}
+ * Agrupa os lances por dia, do mais recente para o mais antigo; dentro do dia mantém a ordem recebida.
+ * @param {Play[]} plays
+ * @returns {Map<string, Play[]>}
  */
-function isTagged(replay) {
-    return replay.tag !== null;
+export function groupPlaysByDay(plays) {
+    /** @type {Map<string, Play[]>} */
+    const groups = new Map();
+    for (const play of plays) {
+        const day = dayKey(play.createdAt);
+        groups.set(day, [...(groups.get(day) ?? []), play]);
+    }
+    return new Map([...groups.entries()].sort(([dayA], [dayB]) => dayB.localeCompare(dayA)));
 }
 
 /**
- * @param {ReplaySummary} a
- * @param {ReplaySummary} b
- * @returns {number}
- */
-function byCreatedAt(a, b) {
-    return a.createdAt - b.createdAt;
-}
-
-/**
- * @param {string} player
+ * @param {Play} play
  * @returns {string}
  */
-function playerName(player) {
-    return player || t("report.noName");
+function metricCardKey(play) {
+    return `${play.sport}/${play.metricId}`;
 }
 
 /**
- * @param {Map<string, number>} counts
  * @param {string} name
- * @returns {void}
- */
-function increment(counts, name) {
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-}
-
-/**
- * @param {Map<string, Map<string, number>>} byAction
- * @param {string} action
- * @param {string} player
- * @returns {void}
- */
-function countPlayerForAction(byAction, action, player) {
-    /** @type {Map<string, number>} */
-    const counts = byAction.get(action) ?? new Map();
-    increment(counts, player);
-    byAction.set(action, counts);
-}
-
-/**
- * Jogadores por contagem (maior primeiro) e depois por nome.
- * @param {Map<string, number>} counts
  * @returns {string}
  */
-function formatCounts(counts) {
-    return [...counts.entries()]
-        .sort(([nameA, countA], [nameB, countB]) => countB - countA || nameA.localeCompare(nameB))
-        .map(([name, count]) => `${name} ${count}`)
-        .join(", ");
+function displayName(name) {
+    return name || t("report.noName");
 }
 
 /**
- * Linhas de totais: uma por ação (na ordem em que aparece primeiro) e a de assistências por último.
- * @param {TaggedReplay[]} tagged em ordem cronológica
+ * Soma uma pessoa (ou "sem nome") no card; o ranking é separado por time.
+ * @param {Map<string, CardBuilder>} cards
+ * @param {string} key
+ * @param {string} title
+ * @param {string} name
+ * @param {string} team
+ * @returns {void}
+ */
+function addEntry(cards, key, title, name, team) {
+    const card = cards.get(key) ?? { key, title, total: 0, entries: new Map() };
+    const entryKey = JSON.stringify([team, name]);
+    const entry = card.entries.get(entryKey) ?? { name: displayName(name), team, count: 0 };
+    entry.count += 1;
+    card.entries.set(entryKey, entry);
+    card.total += 1;
+    cards.set(key, card);
+}
+
+/**
+ * @param {CardBuilder} card
+ * @returns {StatCard}
+ */
+function toStatCard({ key, title, total, entries }) {
+    const ranking = [...entries.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    return { key, title, total, ranking };
+}
+
+/**
+ * Estatísticas dos lances: um card por tipo de lance (na ordem em que aparece) e, logo depois, um card
+ * da 2ª pessoa quando o tipo tem essa função. Ranking por quantidade e depois por nome.
+ * @param {Play[]} plays
+ * @returns {MatchStats}
+ */
+export function buildStats(plays) {
+    /** @type {Map<string, CardBuilder>} */
+    const cards = new Map();
+    for (const play of plays) {
+        addEntry(cards, metricCardKey(play), play.metricLabel, play.player, play.teamName);
+        if (play.secondRole !== "none" && play.second !== "") {
+            addEntry(cards, `${metricCardKey(play)}/second`, play.secondLabel, play.second, play.teamName);
+        }
+    }
+    return { total: plays.length, cards: [...cards.values()].map(toStatCard) };
+}
+
+/**
+ * @param {Play} play
+ * @returns {string}
+ */
+function buildPlayLine(play) {
+    const head = t("report.playLine", formatTime(play.createdAt), play.metricLabel, displayName(play.player));
+    const hasSecond = play.secondRole !== "none" && play.second !== "";
+    const second = hasSecond ? t("report.playSecond", secondShort(play.secondRole, play.secondLabel), play.second) : "";
+    const note = play.note ? t("report.playNote", play.note) : "";
+    return [head, second, note].filter((part) => part.length > 0).join(" ");
+}
+
+/**
+ * @param {StatCard} card
  * @returns {string[]}
  */
-function buildTotalLines(tagged) {
-    /** @type {Map<string, Map<string, number>>} */
-    const byAction = new Map();
-    /** @type {Map<string, number>} */
-    const assists = new Map();
-    for (const { tag } of tagged) {
-        if (tag.action) {
-            countPlayerForAction(byAction, tag.action, playerName(tag.player));
-        }
-        if (tag.assist) {
-            increment(assists, tag.assist);
-        }
-    }
-    const actionLines = [...byAction.entries()].map(([action, counts]) => `${actionLabel(action)}: ${formatCounts(counts)}`);
-    const assistLines = assists.size > 0 ? [`${t("report.totals.assist")}: ${formatCounts(assists)}`] : [];
-    return [...actionLines, ...assistLines];
+function buildCardLines(card) {
+    const ranking = card.ranking.map((entry, index) => {
+        const name = entry.team ? t("report.withTeam", entry.name, entry.team) : entry.name;
+        return t("report.rankLine", index + 1, name, entry.count);
+    });
+    return [t("report.sectionTotal", card.title, card.total), ...ranking];
 }
 
 /**
- * @param {TaggedReplay} replay
- * @returns {string}
- */
-function buildPlayLine({ createdAt, tag }) {
-    const label = tag.action ? actionLabel(tag.action) : "";
-    const when = [formatTime(createdAt), label].filter((part) => part.length > 0).join(" ");
-    const assist = tag.assist ? ` (${t("report.assistShort")} ${tag.assist})` : "";
-    const note = tag.note ? ` · ${tag.note}` : "";
-    return `${when} — ${playerName(tag.player)}${assist}${note}`;
-}
-
-/**
- * Texto do resumo de um dia para compartilhar no WhatsApp.
+ * Texto do resumo de um dia para compartilhar (WhatsApp): totais por tipo, depois a lista de lances.
  * @param {string} day AAAA-MM-DD
- * @param {ReplaySummary[]} replays replays do dia
+ * @param {Play[]} plays lances do dia
+ * @param {number} untaggedCount replays do dia sem lance
  * @returns {string}
  */
-export function buildDaySummaryText(day, replays) {
-    const header = t("report.header", formatDayLabel(day));
-    const tagged = replays.filter(isTagged).sort(byCreatedAt);
-    if (tagged.length === 0) {
-        return [header, t("report.empty")].join("\n");
+export function buildDaySummaryText(day, plays, untaggedCount) {
+    /** @type {string[][]} */
+    const blocks = [[t("report.header", formatDayLabel(day))]];
+    if (plays.length === 0) {
+        blocks.push([t("report.empty")]);
+    } else {
+        const { cards } = buildStats(plays);
+        blocks.push(...cards.map(buildCardLines));
+        const sorted = [...plays].sort((a, b) => a.createdAt - b.createdAt);
+        blocks.push([t("report.plays"), ...sorted.map(buildPlayLine)]);
     }
-    const untagged = replays.filter((replay) => replay.kind === "video" && replay.tag === null).length;
-    return [
-        header,
-        ...buildTotalLines(tagged),
-        "",
-        t("report.plays"),
-        ...tagged.map(buildPlayLine),
-        "",
-        t("report.untagged", untagged)
-    ].join("\n");
+    if (untaggedCount > 0) {
+        blocks.push([t("report.untagged", untaggedCount)]);
+    }
+    return blocks.map((lines) => lines.join("\n")).join("\n\n");
 }
 
 /**
@@ -210,52 +197,41 @@ function guardFormula(value) {
 }
 
 /**
- * Duração em segundos inteiros, limitada à duração-alvo; foto vale 0.
- * @param {ReplaySummary} replay
- * @returns {number}
- */
-function durationSeconds(replay) {
-    if (replay.kind === "photo") {
-        return 0;
-    }
-    return Math.round(Math.min(replay.durationMs, replay.targetDurationMs) / 1000);
-}
-
-/**
- * @param {ReplaySummary} replay
+ * @param {Play} play
  * @returns {string[]}
  */
-function buildCsvRow(replay) {
-    const tag = replay.tag ?? EMPTY_TAG;
+function buildCsvRow(play) {
     return [
-        dayKey(replay.createdAt),
-        formatTime(replay.createdAt, true),
-        tag.action ? actionLabel(tag.action) : "",
-        guardFormula(tag.player),
-        guardFormula(tag.assist),
-        guardFormula(tag.note),
-        buildReplayFileName(replay.createdAt, replay.mimeType, replay.tag),
-        String(durationSeconds(replay))
+        dayKey(play.createdAt),
+        formatTime(play.createdAt, true),
+        sportLabel(play.sport),
+        guardFormula(play.teamName),
+        guardFormula(play.metricLabel),
+        guardFormula(play.player),
+        guardFormula(play.secondLabel),
+        guardFormula(play.second),
+        guardFormula(play.note)
     ];
 }
 
 /**
  * Planilha CSV (separador ";", CRLF, BOM para o Excel abrir acentos certo), em ordem cronológica.
- * @param {ReplaySummary[]} replays
+ * @param {Play[]} plays
  * @returns {string}
  */
-export function buildCsv(replays) {
+export function buildCsv(plays) {
     const header = [
         t("report.csv.date"),
         t("report.csv.time"),
+        t("report.csv.sport"),
+        t("report.csv.team"),
         t("report.csv.action"),
         t("report.csv.player"),
-        t("report.csv.assist"),
-        t("report.csv.note"),
-        t("report.csv.file"),
-        t("report.csv.duration")
+        t("report.csv.role"),
+        t("report.csv.second"),
+        t("report.csv.note")
     ];
-    const rows = [...replays].sort(byCreatedAt).map(buildCsvRow);
+    const rows = [...plays].sort((a, b) => a.createdAt - b.createdAt).map(buildCsvRow);
     return CSV_BOM + [header, ...rows]
         .map((row) => row.map(escapeCsvField).join(CSV_SEPARATOR) + CSV_LINE_END)
         .join("");

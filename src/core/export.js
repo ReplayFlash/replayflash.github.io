@@ -1,6 +1,6 @@
 // @ts-check
 import { SHARE_PART_MAX_BYTES, SHARE_PART_MAX_FILES } from "../config/constants.js";
-import { buildCsv, buildDaySummaryText, groupByDay } from "./match-report.js";
+import { buildCsv, buildDaySummaryText, dayKey, groupPlaysByDay } from "./match-report.js";
 import { getReplayBlob } from "./replay-store.js";
 import { buildReplayFileName } from "./share.js";
 import { createZip } from "./zip.js";
@@ -42,7 +42,7 @@ export async function loadReplayFiles(summaries) {
     for (const summary of summaries) {
         const blob = await getReplayBlob(summary.id);
         if (blob) {
-            const name = reserveName(buildReplayFileName(summary.createdAt, summary.mimeType, summary.tag), taken);
+            const name = reserveName(buildReplayFileName(summary.createdAt, summary.mimeType, summary.play), taken);
             files.push(new File([blob], name, { type: summary.mimeType, lastModified: summary.createdAt }));
         }
     }
@@ -50,23 +50,34 @@ export async function loadReplayFiles(summaries) {
 }
 
 /**
- * Resumo por dia (texto) e planilha CSV, só quando algum replay tem anotação.
+ * Replays do dia sem lance anotado (só vídeos, como antes).
+ * @param {ReplaySummary[]} summaries
+ * @param {string} day AAAA-MM-DD
+ * @returns {number}
+ */
+function countUntagged(summaries, day) {
+    return summaries.filter((summary) => summary.kind === "video" && summary.play === null && dayKey(summary.createdAt) === day).length;
+}
+
+/**
+ * Resumo por dia (texto) e planilha CSV, a partir dos lances dos replays informados.
  * @param {ReplaySummary[]} summaries
  * @param {number} lastModified
  * @returns {ZipEntry[]}
  */
 function buildReportEntries(summaries, lastModified) {
-    const summaryText = groupByDay(summaries)
-        .map(({ day, replays }) => buildDaySummaryText(day, replays))
+    const plays = summaries.flatMap((summary) => (summary.play ? [summary.play] : []));
+    const summaryText = [...groupPlaysByDay(plays)]
+        .map(([day, dayPlays]) => buildDaySummaryText(day, dayPlays, countUntagged(summaries, day)))
         .join("\n\n");
     return [
         { name: SUMMARY_FILE_NAME, blob: new Blob([summaryText], { type: "text/plain" }), lastModified },
-        { name: CSV_FILE_NAME, blob: new Blob([buildCsv(summaries)], { type: "text/csv" }), lastModified }
+        { name: CSV_FILE_NAME, blob: new Blob([buildCsv(plays)], { type: "text/csv" }), lastModified }
     ];
 }
 
 /**
- * Monta um ZIP sem compressão com os replays informados; com anotações, inclui também resumo.txt e lances.csv.
+ * Monta um ZIP sem compressão com os replays informados; com lances anotados, inclui também resumo.txt e lances.csv.
  * @param {ReplaySummary[]} summaries
  * @returns {Promise<Blob>}
  */
@@ -74,7 +85,7 @@ export async function buildReplaysArchive(summaries) {
     const files = await loadReplayFiles(summaries);
     /** @type {ZipEntry[]} */
     const entries = files.map((file) => ({ name: file.name, blob: file, lastModified: file.lastModified }));
-    if (summaries.some((summary) => summary.tag !== null)) {
+    if (summaries.some((summary) => summary.play !== null)) {
         entries.push(...buildReportEntries(summaries, Date.now()));
     }
     return createZip(entries);

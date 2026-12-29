@@ -1,10 +1,8 @@
 // @ts-check
-import { actionLabel } from "./action-labels.js";
-
-/** @typedef {import("./replay-store.js").ReplayTag} ReplayTag */
+/** @typedef {import("./play-store.js").Play} Play */
 
 const DOWNLOAD_REVOKE_DELAY_MS = 60_000;
-const TAG_SLUG_MAX = 24;
+const PLAY_SLUG_MAX = 24;
 /** @type {Readonly<Record<string, string>>} */
 const IMAGE_EXTENSIONS = Object.freeze({ "image/png": "png", "image/webp": "webp" });
 
@@ -42,34 +40,31 @@ function slugify(text) {
         .replace(/[^a-z0-9-]/g, "")
         .replace(/-+/g, "-")
         .replace(/^-|-$/g, "")
-        .slice(0, TAG_SLUG_MAX);
+        .slice(0, PLAY_SLUG_MAX);
     return slug.replace(/-$/, "");
 }
 
 /**
- * Sufixo `_<acao>_<jogador>` com as partes vazias omitidas; vazio quando não há ação nem jogador.
- * @param {ReplayTag | null} tag
+ * Sufixo `_<lance>_<jogador>` com as partes vazias omitidas; vazio quando não há lance.
+ * @param {Play | null} play
  * @returns {string}
  */
-function buildTagSuffix(tag) {
-    if (tag === null) {
+function buildPlaySuffix(play) {
+    if (play === null) {
         return "";
     }
-    const parts = [
-        tag.action ? slugify(actionLabel(tag.action)) : "",
-        slugify(tag.player)
-    ].filter((part) => part.length > 0);
+    const parts = [slugify(play.metricLabel), slugify(play.player)].filter((part) => part.length > 0);
     return parts.length > 0 ? `_${parts.join("_")}` : "";
 }
 
 /**
  * @param {number} createdAt
  * @param {string} mimeType
- * @param {ReplayTag | null} [tag]
+ * @param {Play | null} [play]
  * @returns {string}
  */
-export function buildReplayFileName(createdAt, mimeType, tag = null) {
-    const stamp = `${formatStamp(createdAt)}${buildTagSuffix(tag)}`;
+export function buildReplayFileName(createdAt, mimeType, play = null) {
+    const stamp = `${formatStamp(createdAt)}${buildPlaySuffix(play)}`;
     if (mimeType.startsWith("image/")) {
         return `foto-${stamp}.${IMAGE_EXTENSIONS[mimeType] ?? "jpg"}`;
     }

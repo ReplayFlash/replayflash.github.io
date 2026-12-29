@@ -17,7 +17,7 @@ import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
 import { createThumbnail, createVideoFrameThumbnail } from "../core/thumbnail.js";
 import { createZoomController } from "../core/zoom.js";
-import { activePlayers } from "../core/settings.js";
+import { activePlayersOf, playingTeams } from "../core/settings.js";
 import { requestPersistentStorage, saveReplay } from "../core/replay-store.js";
 import { createWakeLock } from "../core/wake-lock.js";
 import { isFullscreen, onFullscreenChange, toggleFullscreen } from "../core/fullscreen.js";
@@ -75,7 +75,7 @@ function hasLaunchChange(launched, current) {
  * @returns {boolean}
  */
 function wantsTagBar(settings) {
-    return settings.sport !== "generic" || activePlayers(settings).length > 0;
+    return settings.sport !== "generic" || playingTeams(settings).some((team) => activePlayersOf(team).length > 0);
 }
 
 /**

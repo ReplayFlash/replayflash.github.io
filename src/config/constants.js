@@ -1,6 +1,9 @@
 // @ts-check
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
+/** @typedef {import("../core/settings.js").MetricDef} MetricDef */
+/** @typedef {import("../core/settings.js").SecondRole} SecondRole */
+/** @typedef {import("../core/settings.js").Sport} Sport */
 /** @typedef {{ codec: string, muxCodec: "aac" | "opus" }} AudioCodecOption */
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -23,7 +26,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
         "key:ArrowDown", "key:MediaPlayPause", "key:AudioVolumeUp", "gamepad:any"],
     theme: "sap_horizon_dark",   // "sap_horizon_dark" | "sap_horizon"
     sport: "generic",            // chave de SPORTS (tipos de lance da anotação)
-    players: []                  // Player[] cadastrados para anotar lances
+    teams: [],                   // Team[]: times com jogadores (ativos = jogando hoje)
+    metrics: {}                  // Record<Sport, MetricDef[]>: vazio = padrão de DEFAULT_METRICS
 });
 export const LIMITS = Object.freeze({ beforeSeconds: { min: 5, max: 120 }, afterSeconds: { min: 0, max: 15 } });
 export const MAX_BEFORE_SECONDS_4K = 60;
@@ -51,13 +55,36 @@ export const AUDIO_CODECS = Object.freeze([
     { codec: "opus", muxCodec: "opus" }
 ]);
 export const SPORTS = Object.freeze(["generic", "football", "volleyball", "basketball"]);
-export const SPORT_ACTIONS = Object.freeze({
-    generic: Object.freeze(["highlight", "other"]),
-    football: Object.freeze(["goal", "save", "chance", "foul", "other"]),
-    volleyball: Object.freeze(["ace", "attack", "block", "dig", "other"]),
-    basketball: Object.freeze(["basket", "three", "block", "steal", "other"])
+/** @type {readonly SecondRole[]} */
+export const SECOND_ROLES = Object.freeze(["none", "assist", "pass", "setter", "fouled", "custom"]);
+/**
+ * @param {string} id
+ * @param {SecondRole} [second]
+ * @returns {MetricDef}
+ */
+function defaultMetric(id, second = "none") {
+    return Object.freeze({ id, label: "", askWho: true, second, secondLabel: "" });
+}
+/** @type {Readonly<Record<Sport, readonly MetricDef[]>>} */
+export const DEFAULT_METRICS = Object.freeze({
+    generic: Object.freeze([defaultMetric("highlight"), defaultMetric("other")]),
+    football: Object.freeze([
+        defaultMetric("goal", "assist"), defaultMetric("save"), defaultMetric("chance", "pass"),
+        defaultMetric("foul", "fouled"), defaultMetric("other")
+    ]),
+    volleyball: Object.freeze([
+        defaultMetric("attack", "setter"), defaultMetric("ace"), defaultMetric("block"),
+        defaultMetric("dig"), defaultMetric("other")
+    ]),
+    basketball: Object.freeze([
+        defaultMetric("basket", "assist"), defaultMetric("three", "assist"), defaultMetric("block"),
+        defaultMetric("steal"), defaultMetric("other")
+    ])
 });
-export const SPORTS_WITH_ASSIST = Object.freeze(["football", "basketball"]);
+export const MAX_TEAMS = 20;
+export const MAX_METRICS_PER_SPORT = 15;
+export const METRIC_LABEL_MAX = 30;
+export const TEAM_NAME_MAX = 30;
 export const MAX_PLAYERS = 60;
 export const PLAYER_NAME_MAX = 40;
 export const SHARE_PART_MAX_BYTES = 150 * 1024 * 1024;
@@ -65,6 +92,7 @@ export const SHARE_PART_MAX_FILES = 10;
 export const TAG_BAR_TIMEOUT_MS = 10000;
 export const SETTINGS_STORAGE_KEY = "replay-flash.settings";
 export const DB_NAME = "replay-flash";
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const STORE_REPLAYS = "replays";
 export const STORE_REPLAY_BLOBS = "replay-blobs";
+export const STORE_PLAYS = "plays";

@@ -13,12 +13,14 @@ import { createCameraView } from "./camera-view.js";
 import { emit, h, setVisible } from "./dom.js";
 import { createReplaysView } from "./replays-view.js";
 import { createSettingsView } from "./settings-view.js";
+import { createSummaryView } from "./summary-view.js";
 import { applyTheme } from "./theme.js";
 
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {import("./update-manager.js").UpdateManager} UpdateManager */
-/** @typedef {{ element: HTMLElement, onShow: () => void, onHide: () => void }} View */
+/** @typedef {{ element: HTMLElement, onShow: (params: URLSearchParams) => void, onHide: () => void }} View */
 /** @typedef {{ route: string, icon: string, labelKey: string }} NavItem */
+/** @typedef {{ route: string, params: URLSearchParams }} Route */
 
 const DEFAULT_ROUTE = "camera";
 /** @type {NavItem[]} */
@@ -27,13 +29,18 @@ const NAV_ITEMS = [
     { route: "replays", icon: "video", labelKey: "nav.replays" },
     { route: "settings", icon: "action-settings", labelKey: "nav.settings" }
 ];
+/** Telas fora das abas; a aba indicada fica marcada enquanto a tela está aberta. */
+/** @type {Record<string, string>} */
+const SUB_ROUTES = { summary: "replays" };
 
 /**
- * @returns {string}
+ * Rota e parâmetros da hash, por exemplo "#/summary?day=2026-12-29" vira "summary" com day.
+ * @returns {Route}
  */
-function routeFromHash() {
-    const route = window.location.hash.replace(/^#\//, "");
-    return NAV_ITEMS.some((item) => item.route === route) ? route : DEFAULT_ROUTE;
+function parseHash() {
+    const [path = "", query = ""] = window.location.hash.replace(/^#\//, "").split("?");
+    const known = NAV_ITEMS.some((item) => item.route === path) || Object.hasOwn(SUB_ROUTES, path);
+    return { route: known ? path : DEFAULT_ROUTE, params: new URLSearchParams(query) };
 }
 
 /**
@@ -134,7 +141,8 @@ export function mountApp(root, updates) {
     const views = {
         camera: createCameraView(ctx),
         replays: createReplaysView(ctx),
-        settings: createSettingsView(ctx)
+        settings: createSettingsView(ctx),
+        summary: createSummaryView(ctx)
     };
     const content = h("main", { class: "app-content" });
     for (const view of Object.values(views)) {
@@ -147,13 +155,15 @@ export function mountApp(root, updates) {
     const tabbar = h("nav", { class: "app-tabbar", "aria-label": t("nav.label") }, tabs);
 
     let currentRoute = "";
+    let currentKey = "";
     /**
      * @param {string} route
      * @returns {void}
      */
     function syncNavigation(route) {
+        const tabRoute = SUB_ROUTES[route] ?? route;
         for (const tab of tabs) {
-            if (tab.dataset.route === route) {
+            if (tab.dataset.route === tabRoute) {
                 tab.setAttribute("aria-current", "page");
             } else {
                 tab.removeAttribute("aria-current");
@@ -162,22 +172,28 @@ export function mountApp(root, updates) {
     }
 
     /**
-     * Troca a tela visível. onHide da atual, onShow da nova.
+     * Troca a tela visível: onHide da atual e onShow da nova. Mudança só de parâmetros (ex.: resumo
+     * de outro dia) chama onShow de novo, sem trocar a tela.
      * @returns {void}
      */
     function showRoute() {
-        const route = routeFromHash();
-        if (route === currentRoute) {
+        const { route, params } = parseHash();
+        const key = `${route}?${params.toString()}`;
+        if (key === currentKey) {
             return;
         }
-        views[currentRoute]?.onHide();
-        currentRoute = route;
-        for (const [name, view] of Object.entries(views)) {
-            if (view) {
-                showView(name, view.element, name === route);
+        const routeChanged = route !== currentRoute;
+        currentKey = key;
+        if (routeChanged) {
+            views[currentRoute]?.onHide();
+            currentRoute = route;
+            for (const [name, view] of Object.entries(views)) {
+                if (view) {
+                    showView(name, view.element, name === route);
+                }
             }
         }
-        views[route]?.onShow();
+        views[route]?.onShow(params);
         syncNavigation(route);
     }
 

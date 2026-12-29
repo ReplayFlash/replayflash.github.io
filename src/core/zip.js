@@ -21,6 +21,23 @@ const MAX_ENTRIES = 65535;
 const MAX_ARCHIVE_SIZE = 4 * 1024 ** 3 - 1;
 export const ARCHIVE_TOO_LARGE = "archiveTooLarge";
 const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+const EOCD_SCAN_SIZE = END_RECORD_SIZE + 0xffff;
+const ZIP64_MARKER_16 = 0xffff;
+const ZIP64_MARKER_32 = 0xffffffff;
+const CENTRAL_METHOD_OFFSET = 10;
+const CENTRAL_SIZE_OFFSET = 20;
+const CENTRAL_NAME_LENGTH_OFFSET = 28;
+const CENTRAL_EXTRA_LENGTH_OFFSET = 30;
+const CENTRAL_COMMENT_LENGTH_OFFSET = 32;
+const CENTRAL_LOCAL_OFFSET_FIELD = 42;
+const LOCAL_NAME_LENGTH_OFFSET = 26;
+const LOCAL_EXTRA_LENGTH_OFFSET = 28;
+const END_ENTRY_COUNT_OFFSET = 10;
+const END_DIRECTORY_SIZE_OFFSET = 12;
+const END_DIRECTORY_OFFSET_FIELD = 16;
+export const UNSUPPORTED_ZIP = "unsupportedZip";
+const INVALID_ZIP = "invalidZip";
 
 /**
  * @returns {Uint32Array}
@@ -201,4 +218,134 @@ export async function createZip(entries) {
     }
     parts.push(endRecord(records.length, directorySize, directoryOffset));
     return new Blob(parts, { type: "application/zip" });
+}
+
+/**
+ * @typedef {{ entryCount: number, directorySize: number, directoryOffset: number }} EndRecord
+ */
+
+/**
+ * @typedef {{ name: string, size: number, localOffset: number }} DirectoryEntry
+ */
+
+/**
+ * Lê o registro de fim do diretório central, procurado a partir do fim do arquivo (pula o comentário).
+ * @param {Blob} blob
+ * @returns {Promise<EndRecord>}
+ */
+async function readEndRecord(blob) {
+    const tail = new DataView(await blob.slice(Math.max(0, blob.size - EOCD_SCAN_SIZE)).arrayBuffer());
+    for (let position = tail.byteLength - END_RECORD_SIZE; position >= 0; position--) {
+        if (tail.getUint32(position, true) === END_RECORD_SIGNATURE) {
+            return parseEndRecord(tail, position);
+        }
+    }
+    throw new Error(INVALID_ZIP);
+}
+
+/**
+ * @param {DataView} view
+ * @param {number} position
+ * @returns {EndRecord}
+ */
+function parseEndRecord(view, position) {
+    const entryCount = view.getUint16(position + END_ENTRY_COUNT_OFFSET, true);
+    const directorySize = view.getUint32(position + END_DIRECTORY_SIZE_OFFSET, true);
+    const directoryOffset = view.getUint32(position + END_DIRECTORY_OFFSET_FIELD, true);
+    if (entryCount === ZIP64_MARKER_16 || directorySize === ZIP64_MARKER_32 || directoryOffset === ZIP64_MARKER_32) {
+        throw new Error(UNSUPPORTED_ZIP);
+    }
+    return { entryCount, directorySize, directoryOffset };
+}
+
+/**
+ * Lê uma entrada do diretório central; método diferente de STORE é recusado.
+ * @param {DataView} view
+ * @param {number} position
+ * @returns {{ entry: DirectoryEntry, next: number }}
+ */
+function parseDirectoryEntry(view, position) {
+    if (position + CENTRAL_HEADER_SIZE > view.byteLength || view.getUint32(position, true) !== CENTRAL_HEADER_SIGNATURE) {
+        throw new Error(INVALID_ZIP);
+    }
+    if (view.getUint16(position + CENTRAL_METHOD_OFFSET, true) !== METHOD_STORE) {
+        throw new Error(UNSUPPORTED_ZIP);
+    }
+    const size = view.getUint32(position + CENTRAL_SIZE_OFFSET, true);
+    const localOffset = view.getUint32(position + CENTRAL_LOCAL_OFFSET_FIELD, true);
+    if (size === ZIP64_MARKER_32 || localOffset === ZIP64_MARKER_32) {
+        throw new Error(UNSUPPORTED_ZIP);
+    }
+    const nameLength = view.getUint16(position + CENTRAL_NAME_LENGTH_OFFSET, true);
+    const nameStart = position + CENTRAL_HEADER_SIZE;
+    if (nameStart + nameLength > view.byteLength) {
+        throw new Error(INVALID_ZIP);
+    }
+    const name = DECODER.decode(new Uint8Array(view.buffer, view.byteOffset + nameStart, nameLength));
+    const extraLength = view.getUint16(position + CENTRAL_EXTRA_LENGTH_OFFSET, true);
+    const commentLength = view.getUint16(position + CENTRAL_COMMENT_LENGTH_OFFSET, true);
+    return {
+        entry: { name, size, localOffset },
+        next: nameStart + nameLength + extraLength + commentLength
+    };
+}
+
+/**
+ * @param {Blob} blob
+ * @param {EndRecord} end
+ * @returns {Promise<DirectoryEntry[]>}
+ */
+async function readDirectory(blob, end) {
+    if (end.directoryOffset + end.directorySize > blob.size) {
+        throw new Error(INVALID_ZIP);
+    }
+    const directoryEnd = end.directoryOffset + end.directorySize;
+    const view = new DataView(await blob.slice(end.directoryOffset, directoryEnd).arrayBuffer());
+    /** @type {DirectoryEntry[]} */
+    const entries = [];
+    let position = 0;
+    for (let index = 0; index < end.entryCount; index++) {
+        const parsed = parseDirectoryEntry(view, position);
+        entries.push(parsed.entry);
+        position = parsed.next;
+    }
+    return entries;
+}
+
+/**
+ * Posição do primeiro byte dos dados: depois do cabeçalho local, do nome e do extra local.
+ * @param {Blob} blob
+ * @param {DirectoryEntry} entry
+ * @returns {Promise<number>}
+ */
+async function dataStartOf(blob, entry) {
+    const header = new DataView(await blob.slice(entry.localOffset, entry.localOffset + LOCAL_HEADER_SIZE).arrayBuffer());
+    if (header.byteLength < LOCAL_HEADER_SIZE || header.getUint32(0, true) !== LOCAL_HEADER_SIGNATURE) {
+        throw new Error(INVALID_ZIP);
+    }
+    const nameLength = header.getUint16(LOCAL_NAME_LENGTH_OFFSET, true);
+    const extraLength = header.getUint16(LOCAL_EXTRA_LENGTH_OFFSET, true);
+    return entry.localOffset + LOCAL_HEADER_SIZE + nameLength + extraLength;
+}
+
+/**
+ * Lê um ZIP sem compressão (método store) pelo diretório central. Cada arquivo vem como um Blob fatiado
+ * do original, sem carregar tudo na memória. Nomes em UTF-8.
+ * Lança Error("unsupportedZip") para entradas comprimidas ou ZIP64, e Error("invalidZip") para estrutura inválida.
+ * @param {Blob} blob
+ * @returns {Promise<Map<string, Blob>>}
+ */
+export async function readZip(blob) {
+    const end = await readEndRecord(blob);
+    const entries = await readDirectory(blob, end);
+    /** @type {Map<string, Blob>} */
+    const files = new Map();
+    for (const entry of entries) {
+        const start = await dataStartOf(blob, entry);
+        if (start + entry.size > blob.size) {
+            throw new Error(INVALID_ZIP);
+        }
+        files.set(entry.name, blob.slice(start, start + entry.size));
+    }
+    return files;
 }

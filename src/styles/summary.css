@@ -1,0 +1,281 @@
+/* Tela do resumo (#/summary): dia, filtros, totais por tipo de lance, linha do tempo e ações. */
+
+.summary-view {
+    box-sizing: border-box;
+    gap: 16px;
+    padding: 16px calc(16px + env(safe-area-inset-right, 0px)) 24px calc(16px + env(safe-area-inset-left, 0px));
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.summary-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.summary-topbar .view-title {
+    min-width: 0;
+    font-size: 1.5rem;
+    overflow-wrap: anywhere;
+}
+
+.summary-body {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+}
+
+.summary-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.summary-filter {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.summary-label {
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+}
+
+/* Chips rolam na horizontal; em telas pequenas sobram na linha e o resto fica fora da tela, com rolagem */
+
+.summary-chips {
+    display: flex;
+    box-sizing: border-box;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 2px 2px 6px;
+    scrollbar-width: thin;
+}
+
+.summary-chip {
+    flex: none;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--rf-border);
+    border-radius: 999px;
+    background: var(--rf-surface-2);
+    color: var(--rf-text);
+    font: inherit;
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+
+.summary-chip[aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--rf-yellow);
+    color: var(--rf-on-yellow);
+    font-weight: 700;
+}
+
+.summary-chip:focus-visible,
+.summary-play:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+.summary-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.summary-section-title {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+}
+
+.summary-cards {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+}
+
+@media (min-width: 700px) {
+    .summary-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.summary-card {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--rf-border);
+    border-radius: 14px;
+    background: var(--rf-surface);
+}
+
+.summary-card-sport {
+    display: block;
+    color: var(--rf-text-muted);
+    font-size: 0.8rem;
+}
+
+.summary-card-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.summary-ranking {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.summary-rank {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 8px;
+}
+
+.summary-rank-pos {
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+}
+
+.summary-rank-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.summary-rank-team {
+    margin-left: 6px;
+    color: var(--rf-text-muted);
+    font-size: 0.8rem;
+}
+
+.summary-rank-count {
+    font-weight: 700;
+}
+
+.summary-rank-bar {
+    grid-column: 2 / -1;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--rf-surface-2);
+    overflow: hidden;
+}
+
+.summary-rank-fill {
+    display: block;
+    height: 100%;
+    background: var(--rf-yellow);
+}
+
+.summary-plays {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.summary-play {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--rf-border);
+    border-radius: 12px;
+    background: var(--rf-surface);
+    color: var(--rf-text);
+    font: inherit;
+    text-align: left;
+}
+
+button.summary-play {
+    cursor: pointer;
+}
+
+.summary-play-gone {
+    opacity: 0.7;
+}
+
+.summary-play-time {
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-play-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.summary-play-title {
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.summary-play-who,
+.summary-play-meta {
+    overflow-wrap: anywhere;
+}
+
+.summary-play-meta {
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+}
+
+.summary-play-icon {
+    color: var(--rf-yellow-text);
+}
+
+.summary-play-status {
+    max-width: 7rem;
+    color: var(--rf-text-muted);
+    font-size: 0.8rem;
+    text-align: right;
+}
+
+.summary-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.summary-actions ui5-button {
+    width: 100%;
+    min-width: 0;
+}
+
+.summary-empty,
+.summary-note {
+    margin: 0;
+    padding: 16px;
+    border-radius: 12px;
+    background: var(--rf-surface-2);
+    color: var(--rf-text-muted);
+    text-align: center;
+}
+
+.summary-note {
+    text-align: left;
+    font-size: 0.9rem;
+}
