@@ -40,6 +40,7 @@ export const PROBE_TIMEOUT_MS = 60000;
 export const KEYFRAME_INTERVAL_US = 500_000;
 export const BUFFER_MARGIN_SECONDS = 2;
 export const RECORDER_SEGMENT_SECONDS = 10;
+export const RECORDER_MAX_CONCURRENT = 3;
 export const AUDIO_BITRATE = 128_000;
 /** @type {readonly AudioCodecOption[]} */
 export const AUDIO_CODECS = Object.freeze([

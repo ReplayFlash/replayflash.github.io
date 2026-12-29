@@ -1,11 +1,11 @@
 // @ts-check
-import { AUDIO_BITRATE, RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
+import { AUDIO_BITRATE, RECORDER_MAX_CONCURRENT, RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
 import { bitrateForSize } from "../bitrate.js";
 import { ZoomedSource } from "./composed-source.js";
 
 /** @typedef {import("./types.js").ReplayClip} ReplayClip */
 /** @typedef {import("./types.js").BufferOptions} BufferOptions */
-/** @typedef {{ recorder: MediaRecorder, startedAt: number, chunks: Blob[] }} RecorderSegment */
+/** @typedef {{ recorder: MediaRecorder, stream: MediaStream, startedAt: number, chunks: Blob[], ended: boolean }} RecorderSegment */
 
 const MIME_CANDIDATES = Object.freeze([
     "video/mp4;codecs=avc1",
@@ -53,7 +53,18 @@ function baseMimeType(mimeType) {
 }
 
 /**
- * Pede ao recorder o que já foi gravado sem interromper a gravação.
+ * Intervalo entre inícios de segmento: não menor que RECORDER_SEGMENT_SECONDS e tal que a janela
+ * (antes + depois) caiba em RECORDER_MAX_CONCURRENT - 1 intervalos. Com 30 + 2 s e 3 encoders, vale 16 s.
+ * @param {number} windowSeconds
+ * @returns {number}
+ */
+function segmentPeriodSeconds(windowSeconds) {
+    return Math.max(RECORDER_SEGMENT_SECONDS, Math.ceil(windowSeconds / (RECORDER_MAX_CONCURRENT - 1)));
+}
+
+/**
+ * Pede ao recorder o que já foi gravado sem interromper a gravação. Se o recorder não responder a tempo,
+ * remove o listener pendente.
  * @param {MediaRecorder} recorder
  * @returns {Promise<void>}
  */
@@ -62,11 +73,15 @@ function requestRecordedData(recorder) {
         return Promise.resolve();
     }
     return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(), DATA_REQUEST_TIMEOUT_MS);
-        recorder.addEventListener("dataavailable", () => {
+        const onData = () => {
             clearTimeout(timer);
             resolve();
-        }, { once: true });
+        };
+        const timer = setTimeout(() => {
+            recorder.removeEventListener("dataavailable", onData);
+            resolve();
+        }, DATA_REQUEST_TIMEOUT_MS);
+        recorder.addEventListener("dataavailable", onData, { once: true });
         recorder.requestData();
     });
 }
@@ -74,6 +89,12 @@ function requestRecordedData(recorder) {
 /**
  * Fallback de buffer circular com MediaRecorder: segmentos escalonados que se sobrepõem.
  * Mais pesado que WebCodecs, mas funciona onde o encoder de quadros não existe.
+ *
+ * Limite de encoders: os segmentos começam a cada `periodSeconds` e vivem até `before + after + period`.
+ * Um segmento só é podado quando o seguinte já tem idade >= before + after, então sempre existe um segmento
+ * que começou antes de (clique - before) enquanto houver captura pendente. Em regime, são 3 encoders.
+ * Troca: um clipe guardado pode ter até `before + after + period` segundos; o player pula o excesso
+ * (getPlaybackStartSeconds). Trocas de zoom valem no próximo segmento, ou seja, em até um período.
  */
 export class RecorderReplayBuffer {
     /** @type {"mediarecorder"} */
@@ -82,11 +103,17 @@ export class RecorderReplayBuffer {
     /** @type {MediaStream} */
     #stream;
 
-    /** Stream que o MediaRecorder grava: a da câmera, ou a ampliada quando há zoom digital. @type {MediaStream} */
+    /** Stream que os novos segmentos gravam: a da câmera, ou a ampliada quando há zoom digital. @type {MediaStream} */
     #recordStream;
 
     /** @type {ZoomedSource | null} */
     #zoomed = null;
+
+    /** Stream de saída da fonte ampliada enquanto ela estiver aberta. @type {MediaStream | null} */
+    #zoomOutput = null;
+
+    /** Momento em que o zoom voltou a 1; null enquanto o zoom está acima de 1. @type {number | null} */
+    #unzoomedSince = null;
 
     /** @type {BufferOptions} */
     #options;
@@ -106,10 +133,21 @@ export class RecorderReplayBuffer {
     /** @type {ReturnType<typeof setInterval> | null} */
     #zoomTimer = null;
 
+    /** @type {number} */
+    #windowMs;
+
+    /** @type {number} */
+    #periodMs;
+
+    /** Vida máxima de um segmento: janela + período. @type {number} */
+    #lifetimeMs;
+
     #running = false;
     #capturing = false;
+    #exporting = false;
     #zoomOpening = false;
     #zoomFailed = false;
+    #failureReported = false;
 
     /**
      * @param {MediaStream} stream
@@ -121,6 +159,9 @@ export class RecorderReplayBuffer {
         this.#options = options;
         this.#hasAudio = stream.getAudioTracks().length > 0;
         this.#mimeType = pickMimeType(this.#hasAudio);
+        this.#windowMs = (options.beforeSeconds + options.afterSeconds) * MS_PER_SECOND;
+        this.#periodMs = segmentPeriodSeconds(options.beforeSeconds + options.afterSeconds) * MS_PER_SECOND;
+        this.#lifetimeMs = this.#windowMs + this.#periodMs;
     }
 
     /**
@@ -135,7 +176,7 @@ export class RecorderReplayBuffer {
         }
         this.#running = true;
         this.#startSegment();
-        this.#timer = setInterval(() => this.#startSegment(), RECORDER_SEGMENT_SECONDS * MS_PER_SECOND);
+        this.#timer = setInterval(() => this.#startSegment(), this.#periodMs);
         this.#zoomTimer = setInterval(() => this.#checkZoom(), ZOOM_CHECK_MS);
     }
 
@@ -152,13 +193,12 @@ export class RecorderReplayBuffer {
             clearInterval(this.#zoomTimer);
             this.#zoomTimer = null;
         }
-        for (const { recorder } of this.#segments) {
-            if (recorder.state !== "inactive") {
-                recorder.stop();
-            }
+        for (const segment of this.#segments) {
+            this.#discard(segment);
         }
         this.#segments = [];
-        this.#releaseRecordStream();
+        this.#unzoomedSince = null;
+        this.#releaseZoom();
     }
 
     /**
@@ -174,6 +214,7 @@ export class RecorderReplayBuffer {
 
     /**
      * Não interrompe o segmento escolhido: ele continua gravando para a próxima captura.
+     * O clipe pode ter até before + after + período segundos (o trecho antes do clique pode ser maior que o pedido).
      * @param {{ beforeMs: number, afterMs: number }} options
      * @returns {Promise<ReplayClip>}
      */
@@ -185,27 +226,80 @@ export class RecorderReplayBuffer {
         try {
             const pressMs = performance.now();
             await wait(afterMs);
-            const segment = this.#pickSegment(pressMs - beforeMs);
-            if (!segment) {
-                throw new Error("emptyBuffer");
-            }
-            await requestRecordedData(segment.recorder);
-            return this.#buildClip(segment, beforeMs + afterMs);
+            return await this.#exportSegment(pressMs - beforeMs, beforeMs + afterMs);
         } finally {
             this.#capturing = false;
         }
     }
 
     /**
-     * Verificação leve (a cada ZOOM_CHECK_MS): abre a fonte composta na primeira vez que o zoom passa de 1.
-     * Depois de aberta, fica até o stop(); não é fechada nem reaberta a cada mudança.
+     * Escolhe e exporta o segmento. O remux do MP4 roda depois da janela de poda, para não segurar a poda.
+     * @param {number} targetMs
+     * @param {number} targetDurationMs
+     * @returns {Promise<ReplayClip>}
+     */
+    async #exportSegment(targetMs, targetDurationMs) {
+        const clip = await this.#buildExportClip(targetMs, targetDurationMs);
+        return this.#remuxClip(clip);
+    }
+
+    /**
+     * Monta o clipe do segmento escolhido. Enquanto monta, a poda fica parada para não soltar o segmento escolhido.
+     * Erra se o buffer parou no meio da exportação ou se o clipe saiu vazio.
+     * @param {number} targetMs
+     * @param {number} targetDurationMs
+     * @returns {Promise<ReplayClip>}
+     */
+    async #buildExportClip(targetMs, targetDurationMs) {
+        const segment = this.#pickSegment(targetMs);
+        if (!segment) {
+            throw new Error("emptyBuffer");
+        }
+        this.#exporting = true;
+        try {
+            await requestRecordedData(segment.recorder);
+            if (!this.#running) {
+                throw new Error("stopped");
+            }
+            const clip = this.#buildClip(segment, targetDurationMs);
+            if (clip.blob.size === 0) {
+                throw new Error("emptyBuffer");
+            }
+            return clip;
+        } finally {
+            this.#exporting = false;
+            this.#pruneSegments();
+        }
+    }
+
+    /**
+     * Troca o blob do MediaRecorder pelo MP4 remuxado (duração e corte corretos). Sem remux, mantém o clipe original.
+     * @param {ReplayClip} clip
+     * @returns {Promise<ReplayClip>}
+     */
+    async #remuxClip(clip) {
+        const { remuxRecording } = await import("../remux.js");
+        const remuxed = await remuxRecording(clip.blob, clip.targetDurationMs);
+        return remuxed ? { ...clip, blob: remuxed.blob, durationMs: remuxed.durationMs } : clip;
+    }
+
+    /**
+     * Verificação leve (a cada ZOOM_CHECK_MS). Com zoom acima de 1 usa a fonte ampliada; com zoom em 1 por mais
+     * de a vida do segmento, volta a gravar a câmera e libera a fonte ampliada quando nenhum segmento a usa.
      * @returns {void}
      */
     #checkZoom() {
-        if (this.#zoomed || this.#zoomOpening || this.#zoomFailed || !this.#wantsZoom()) {
+        if (this.#wantsZoom()) {
+            this.#unzoomedSince = null;
+            this.#zoomIn();
             return;
         }
-        this.#openZoomSource();
+        const now = performance.now();
+        if (this.#unzoomedSince === null) {
+            this.#unzoomedSince = now;
+        } else if (now - this.#unzoomedSince > this.#lifetimeMs) {
+            this.#recordStream = this.#stream;
+        }
     }
 
     /**
@@ -216,7 +310,20 @@ export class RecorderReplayBuffer {
     }
 
     /**
-     * Abre a fonte composta sem derrubar a gravação e já inicia um segmento a partir dela.
+     * Reaproveita a fonte ampliada ainda aberta; senão abre uma nova (uma única tentativa após falha).
+     * A troca vale para o próximo segmento, que o timer cria no próximo período.
+     * @returns {void}
+     */
+    #zoomIn() {
+        if (this.#zoomOutput) {
+            this.#recordStream = this.#zoomOutput;
+        } else if (!this.#zoomOpening && !this.#zoomFailed) {
+            this.#openZoomSource();
+        }
+    }
+
+    /**
+     * Abre a fonte composta sem derrubar a gravação. O próximo segmento (até um período) já a usa.
      * Limitação: logo após o primeiro zoom, um replay pode sair sem zoom até um segmento composto cobrir
      * o tempo antes do clique. Segmentos crus continuam válidos e são podados normalmente.
      * Se a fonte falhar, grava a câmera sem zoom, avisa por onRecordFallback e não tenta de novo.
@@ -239,10 +346,10 @@ export class RecorderReplayBuffer {
                 return;
             }
             this.#zoomed = zoomed;
+            this.#zoomOutput = output;
             this.#recordStream = output;
-            this.#startSegment();
         } catch {
-            this.#releaseRecordStream();
+            this.#releaseZoom();
             this.#zoomFailed = true;
             this.#options.onRecordFallback?.();
         } finally {
@@ -250,78 +357,159 @@ export class RecorderReplayBuffer {
         }
     }
 
-    #releaseRecordStream() {
+    /**
+     * Para a fonte ampliada. Chamar só quando nenhum MediaRecorder vivo grava a stream composta.
+     * @returns {void}
+     */
+    #releaseZoom() {
         this.#zoomed?.stop();
         this.#zoomed = null;
+        this.#zoomOutput = null;
         this.#recordStream = this.#stream;
     }
 
     /**
+     * Para a fonte ampliada quando o último segmento que a gravava saiu. Enquanto ela for a stream de gravação
+     * atual, não para: o próximo segmento ainda vai usá-la.
+     * @returns {void}
+     */
+    #stopZoomIfUnused() {
+        if (!this.#zoomOutput || this.#recordStream === this.#zoomOutput) {
+            return;
+        }
+        if (!this.#segments.some((segment) => segment.stream === this.#zoomOutput)) {
+            this.#releaseZoom();
+        }
+    }
+
+    /**
+     * @param {MediaStream} stream
      * @returns {MediaRecorderOptions}
      */
-    #recorderOptions() {
+    #recorderOptions(stream) {
         const audioOptions = this.#hasAudio ? { audioBitsPerSecond: AUDIO_BITRATE } : {};
         const mimeOptions = this.#mimeType ? { mimeType: this.#mimeType } : {};
-        return { videoBitsPerSecond: this.#videoBitrate(), ...audioOptions, ...mimeOptions };
+        return { videoBitsPerSecond: this.#videoBitrate(stream), ...audioOptions, ...mimeOptions };
     }
 
     /**
      * Bitrate pelo tamanho real da track; sem tamanho, usa o da resolução pedida.
+     * @param {MediaStream} stream
      * @returns {number}
      */
-    #videoBitrate() {
-        const settings = this.#recordStream.getVideoTracks()[0]?.getSettings();
+    #videoBitrate(stream) {
+        const settings = stream.getVideoTracks()[0]?.getSettings();
         const requested = RESOLUTIONS[this.#options.resolution];
         return bitrateForSize(settings?.width || requested.width, settings?.height || requested.height);
     }
 
+    /**
+     * Poda antes de criar o segmento novo, para que a contagem nunca passe do limite após a entrada.
+     */
     #startSegment() {
-        const recorder = new MediaRecorder(this.#recordStream, this.#recorderOptions());
+        this.#pruneSegments();
+        const stream = this.#recordStream;
+        const recorder = new MediaRecorder(stream, this.#recorderOptions(stream));
         /** @type {RecorderSegment} */
-        const segment = { recorder, startedAt: performance.now(), chunks: [] };
+        const segment = { recorder, stream, startedAt: performance.now(), chunks: [], ended: false };
         recorder.addEventListener("dataavailable", (event) => {
             if (event.data.size > 0) {
                 segment.chunks.push(event.data);
             }
         });
+        recorder.addEventListener("error", () => this.#markEnded(segment));
+        recorder.addEventListener("stop", () => this.#markEnded(segment));
         recorder.start(SEGMENT_TIMESLICE_MS);
         this.#segments.push(segment);
-        this.#pruneSegments();
     }
 
-    #pruneSegments() {
-        const maxAgeMs = (this.#options.beforeSeconds + this.#options.afterSeconds + RECORDER_SEGMENT_SECONDS) * MS_PER_SECOND;
-        const now = performance.now();
-        while (this.#segments.length > 0 && now - this.#segments[0].startedAt > maxAgeMs) {
-            const expired = /** @type {RecorderSegment} */ (this.#segments.shift());
-            if (expired.recorder.state !== "inactive") {
-                expired.recorder.stop();
-            }
+    /**
+     * Marca o segmento como encerrado. Se todos os vivos terminaram com o buffer rodando, avisa uma única vez.
+     * @param {RecorderSegment} segment
+     * @returns {void}
+     */
+    #markEnded(segment) {
+        segment.ended = true;
+        if (!this.#running || this.#failureReported || this.#segments.length === 0) {
+            return;
+        }
+        if (this.#segments.every((item) => item.ended)) {
+            this.#failureReported = true;
+            this.#options.onRecorderFailure?.();
         }
     }
 
     /**
+     * Poda o segmento mais velho enquanto ele estiver vencido ou se o seguinte já cobre a janela.
+     * Depois, libera a fonte ampliada se ninguém mais a grava.
+     * @returns {void}
+     */
+    #pruneSegments() {
+        if (this.#exporting) {
+            return;
+        }
+        const now = performance.now();
+        while (this.#segments.length > 0 && this.#canPruneOldest(now)) {
+            const expired = /** @type {RecorderSegment} */ (this.#segments.shift());
+            this.#discard(expired);
+            expired.chunks.length = 0;
+        }
+        this.#stopZoomIfUnused();
+    }
+
+    /**
+     * Se o segundo segmento já cobre a janela, o mais velho não é mais necessário: é isso que mantém o limite
+     * de encoders. Sem essa cobertura, nada é podado por quantidade, para não quebrar o pré-roll.
+     * @param {number} now
+     * @returns {boolean}
+     */
+    #canPruneOldest(now) {
+        if (now - this.#segments[0].startedAt > this.#lifetimeMs) {
+            return true;
+        }
+        const next = this.#segments[1];
+        return next !== undefined && now - next.startedAt >= this.#windowMs;
+    }
+
+    /**
+     * Para o recorder. Marca o segmento como encerrado para que o evento de stop não conte como falha.
+     * Não mexe nos chunks: quem poda ou para o buffer decide o que fazer com eles.
+     * @param {RecorderSegment} segment
+     * @returns {void}
+     */
+    #discard(segment) {
+        segment.ended = true;
+        if (segment.recorder.state !== "inactive") {
+            segment.recorder.stop();
+        }
+    }
+
+    /**
+     * Prefere segmentos ainda gravando; só usa os encerrados se nenhum outro estiver vivo.
      * @param {number} targetMs
      * @returns {RecorderSegment | undefined}
      */
     #pickSegment(targetMs) {
+        const live = this.#segments.filter((segment) => !segment.ended);
+        const pool = live.length > 0 ? live : this.#segments;
         let best = /** @type {RecorderSegment | undefined} */ (undefined);
-        for (const segment of this.#segments) {
+        for (const segment of pool) {
             if (segment.startedAt <= targetMs && (!best || segment.startedAt > best.startedAt)) {
                 best = segment;
             }
         }
-        return best ?? this.#segments[0];
+        return best ?? pool[0];
     }
 
     /**
+     * Dimensões vêm da stream que o próprio segmento gravou, não da stream atual.
      * @param {RecorderSegment} segment
      * @param {number} targetDurationMs
      * @returns {ReplayClip}
      */
     #buildClip(segment, targetDurationMs) {
         const mimeType = baseMimeType(this.#mimeType ?? segment.recorder.mimeType ?? "video/webm");
-        const settings = this.#recordStream.getVideoTracks()[0]?.getSettings();
+        const settings = segment.stream.getVideoTracks()[0]?.getSettings();
         return {
             blob: new Blob([...segment.chunks], { type: mimeType }),
             mimeType,

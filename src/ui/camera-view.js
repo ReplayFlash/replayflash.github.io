@@ -10,6 +10,7 @@ import "@ui5/webcomponents-icons/dist/full-screen.js";
 import "@ui5/webcomponents-icons/dist/exit-full-screen.js";
 import "@ui5/webcomponents-icons/dist/stop.js";
 import { CameraError, closeCamera, getActiveDeviceIds, getVideoSize, listMediaDevices, openCamera } from "../core/camera.js";
+import { createCameraWatchdog } from "../core/camera-watchdog.js";
 import { RESOLUTIONS } from "../config/constants.js";
 import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
@@ -47,6 +48,8 @@ const COUNTDOWN_TICK_MS = 200;
 const RESTART_DELAY_MS = 400;
 const VIBRATION_MS = 80;
 const ZOOM_ERROR_INTERVAL_MS = 3000;
+const MAX_RECOVERIES = 3;
+const RECOVERY_WINDOW_MS = 120000;
 /** @type {(keyof Settings)[]} */
 const LAUNCH_FIELDS = [
     "beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "videoDeviceId", "audioDeviceId", "engine", "audioEnabled"
@@ -314,6 +317,22 @@ export function createCameraView(ctx) {
     let persistRequested = false;
     /** @type {string | null} */
     let warnedResolutionKey = null;
+    /** Número da sessão de câmera atual; pedidos de recuperação de sessões antigas são descartados. */
+    let session = 0;
+    /** @type {number[]} */
+    let recoveryTimes = [];
+    /** Captura de replay em andamento; resolve quando capture() termina. */
+    /** @type {Promise<void>} */
+    let captureInFlight = Promise.resolve();
+    /** Recuperação adiada até a página voltar a ficar visível. */
+    /** @type {(() => void) | null} */
+    let resumeRecovery = null;
+    const watchdog = createCameraWatchdog({
+        video: layout.video,
+        getTrack: () => watchedTrack,
+        onStall: () => requestRecovery(),
+        isBusy: () => state.capturing || !routeActive
+    });
 
     /**
      * Enfileira uma operação da câmera; cada uma começa só quando a anterior termina.
@@ -480,24 +499,105 @@ export function createCameraView(ctx) {
     }
 
     /**
-     * Fim inesperado da câmera (desconectada ou tomada por outro app).
+     * Pede a recuperação da câmera para a sessão atual. Usado pelo fim da track, pelo watchdog e pelo gravador.
      * @returns {void}
      */
-    function onCameraEnded() {
-        void serialize(handleCameraEnded);
+    function requestRecovery() {
+        scheduleRecovery(session);
     }
 
     /**
-     * @returns {Promise<void>}
+     * Com a página oculta, a recuperação espera a volta para visível (um único listener por vez).
+     * @param {number} expectedSession
+     * @returns {void}
      */
-    async function handleCameraEnded() {
-        if (!state.running) {
+    function scheduleRecovery(expectedSession) {
+        if (document.visibilityState !== "visible") {
+            deferRecovery(expectedSession);
             return;
         }
-        await releaseCamera();
-        ctx.triggers.stop();
-        state.error = t("camera.error.ended");
+        void serialize(() => recoverCamera(expectedSession));
+    }
+
+    /**
+     * Registra o listener que retoma a recuperação quando a página volta a ficar visível.
+     * @param {number} expectedSession
+     * @returns {void}
+     */
+    function deferRecovery(expectedSession) {
+        cancelDeferredRecovery();
+        const resume = () => {
+            if (document.visibilityState !== "visible") {
+                return;
+            }
+            cancelDeferredRecovery();
+            scheduleRecovery(expectedSession);
+        };
+        resumeRecovery = resume;
+        document.addEventListener("visibilitychange", resume);
+    }
+
+    /**
+     * Remove a recuperação adiada, se houver. Chamado ao liberar a câmera.
+     * @returns {void}
+     */
+    function cancelDeferredRecovery() {
+        if (resumeRecovery) {
+            document.removeEventListener("visibilitychange", resumeRecovery);
+            resumeRecovery = null;
+        }
+    }
+
+    /**
+     * Espera a captura em andamento terminar (sem deadlock: capture() não roda na fila).
+     * @returns {Promise<void>}
+     */
+    async function waitForCaptureIdle() {
+        let pending;
+        do {
+            pending = captureInFlight;
+            await pending.catch(() => undefined);
+        } while (state.capturing && pending !== captureInFlight);
+    }
+
+    /**
+     * Registra uma recuperação na janela de tempo; false quando o limite já foi atingido.
+     * @returns {boolean}
+     */
+    function takeRecoveryBudget() {
+        const now = performance.now();
+        recoveryTimes = recoveryTimes.filter((at) => now - at < RECOVERY_WINDOW_MS);
+        if (recoveryTimes.length >= MAX_RECOVERIES) {
+            return false;
+        }
+        recoveryTimes.push(now);
+        return true;
+    }
+
+    /**
+     * Reinicia a câmera depois de travar ou cair. Além do limite na janela, para com erro. Só roda dentro da fila.
+     * @param {number} expectedSession
+     * @returns {Promise<void>}
+     */
+    async function recoverCamera(expectedSession) {
+        if (!state.running || expectedSession !== session) {
+            return;
+        }
+        if (!takeRecoveryBudget()) {
+            await releaseCamera();
+            ctx.triggers.stop();
+            state.error = t("camera.error.stalled");
+            render();
+            return;
+        }
+        state.starting = true;
         render();
+        zoomCarry = captureZoomCarry();
+        await releaseCamera();
+        await launch();
+        if (state.running) {
+            ctx.showToast(t("camera.recovered"));
+        }
     }
 
     /**
@@ -542,6 +642,7 @@ export function createCameraView(ctx) {
      * @returns {Promise<void>}
      */
     async function startCamera() {
+        session += 1;
         const settings = ctx.getSettings();
         stream = await openCamera(settings);
         warnIfAudioMissing(settings, stream);
@@ -552,14 +653,20 @@ export function createCameraView(ctx) {
         await restoreZoom(controller, zoomCarry, settings, showZoomError);
         const digitalZoom = controller.range.mode === "digital" ? () => controller.getDigitalFactor() : null;
         buffer = await createAndStartReplayBuffer(stream, {
-            ...settings, digitalZoom, onRecordFallback: showRecordFallback, onAudioLost: showAudioLost
+            ...settings,
+            digitalZoom,
+            onRecordFallback: showRecordFallback,
+            onAudioLost: showAudioLost,
+            onRecorderFailure: () => requestRecovery()
         });
         await wakeLock.enable();
         launchedWith = settings;
         watchedTrack = stream.getVideoTracks()[0] ?? null;
-        watchedTrack?.addEventListener("ended", onCameraEnded);
+        watchedTrack?.addEventListener("ended", requestRecovery);
         state.running = true;
         statusTimer = window.setInterval(updateBadge, BUFFER_TICK_MS);
+        watchdog.start();
+        refreshPreview();
     }
 
     /**
@@ -567,9 +674,12 @@ export function createCameraView(ctx) {
      * @returns {Promise<void>}
      */
     async function releaseCamera() {
+        watchdog.stop();
+        cancelDeferredRecovery();
+        await waitForCaptureIdle();
         zoom = null;
         window.clearInterval(statusTimer);
-        watchedTrack?.removeEventListener("ended", onCameraEnded);
+        watchedTrack?.removeEventListener("ended", requestRecovery);
         watchedTrack = null;
         await buffer?.stop();
         buffer = null;
@@ -609,6 +719,7 @@ export function createCameraView(ctx) {
         }
         recordFallbackWarned = false;
         audioLostWarned = false;
+        recoveryTimes = [];
         ctx.triggers.start();
         state.starting = true;
         render();
@@ -727,10 +838,24 @@ export function createCameraView(ctx) {
      * @returns {Promise<void>}
      */
     async function capture() {
+        if (state.starting && !buffer) {
+            ctx.showToast(t("camera.restarting"));
+            return;
+        }
         const activeBuffer = buffer;
         if (!state.running || state.capturing || !activeBuffer) {
             return;
         }
+        captureInFlight = runCapture(activeBuffer);
+        await captureInFlight;
+    }
+
+    /**
+     * Corpo da captura: flash, contagem, grava o clipe e salva como replay.
+     * @param {ReplayBuffer} activeBuffer
+     * @returns {Promise<void>}
+     */
+    async function runCapture(activeBuffer) {
         const settings = ctx.getSettings();
         state.capturing = true;
         runFlash("flash");
@@ -786,7 +911,38 @@ export function createCameraView(ctx) {
         }
         void layout.video.play().catch(() => undefined);
         void layout.video.getBoundingClientRect();
+        applyPreviewZoom(layout.video, zoom);
     }
+
+    /**
+     * Reatribui o stream à prévia (o iOS recalcula o tamanho assim), reaplica play e zoom e confere se travou.
+     * O check vai num timeout para rodar depois dos listeners de visibilidade do watchdog.
+     * @returns {void}
+     */
+    function reattachPreview() {
+        if (!state.running) {
+            return;
+        }
+        if (stream) {
+            layout.video.srcObject = stream;
+        }
+        refreshPreview();
+        window.setTimeout(watchdog.check, 0);
+    }
+
+    /**
+     * Página voltou a ficar visível com a câmera na tela: reatacha a prévia.
+     * @returns {void}
+     */
+    function onPageVisible() {
+        if (document.visibilityState === "visible" && routeActive) {
+            reattachPreview();
+        }
+    }
+
+    document.addEventListener("visibilitychange", onPageVisible);
+    const stageResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => refreshPreview()) : null;
+    stageResizeObserver?.observe(layout.stage);
 
     layout.startButton.addEventListener("click", onStartClick);
     layout.stopButton.addEventListener("click", () => void serialize(stopCamera));
@@ -823,7 +979,7 @@ export function createCameraView(ctx) {
         onShow() {
             routeActive = true;
             render();
-            refreshPreview();
+            reattachPreview();
         },
         onHide() {
             routeActive = false;

@@ -15,7 +15,8 @@
     "@ui5/webcomponents": "^2.29.0",
     "@ui5/webcomponents-fiori": "^2.29.0",
     "@ui5/webcomponents-icons": "^2.29.0",
-    "mp4-muxer": "^5.2.2"
+    "mp4-muxer": "^5.2.2",
+    "mp4box": "^2.6.0"
   },
   "devDependencies": {
     "@vite-pwa/assets-generator": "^2.0.0",
