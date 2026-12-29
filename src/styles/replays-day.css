@@ -1,0 +1,91 @@
+/* Estilos do resumo por dia na aba de replays (agrupamento por dia, botões de resumo e compartilhamento). Fase 2. */
+
+.day-list {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    margin-top: 16px;
+}
+
+.day-group > .replay-grid {
+    margin-top: 0;
+}
+
+.day-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.day-title {
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.day-count {
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+}
+
+.day-header ui5-button {
+    margin-left: auto;
+}
+
+.card-tag {
+    display: block;
+    padding: 4px 14px 0;
+    overflow: hidden;
+    color: var(--rf-yellow-text);
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tag-editor-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 8px 0;
+}
+
+.tag-editor-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.tag-editor-label {
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+}
+
+.tag-editor ui5-select,
+.tag-editor ui5-combobox,
+.tag-editor ui5-textarea {
+    width: 100%;
+}
+
+.day-report-text {
+    max-height: 50vh;
+    margin: 0;
+    overflow: auto;
+    font-family: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.day-report-actions ui5-button {
+    flex: 1 1 auto;
+}
+
+.share-parts-body,
+.share-parts-hint {
+    margin: 0 0 12px;
+}
+
+.share-parts-hint {
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+}

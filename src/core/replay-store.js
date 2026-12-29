@@ -2,12 +2,17 @@
 import { DB_NAME, DB_VERSION, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/constants.js";
 
 /**
- * @typedef {{ id: string, kind: "video" | "photo", createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null }} ReplaySummary
+ * Anotação do lance: quem fez, tipo e assistência. Campos vazios são strings "".
+ * @typedef {{ action: string, player: string, assist: string, note: string }} ReplayTag
  */
 
 /**
- * Registro gravado antes dos campos `targetDurationMs` e `kind` existirem.
- * @typedef {Omit<ReplaySummary, "targetDurationMs" | "kind"> & { targetDurationMs?: number, kind?: "video" | "photo" }} StoredReplaySummary
+ * @typedef {{ id: string, kind: "video" | "photo", createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null, tag: ReplayTag | null }} ReplaySummary
+ */
+
+/**
+ * Registro gravado antes dos campos `targetDurationMs`, `kind` e `tag` existirem.
+ * @typedef {Omit<ReplaySummary, "targetDurationMs" | "kind" | "tag"> & { targetDurationMs?: number, kind?: "video" | "photo", tag?: ReplayTag | null }} StoredReplaySummary
  */
 
 /**
@@ -124,7 +129,8 @@ export async function saveReplay(input) {
         size: input.blob.size,
         width: input.width,
         height: input.height,
-        thumbnail: input.thumbnail
+        thumbnail: input.thumbnail,
+        tag: null
     };
     const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS], "readwrite");
     transaction.objectStore(STORE_REPLAYS).put(summary);
@@ -144,8 +150,47 @@ function normalizeSummary(stored) {
     return {
         ...stored,
         kind: stored.kind ?? "video",
-        targetDurationMs: stored.targetDurationMs ?? stored.durationMs
+        targetDurationMs: stored.targetDurationMs ?? stored.durationMs,
+        tag: stored.tag ?? null
     };
+}
+
+/**
+ * Apara os campos; anotação sem nenhum campo preenchido vira null.
+ * @param {ReplayTag | null} tag
+ * @returns {ReplayTag | null}
+ */
+function normalizeTag(tag) {
+    if (tag === null) {
+        return null;
+    }
+    const normalized = {
+        action: tag.action.trim(),
+        player: tag.player.trim(),
+        assist: tag.assist.trim(),
+        note: tag.note.trim()
+    };
+    return Object.values(normalized).some((value) => value.length > 0) ? normalized : null;
+}
+
+/**
+ * Grava a anotação do replay e devolve o resumo atualizado. Lança Error("notFound") se o replay não existir.
+ * @param {string} id
+ * @param {ReplayTag | null} tag
+ * @returns {Promise<ReplaySummary>}
+ */
+export async function updateReplayTag(id, tag) {
+    const transaction = await openTransaction([STORE_REPLAYS], "readwrite");
+    const store = transaction.objectStore(STORE_REPLAYS);
+    const stored = /** @type {StoredReplaySummary | undefined} */ (await awaitRequest(store.get(id)));
+    if (!stored) {
+        throw new Error("notFound");
+    }
+    const summary = normalizeSummary(stored);
+    summary.tag = normalizeTag(tag);
+    store.put(summary);
+    await awaitTransaction(transaction);
+    return summary;
 }
 
 /**

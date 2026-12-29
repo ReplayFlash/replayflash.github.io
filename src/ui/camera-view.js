@@ -11,16 +11,19 @@ import "@ui5/webcomponents-icons/dist/exit-full-screen.js";
 import "@ui5/webcomponents-icons/dist/stop.js";
 import { CameraError, closeCamera, getActiveDeviceIds, getVideoSize, listMediaDevices, openCamera } from "../core/camera.js";
 import { createCameraWatchdog } from "../core/camera-watchdog.js";
+import { createOrientationSensor } from "../core/orientation.js";
 import { RESOLUTIONS } from "../config/constants.js";
 import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
 import { createThumbnail, createVideoFrameThumbnail } from "../core/thumbnail.js";
 import { createZoomController } from "../core/zoom.js";
+import { activePlayers } from "../core/settings.js";
 import { requestPersistentStorage, saveReplay } from "../core/replay-store.js";
 import { createWakeLock } from "../core/wake-lock.js";
 import { isFullscreen, onFullscreenChange, toggleFullscreen } from "../core/fullscreen.js";
 import { t } from "../i18n/i18n.js";
 import { emit, h, setVisible } from "./dom.js";
+import { createTagBar } from "./tag-bar.js";
 import { createZoomControl } from "./zoom-control.js";
 import { attachZoomGestures, attachZoomKeys } from "./zoom-input.js";
 
@@ -63,6 +66,15 @@ const LAUNCH_FIELDS = [
  */
 function hasLaunchChange(launched, current) {
     return LAUNCH_FIELDS.some((field) => launched[field] !== current[field]);
+}
+
+/**
+ * A barra de anotação aparece só com esporte escolhido ou jogadores ativos (no genérico sem jogadores, nada muda).
+ * @param {Settings} settings
+ * @returns {boolean}
+ */
+function wantsTagBar(settings) {
+    return settings.sport !== "generic" || activePlayers(settings).length > 0;
 }
 
 /**
@@ -289,7 +301,11 @@ export function createCameraView(ctx) {
     const layout = createLayout();
     const zoomControl = createZoomControl((value) => requestZoom(value));
     layout.stage.append(zoomControl.element);
+    const tagBar = createTagBar(ctx);
+    layout.stage.append(tagBar.element);
     const wakeLock = createWakeLock();
+    const orientationSensor = createOrientationSensor();
+    let orientationOn = false;
     /** @type {{ running: boolean, starting: boolean, capturing: boolean, photoSaving: boolean, error: string | null }} */
     const state = { running: false, starting: false, capturing: false, photoSaving: false, error: null };
     /** @type {Promise<unknown>} */
@@ -378,6 +394,38 @@ export function createCameraView(ctx) {
             zoomControl.update(zoom.range, zoom.getValue());
         }
         applyPreviewZoom(layout.video, zoom);
+    }
+
+    /**
+     * Liga ou desliga o sensor de orientação. Ligar pede a permissão do iOS, então deve vir de um gesto do usuário.
+     * A promessa da permissão nunca rejeita (falha vira false) e os listeners já estão ligados, então não precisa esperar.
+     * @param {boolean} enabled
+     * @returns {void}
+     */
+    function setOrientationSensor(enabled) {
+        if (enabled === orientationOn) {
+            return;
+        }
+        orientationOn = enabled;
+        if (enabled) {
+            void orientationSensor.requestPermission().then((granted) => {
+                if (!granted && orientationOn) {
+                    ctx.showToast(t("camera.motionDenied"));
+                }
+            });
+            orientationSensor.start();
+        } else {
+            orientationSensor.stop();
+        }
+    }
+
+    /**
+     * Rotação do próximo replay, foto ou miniatura, lida no clique (0 com a correção desligada).
+     * @param {Settings} settings
+     * @returns {import("../core/orientation.js").Rotation}
+     */
+    function rotationFor(settings) {
+        return settings.autoRotate ? orientationSensor.getRotation() : 0;
     }
 
     /**
@@ -585,6 +633,7 @@ export function createCameraView(ctx) {
         }
         if (!takeRecoveryBudget()) {
             await releaseCamera();
+            setOrientationSensor(false);
             ctx.triggers.stop();
             state.error = t("camera.error.stalled");
             render();
@@ -666,7 +715,7 @@ export function createCameraView(ctx) {
         state.running = true;
         statusTimer = window.setInterval(updateBadge, BUFFER_TICK_MS);
         watchdog.start();
-        refreshPreview();
+        refreshLayout();
     }
 
     /**
@@ -700,6 +749,7 @@ export function createCameraView(ctx) {
             await startCamera();
         } catch (error) {
             await releaseCamera();
+            setOrientationSensor(false);
             ctx.triggers.stop();
             state.error = describeError(error);
         } finally {
@@ -717,6 +767,7 @@ export function createCameraView(ctx) {
         if (state.running || state.starting) {
             return;
         }
+        setOrientationSensor(ctx.getSettings().autoRotate);
         recordFallbackWarned = false;
         audioLostWarned = false;
         recoveryTimes = [];
@@ -735,6 +786,8 @@ export function createCameraView(ctx) {
         }
         window.clearTimeout(restartTimer);
         ctx.triggers.stop();
+        tagBar.close();
+        setOrientationSensor(false);
         await releaseCamera();
         state.error = null;
         render();
@@ -807,11 +860,12 @@ export function createCameraView(ctx) {
         if (!state.running || state.photoSaving) {
             return;
         }
+        const rotation = rotationFor(ctx.getSettings());
         state.photoSaving = true;
         runFlash("photo-flash");
         render();
         try {
-            const summary = await savePhoto(layout.video, zoom?.getDigitalFactor() ?? 1);
+            const summary = await savePhoto(layout.video, zoom?.getDigitalFactor() ?? 1, rotation);
             ctx.showToast(t("camera.photoSaved"));
             emit(ctx.events, "replay-saved", summary);
         } catch {
@@ -857,6 +911,7 @@ export function createCameraView(ctx) {
      */
     async function runCapture(activeBuffer) {
         const settings = ctx.getSettings();
+        const rotation = rotationFor(settings);
         state.capturing = true;
         runFlash("flash");
         navigator.vibrate?.(VIBRATION_MS);
@@ -864,17 +919,22 @@ export function createCameraView(ctx) {
         const countdownTimer = startCountdown(settings.afterSeconds);
         try {
             const thumbPromise = Promise.resolve()
-                .then(() => createVideoFrameThumbnail(layout.video, zoom?.getDigitalFactor() ?? 1))
+                .then(() => createVideoFrameThumbnail(layout.video, zoom?.getDigitalFactor() ?? 1, rotation))
                 .catch(() => null);
             const clip = await activeBuffer.capture({
                 beforeMs: settings.beforeSeconds * 1000,
-                afterMs: settings.afterSeconds * 1000
+                afterMs: settings.afterSeconds * 1000,
+                rotation
             });
-            const thumbnail = (await thumbPromise) ?? (await createThumbnail(clip.blob));
+            const frameThumbnail = clip.appliedRotation === rotation ? await thumbPromise : null;
+            const thumbnail = frameThumbnail ?? (await createThumbnail(clip.blob));
             const summary = await saveReplay({ ...clip, thumbnail });
             void rememberPersistence();
             ctx.showToast(savedMessage(settings, clip));
             emit(ctx.events, "replay-saved", summary);
+            if (wantsTagBar(ctx.getSettings())) {
+                tagBar.open(summary);
+            }
         } catch {
             ctx.showToast(t("camera.saveError"));
         } finally {
@@ -931,6 +991,25 @@ export function createCameraView(ctx) {
     }
 
     /**
+     * O teclado do iOS pode deixar a página rolada e a prévia deslocada: volta ao topo e relê o layout.
+     * @returns {void}
+     */
+    function refreshLayout() {
+        window.scrollTo(0, 0);
+        refreshPreview();
+    }
+
+    /**
+     * O visualViewport mudou (ex.: o teclado fechou): com a câmera ativa na tela, reajusta a prévia.
+     * @returns {void}
+     */
+    function onViewportResize() {
+        if (routeActive && state.running) {
+            refreshLayout();
+        }
+    }
+
+    /**
      * Página voltou a ficar visível com a câmera na tela: reatacha a prévia.
      * @returns {void}
      */
@@ -941,6 +1020,7 @@ export function createCameraView(ctx) {
     }
 
     document.addEventListener("visibilitychange", onPageVisible);
+    window.visualViewport?.addEventListener("resize", onViewportResize);
     const stageResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => refreshPreview()) : null;
     stageResizeObserver?.observe(layout.stage);
 
@@ -966,6 +1046,7 @@ export function createCameraView(ctx) {
         const changed = launchedWith !== null && hasLaunchChange(launchedWith, settings);
         applyPreviewFit(layout.stage, settings);
         applyPreviewAudio(layout.video, settings);
+        setOrientationSensor(settings.autoRotate && (state.running || state.starting));
         if (state.starting || (state.running && changed)) {
             scheduleRestart();
         }
@@ -980,9 +1061,11 @@ export function createCameraView(ctx) {
             routeActive = true;
             render();
             reattachPreview();
+            window.scrollTo(0, 0);
         },
         onHide() {
             routeActive = false;
+            tagBar.close();
             if (isFullscreen(layout.stage)) {
                 void toggleFullscreen(layout.stage).then(render);
             }

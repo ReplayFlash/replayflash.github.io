@@ -1,13 +1,16 @@
 // @ts-check
 
 import "@ui5/webcomponents/dist/Button.js";
+import "@ui5/webcomponents/dist/Checkbox.js";
+import "@ui5/webcomponents/dist/Input.js";
 import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/StepInput.js";
 import "@ui5/webcomponents/dist/Switch.js";
 import "@ui5/webcomponents-icons/dist/add.js";
+import "@ui5/webcomponents-icons/dist/decline.js";
 import "@ui5/webcomponents-icons/dist/lab.js";
-import { DEFAULT_SETTINGS, LIMITS, PROBE_TIMEOUT_MS, RESOLUTIONS, FRAME_RATES } from "../config/constants.js";
+import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_PLAYERS, PLAYER_NAME_MAX, PROBE_TIMEOUT_MS, RESOLUTIONS, SPORTS } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
 import { listMediaDevices } from "../core/camera.js";
 import { maxBeforeSeconds } from "../core/settings.js";
@@ -18,6 +21,7 @@ import { asUiInput, h, setVisible } from "./dom.js";
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ value: string, text: string }} Option */
 /** @typedef {Awaited<ReturnType<typeof listMediaDevices>>} DeviceLists */
+/** @typedef {import("../core/settings.js").Player} Player */
 
 const DEVICE_PREFIX = "device:";
 const FACING_PREFIX = "facing:";
@@ -238,12 +242,12 @@ function chooseResolution(ctx, value) {
 }
 
 /**
- * Controles de captura: tempos, resolução, fps, câmera, microfone, áudio e enquadramento da prévia.
+ * Controles de captura: tempos, resolução, fps, câmera, microfone, áudio, enquadramento da prévia e orientação.
  * @param {AppContext} ctx
  * @returns {{
  *   beforeInput: HTMLElement, afterInput: HTMLElement, resolutionSelect: HTMLElement, frameRateSelect: HTMLElement,
  *   cameraSelect: HTMLElement, micSelect: HTMLElement, audioSwitch: HTMLElement, monitorSwitch: HTMLElement,
- *   previewFitSwitch: HTMLElement
+ *   previewFitSwitch: HTMLElement, autoRotateSwitch: HTMLElement
  * }}
  */
 function createCaptureControls(ctx) {
@@ -264,7 +268,8 @@ function createCaptureControls(ctx) {
         micSelect: createSelect(t("settings.mic"), [], (value) => ctx.updateSettings({ audioDeviceId: value })),
         audioSwitch: createSwitch(t("settings.audio"), (checked) => ctx.updateSettings({ audioEnabled: checked })),
         monitorSwitch: createSwitch(t("settings.monitor"), (checked) => ctx.updateSettings({ monitorAudio: checked })),
-        previewFitSwitch: createSwitch(t("settings.previewFit"), (checked) => ctx.updateSettings({ previewFit: checked ? "cover" : "contain" }))
+        previewFitSwitch: createSwitch(t("settings.previewFit"), (checked) => ctx.updateSettings({ previewFit: checked ? "cover" : "contain" })),
+        autoRotateSwitch: createSwitch(t("settings.autoRotate"), (checked) => ctx.updateSettings({ autoRotate: checked }))
     };
 }
 
@@ -310,6 +315,120 @@ function addProbeLine(log, signal) {
 }
 
 /**
+ * Seleção do esporte: define os tipos de lance da anotação.
+ * @param {AppContext} ctx
+ * @returns {HTMLElement}
+ */
+function createSportSelect(ctx) {
+    const options = SPORTS.map((sport) => ({ value: sport, text: t(`settings.sport.${sport}`) }));
+    return createSelect(t("settings.sport"), options, (value) => ctx.updateSettings({ sport: /** @type {Settings["sport"]} */ (value) }));
+}
+
+/**
+ * Já existe um jogador com este nome (sem diferenciar maiúsculas).
+ * @param {Player[]} players
+ * @param {string} name
+ * @returns {boolean}
+ */
+function hasPlayerNamed(players, name) {
+    return players.some((player) => player.name.toLowerCase() === name.toLowerCase());
+}
+
+/**
+ * Cadastra o nome digitado como jogando hoje. Vazio, repetido ou acima do limite é ignorado.
+ * @param {AppContext} ctx
+ * @param {HTMLElement} input
+ * @returns {void}
+ */
+function addPlayer(ctx, input) {
+    const name = String(asUiInput(input).value).trim();
+    const { players } = ctx.getSettings();
+    if (name === "" || hasPlayerNamed(players, name) || players.length >= MAX_PLAYERS) {
+        return;
+    }
+    ctx.updateSettings({ players: [...players, { name, active: true }] });
+    asUiInput(input).value = "";
+}
+
+/**
+ * Marca ou desmarca um jogador como jogando hoje.
+ * @param {AppContext} ctx
+ * @param {string} name
+ * @param {boolean} active
+ * @returns {void}
+ */
+function setPlayerActive(ctx, name, active) {
+    const players = ctx.getSettings().players.map((player) => (player.name === name ? { name, active } : player));
+    ctx.updateSettings({ players });
+}
+
+/**
+ * Remove o jogador do cadastro.
+ * @param {AppContext} ctx
+ * @param {string} name
+ * @returns {void}
+ */
+function removePlayer(ctx, name) {
+    ctx.updateSettings({ players: ctx.getSettings().players.filter((player) => player.name !== name) });
+}
+
+/**
+ * Linha de um jogador: checkbox "jogando hoje" e botão para remover.
+ * @param {Player} player
+ * @param {AppContext} ctx
+ * @returns {HTMLElement}
+ */
+function createPlayerRow(player, ctx) {
+    const checkbox = h("ui5-checkbox", { text: player.name, checked: player.active, title: t("settings.players.active") });
+    checkbox.addEventListener("change", () => setPlayerActive(ctx, player.name, asUiInput(checkbox).checked));
+    const removeLabel = t("settings.players.remove", player.name);
+    const remove = h("ui5-button", { design: "Transparent", icon: "decline", title: removeLabel, "accessible-name": removeLabel });
+    remove.addEventListener("click", () => removePlayer(ctx, player.name));
+    return h("div", { class: "player-row" }, [checkbox, remove]);
+}
+
+/**
+ * Reconstrói só a lista de jogadores (o campo de digitar não é tocado, para não perder o foco).
+ * @param {HTMLElement} list
+ * @param {AppContext} ctx
+ * @returns {void}
+ */
+function renderPlayerList(list, ctx) {
+    const { players } = ctx.getSettings();
+    if (players.length === 0) {
+        list.replaceChildren(h("span", { class: "setting-help" }, [t("settings.players.empty")]));
+        return;
+    }
+    list.replaceChildren(...players.map((player) => createPlayerRow(player, ctx)));
+}
+
+/**
+ * Controles da seção Partida: esporte, campo para novo jogador (Enter também adiciona) e lista.
+ * @param {AppContext} ctx
+ * @returns {{ sportSelect: HTMLElement, playerInput: HTMLElement, addButton: HTMLElement, playerList: HTMLElement }}
+ */
+function createMatchControls(ctx) {
+    const playerInput = h("ui5-input", {
+        placeholder: t("settings.players.placeholder"),
+        maxlength: PLAYER_NAME_MAX,
+        "accessible-name": t("settings.players.placeholder")
+    });
+    const addButton = h("ui5-button", { icon: "add" }, [t("settings.players.add")]);
+    playerInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+            addPlayer(ctx, playerInput);
+        }
+    });
+    addButton.addEventListener("click", () => addPlayer(ctx, playerInput));
+    return {
+        sportSelect: createSportSelect(ctx),
+        playerInput,
+        addButton,
+        playerList: h("div", { class: "player-list" })
+    };
+}
+
+/**
  * Tela de configurações. Cada alteração vai para ctx.updateSettings na hora.
  * @param {AppContext} ctx
  * @returns {{ element: HTMLElement, onShow: () => void, onHide: () => void }}
@@ -317,6 +436,7 @@ function addProbeLine(log, signal) {
 export function createSettingsView(ctx) {
     const capture = createCaptureControls(ctx);
     const triggers = createTriggerControls(ctx);
+    const match = createMatchControls(ctx);
     const deviceHelp = h("p", { class: "card-note" }, [t("settings.devices.help")]);
     const resolutionHelp = h("p", { class: "card-note" }, [
         `${t("settings.resolution.help")} ${t("settings.resolution.beforeLimit", maxBeforeSeconds("2160p"))}`
@@ -364,12 +484,16 @@ export function createSettingsView(ctx) {
         capture.monitorSwitch.toggleAttribute("checked", settings.monitorAudio);
         capture.monitorSwitch.toggleAttribute("disabled", !settings.audioEnabled);
         capture.previewFitSwitch.toggleAttribute("checked", settings.previewFit === "cover");
+        capture.autoRotateSwitch.toggleAttribute("checked", settings.autoRotate);
         engineSelect.setAttribute("value", settings.engine);
         themeSelect.setAttribute("value", settings.theme);
         triggers.keyboardSwitch.toggleAttribute("checked", settings.keyboardEnabled);
         triggers.gamepadSwitch.toggleAttribute("checked", settings.gamepadEnabled);
         triggers.mediaSessionSwitch.toggleAttribute("checked", settings.mediaSessionEnabled);
         renderTriggers(settings.triggerTokens);
+        match.sportSelect.setAttribute("value", settings.sport);
+        match.addButton.toggleAttribute("disabled", settings.players.length >= MAX_PLAYERS);
+        renderPlayerList(match.playerList, ctx);
     }
 
     /**
@@ -486,7 +610,17 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.monitor"), [capture.monitorSwitch], t("settings.monitor.help")),
         settingRow(t("settings.mic"), [capture.micSelect]),
         settingRow(t("settings.previewFit"), [capture.previewFitSwitch], t("settings.previewFit.help")),
+        settingRow(t("settings.autoRotate"), [capture.autoRotateSwitch], t("settings.autoRotate.help")),
         deviceHelp
+    ]);
+    const matchCard = settingsCard(t("settings.section.match"), [
+        settingRow(t("settings.sport"), [match.sportSelect], t("settings.sport.help")),
+        h("div", { class: "player-block" }, [
+            h("span", { class: "setting-label" }, [t("settings.players")]),
+            h("div", { class: "player-add" }, [match.playerInput, match.addButton]),
+            match.playerList,
+            h("p", { class: "card-note" }, [t("settings.players.help")])
+        ])
     ]);
     const triggerCard = settingsCard(t("settings.section.triggers"), [
         settingRow(t("settings.keyboard"), [triggers.keyboardSwitch], t("settings.keyboard.help")),
@@ -508,7 +642,7 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.engine"), [engineSelect]),
         engineHelp
     ]);
-    const root = h("section", { class: "view settings-view" }, [captureCard, triggerCard, appearanceCard, advancedCard]);
+    const root = h("section", { class: "view settings-view" }, [captureCard, matchCard, triggerCard, appearanceCard, advancedCard]);
 
     setVisible(deviceHelp, false);
     syncControls();

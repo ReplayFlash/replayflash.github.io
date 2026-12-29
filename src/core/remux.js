@@ -15,7 +15,7 @@ import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 /** @typedef {{ config: VideoConfig, width: number, height: number, rotation: 0 | 90 | 180 | 270, chunks: Chunk[] }} VideoSource */
 /** @typedef {{ config: AudioConfig, numberOfChannels: number, sampleRate: number, chunks: Chunk[] }} AudioSource */
 /** @typedef {{ baseUs: number, endUs: number, gaps: number, video: VideoSource, audio: AudioSource | null }} Cut */
-/** @typedef {{ blob: Blob, durationMs: number, gaps: number }} Remuxed */
+/** @typedef {{ blob: Blob, durationMs: number, gaps: number, rotation: import("./orientation.js").Rotation }} Remuxed */
 /** @typedef {{ esds?: { esd: import("mp4box").ES_Descriptor } }} MpegAudioEntry */
 
 const US_PER_SECOND = 1_000_000;
@@ -382,16 +382,29 @@ function addAudioChunks(muxer, audio, baseUs) {
 }
 
 /**
+ * Soma duas rotações (cw) e volta para 0, 90, 180 ou 270.
+ * @param {import("./orientation.js").Rotation} source rotação já gravada no tkhd
+ * @param {import("./orientation.js").Rotation} requested rotação pedida para corrigir a orientação
+ * @returns {import("./orientation.js").Rotation}
+ */
+function composeRotation(source, requested) {
+    return /** @type {import("./orientation.js").Rotation} */ ((source + requested) % 360);
+}
+
+/**
  * Remuxa o recorte: sem re-encode, com faststart e timestamps a partir do keyframe inicial.
+ * A rotação final soma a do tkhd com a pedida (cw); largura e altura saem na orientação final.
  * @param {Cut} cut
+ * @param {import("./orientation.js").Rotation} requested
  * @returns {Remuxed}
  */
-function muxCut(cut) {
+function muxCut(cut, requested) {
     const target = new ArrayBufferTarget();
     const { video, audio } = cut;
+    const rotation = composeRotation(video.rotation, requested);
     const muxer = new Muxer({
         target,
-        video: { codec: video.config.codec, width: video.width, height: video.height, rotation: video.rotation },
+        video: { codec: video.config.codec, width: video.width, height: video.height, rotation },
         ...(audio ? { audio: { codec: audio.config.codec, numberOfChannels: audio.numberOfChannels, sampleRate: audio.sampleRate } } : {}),
         fastStart: "in-memory",
         firstTimestampBehavior: "cross-track-offset"
@@ -404,24 +417,26 @@ function muxCut(cut) {
     return {
         blob: new Blob([target.buffer], { type: "video/mp4" }),
         durationMs: Math.round((cut.endUs - cut.baseUs) / US_PER_MS),
-        gaps: cut.gaps
+        gaps: cut.gaps,
+        rotation
     };
 }
 
 /**
  * Remuxa um MP4 do MediaRecorder (sem re-encode) para um MP4 normal com duração correta, cortado na janela pedida.
- * Só atua em "video/mp4". Qualquer falha devolve null e o chamador mantém o blob original.
+ * Só atua em "video/mp4". Qualquer falha devolve null e o chamador mantém o blob original (sem a correção de orientação).
  * @param {Blob} blob
  * @param {number} targetDurationMs
+ * @param {import("./orientation.js").Rotation} [rotation] rotação cw a somar à do arquivo (0 mantém a original)
  * @returns {Promise<Remuxed | null>}
  */
-export async function remuxRecording(blob, targetDurationMs) {
+export async function remuxRecording(blob, targetDurationMs, rotation = 0) {
     if (blob.type !== "video/mp4") {
         return null;
     }
     try {
         const cut = readCut(await blob.arrayBuffer(), targetDurationMs);
-        return cut ? muxCut(cut) : null;
+        return cut ? muxCut(cut, rotation) : null;
     } catch {
         return null;
     }

@@ -1,5 +1,6 @@
 // @ts-check
 import { cropRect } from "./zoom.js";
+import { drawRotated, orientedSize } from "./orientation.js";
 
 const THUMBNAIL_WIDTH = 320;
 const THUMBNAIL_QUALITY = 0.7;
@@ -22,16 +23,23 @@ function once(target, event, signal) {
 }
 
 /**
- * Desenha o recorte da fonte reduzido para a largura de miniatura e codifica em JPEG.
+ * Desenha o recorte da fonte reduzido para a largura de miniatura (girado se preciso) e codifica em JPEG.
  * @param {CanvasImageSource} source
  * @param {{ sx: number, sy: number, sw: number, sh: number }} crop
+ * @param {import("./orientation.js").Rotation} [rotation]
  * @returns {Promise<Blob | null>}
  */
-function encodeThumbnail(source, { sx, sy, sw, sh }) {
+function encodeThumbnail(source, { sx, sy, sw, sh }, rotation = 0) {
+    const width = THUMBNAIL_WIDTH;
+    const height = Math.round(THUMBNAIL_WIDTH * sh / sw);
+    const size = orientedSize(width, height, rotation);
     const canvas = document.createElement("canvas");
-    canvas.width = THUMBNAIL_WIDTH;
-    canvas.height = Math.round(THUMBNAIL_WIDTH * sh / sw);
-    canvas.getContext("2d")?.drawImage(source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const context = canvas.getContext("2d");
+    if (context) {
+        drawRotated(context, width, height, rotation, () => context.drawImage(source, sx, sy, sw, sh, 0, 0, width, height));
+    }
     return new Promise((resolve) => canvas.toBlob((blob) => {
         canvas.width = 0;
         canvas.height = 0;
@@ -110,13 +118,15 @@ export function createCanvasThumbnail(canvas) {
 
 /**
  * Miniatura do quadro atual da prévia, sem decodificar o clipe gravado. O recorte segue o zoom digital da gravação.
+ * Com `rotation` (cw) a miniatura sai na orientação do replay: a prévia mostra o quadro sem a correção.
  * @param {HTMLVideoElement} video
  * @param {number} [digitalZoom]
+ * @param {import("./orientation.js").Rotation} [rotation]
  * @returns {Promise<Blob | null>}
  */
-export function createVideoFrameThumbnail(video, digitalZoom = 1) {
+export function createVideoFrameThumbnail(video, digitalZoom = 1, rotation = 0) {
     if (video.videoWidth === 0 || video.readyState < HAVE_CURRENT_DATA) {
         return Promise.resolve(null);
     }
-    return encodeThumbnail(video, cropRect(video.videoWidth, video.videoHeight, digitalZoom));
+    return encodeThumbnail(video, cropRect(video.videoWidth, video.videoHeight, digitalZoom), rotation);
 }

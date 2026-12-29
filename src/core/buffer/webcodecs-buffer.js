@@ -1,5 +1,6 @@
 // @ts-check
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+import { orientedSize } from "../orientation.js";
 import { BUFFER_MARGIN_SECONDS, KEYFRAME_INTERVAL_US } from "../../config/constants.js";
 import { bitrateForSize } from "../bitrate.js";
 import { drawCropped } from "../zoom.js";
@@ -121,15 +122,15 @@ function frameDurationUs(frameRate) {
 /**
  * @param {StoredChunk[]} chunks
  * @param {VideoDecoderConfig} decoderConfig
- * @param {{ width: number, height: number, frameRate: number }} format
+ * @param {{ width: number, height: number, frameRate: number, rotation: import("../orientation.js").Rotation }} format
  * @param {AudioTrack | null} audio
  * @returns {{ blob: Blob, durationMs: number }}
  */
-function muxChunks(chunks, decoderConfig, { width, height, frameRate }, audio) {
+function muxChunks(chunks, decoderConfig, { width, height, frameRate, rotation }, audio) {
     const target = new ArrayBufferTarget();
     const muxer = new Muxer({
         target,
-        video: { codec: "avc", width, height },
+        video: { codec: "avc", width, height, rotation },
         ...(audio ? { audio: audio.format } : {}),
         fastStart: "in-memory",
         firstTimestampBehavior: audio ? "cross-track-offset" : "offset"
@@ -279,10 +280,10 @@ export class WebCodecsReplayBuffer {
     }
 
     /**
-     * @param {{ beforeMs: number, afterMs: number }} options
+     * @param {{ beforeMs: number, afterMs: number, rotation?: import("../orientation.js").Rotation }} options
      * @returns {Promise<ReplayClip>}
      */
-    async capture({ beforeMs, afterMs }) {
+    async capture({ beforeMs, afterMs, rotation = 0 }) {
         if (this.#capturing) {
             throw new Error("busy");
         }
@@ -295,7 +296,7 @@ export class WebCodecsReplayBuffer {
             await wait(afterMs);
             await this.#flushEncoder();
             await this.#audio?.flush();
-            return this.#buildClip(pressUs, beforeMs, afterMs);
+            return this.#buildClip(pressUs, beforeMs, afterMs, rotation);
         } finally {
             this.#capturing = false;
         }
@@ -552,26 +553,28 @@ export class WebCodecsReplayBuffer {
      * @param {number} pressUs
      * @param {number} beforeMs
      * @param {number} afterMs
+     * @param {import("../orientation.js").Rotation} rotation
      * @returns {ReplayClip}
      */
-    #buildClip(pressUs, beforeMs, afterMs) {
+    #buildClip(pressUs, beforeMs, afterMs, rotation) {
         const chunks = this.#selectChunks(pressUs, beforeMs, afterMs);
         const decoderConfig = this.#decoderConfig;
         if (chunks.length === 0 || !decoderConfig) {
             throw new Error("emptyBuffer");
         }
-        const size = { width: this.#width, height: this.#height, frameRate: this.#options.frameRate };
+        const size = { width: this.#width, height: this.#height, frameRate: this.#options.frameRate, rotation };
         const audio = this.#audio?.selectTrack(chunks) ?? null;
         const { blob, durationMs, hasAudio } = this.#mux(chunks, decoderConfig, size, audio);
         const targetDurationMs = beforeMs + afterMs;
-        return { blob, mimeType: "video/mp4", durationMs, targetDurationMs, width: size.width, height: size.height, hasAudio };
+        const oriented = orientedSize(size.width, size.height, rotation);
+        return { blob, mimeType: "video/mp4", durationMs, targetDurationMs, width: oriented.width, height: oriented.height, hasAudio, appliedRotation: rotation };
     }
 
     /**
      * Se a mux com áudio falhar, refaz sem áudio para não perder o replay.
      * @param {StoredChunk[]} chunks
      * @param {VideoDecoderConfig} decoderConfig
-     * @param {{ width: number, height: number, frameRate: number }} size
+     * @param {{ width: number, height: number, frameRate: number, rotation: import("../orientation.js").Rotation }} size
      * @param {AudioTrack | null} audio
      * @returns {{ blob: Blob, durationMs: number, hasAudio: boolean }}
      */

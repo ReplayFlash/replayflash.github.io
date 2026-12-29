@@ -1,8 +1,18 @@
 // @ts-check
-import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, SETTINGS_STORAGE_KEY } from "../config/constants.js";
+import {
+    DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, MAX_PLAYERS, PLAYER_NAME_MAX, SETTINGS_STORAGE_KEY, SPORTS
+} from "../config/constants.js";
 
 /**
  * @typedef {"480p" | "720p" | "1080p" | "2160p"} Resolution
+ */
+
+/**
+ * @typedef {"generic" | "football" | "volleyball" | "basketball"} Sport
+ */
+
+/**
+ * @typedef {{ name: string, active: boolean }} Player
  */
 
 /**
@@ -18,15 +28,19 @@ import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, SETTINGS_
  *   videoDeviceId: string,
  *   audioDeviceId: string,
  *   previewFit: "cover" | "contain",
+ *   autoRotate: boolean,
  *   keyboardEnabled: boolean,
  *   gamepadEnabled: boolean,
  *   mediaSessionEnabled: boolean,
  *   triggerTokens: string[],
- *   theme: "sap_horizon_dark" | "sap_horizon"
+ *   theme: "sap_horizon_dark" | "sap_horizon",
+ *   sport: Sport,
+ *   players: Player[]
  * }} Settings
  */
 
 const DEFAULTS = /** @type {Settings} */ (/** @type {unknown} */ (DEFAULT_SETTINGS));
+const SPORT_KEYS = /** @type {readonly Sport[]} */ (SPORTS);
 const RESOLUTION_KEYS = /** @type {readonly Resolution[]} */ (["480p", "720p", "1080p", "2160p"]);
 const FACING_MODES = /** @type {const} */ (["environment", "user"]);
 const ENGINES = /** @type {const} */ (["auto", "mediarecorder"]);
@@ -88,6 +102,52 @@ function normalizeTokens(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {Player | null}
+ */
+function normalizePlayer(value) {
+    if (typeof value !== "object" || value === null) {
+        return null;
+    }
+    const source = /** @type {Record<string, unknown>} */ (value);
+    if (typeof source.name !== "string") {
+        return null;
+    }
+    const name = source.name.trim().slice(0, PLAYER_NAME_MAX).trim();
+    if (name.length === 0) {
+        return null;
+    }
+    return { name, active: asBoolean(source.active, true) };
+}
+
+/**
+ * Jogadores válidos, sem nomes repetidos (sem diferenciar maiúsculas) e com no máximo MAX_PLAYERS; vale o primeiro.
+ * @param {unknown} value
+ * @returns {Player[]}
+ */
+function normalizePlayers(value) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    /** @type {Set<string>} */
+    const seen = new Set();
+    /** @type {Player[]} */
+    const players = [];
+    for (const item of value) {
+        const player = normalizePlayer(item);
+        if (player === null || seen.has(player.name.toLowerCase())) {
+            continue;
+        }
+        seen.add(player.name.toLowerCase());
+        players.push(player);
+        if (players.length >= MAX_PLAYERS) {
+            break;
+        }
+    }
+    return players;
+}
+
+/**
  * Limite do tempo antes do botão; em 4K é menor para não estourar a memória do buffer.
  * @param {Resolution} resolution
  * @returns {number}
@@ -116,12 +176,24 @@ export function normalizeSettings(raw) {
         videoDeviceId: asString(source.videoDeviceId, DEFAULTS.videoDeviceId),
         audioDeviceId: asString(source.audioDeviceId, DEFAULTS.audioDeviceId),
         previewFit: pickAllowed(source.previewFit, PREVIEW_FITS, DEFAULTS.previewFit),
+        autoRotate: asBoolean(source.autoRotate, DEFAULTS.autoRotate),
         keyboardEnabled: asBoolean(source.keyboardEnabled, DEFAULTS.keyboardEnabled),
         gamepadEnabled: asBoolean(source.gamepadEnabled, DEFAULTS.gamepadEnabled),
         mediaSessionEnabled: asBoolean(source.mediaSessionEnabled, DEFAULTS.mediaSessionEnabled),
         triggerTokens: normalizeTokens(source.triggerTokens),
-        theme: pickAllowed(source.theme, THEMES, DEFAULTS.theme)
+        theme: pickAllowed(source.theme, THEMES, DEFAULTS.theme),
+        sport: pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport),
+        players: normalizePlayers(source.players)
     };
+}
+
+/**
+ * Nomes dos jogadores marcados como jogando hoje, na ordem cadastrada.
+ * @param {Settings} settings
+ * @returns {string[]}
+ */
+export function activePlayers(settings) {
+    return settings.players.filter((player) => player.active).map((player) => player.name);
 }
 
 /**

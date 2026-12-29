@@ -1,6 +1,7 @@
 // @ts-check
 import { AUDIO_BITRATE, RECORDER_MAX_CONCURRENT, RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
 import { bitrateForSize } from "../bitrate.js";
+import { orientedSize } from "../orientation.js";
 import { ZoomedSource } from "./composed-source.js";
 
 /** @typedef {import("./types.js").ReplayClip} ReplayClip */
@@ -215,10 +216,10 @@ export class RecorderReplayBuffer {
     /**
      * Não interrompe o segmento escolhido: ele continua gravando para a próxima captura.
      * O clipe pode ter até before + after + período segundos (o trecho antes do clique pode ser maior que o pedido).
-     * @param {{ beforeMs: number, afterMs: number }} options
+     * @param {{ beforeMs: number, afterMs: number, rotation?: import("../orientation.js").Rotation }} options
      * @returns {Promise<ReplayClip>}
      */
-    async capture({ beforeMs, afterMs }) {
+    async capture({ beforeMs, afterMs, rotation = 0 }) {
         if (this.#capturing) {
             throw new Error("busy");
         }
@@ -226,7 +227,7 @@ export class RecorderReplayBuffer {
         try {
             const pressMs = performance.now();
             await wait(afterMs);
-            return await this.#exportSegment(pressMs - beforeMs, beforeMs + afterMs);
+            return await this.#exportSegment(pressMs - beforeMs, beforeMs + afterMs, rotation);
         } finally {
             this.#capturing = false;
         }
@@ -236,11 +237,12 @@ export class RecorderReplayBuffer {
      * Escolhe e exporta o segmento. O remux do MP4 roda depois da janela de poda, para não segurar a poda.
      * @param {number} targetMs
      * @param {number} targetDurationMs
+     * @param {import("../orientation.js").Rotation} rotation
      * @returns {Promise<ReplayClip>}
      */
-    async #exportSegment(targetMs, targetDurationMs) {
+    async #exportSegment(targetMs, targetDurationMs, rotation) {
         const clip = await this.#buildExportClip(targetMs, targetDurationMs);
-        return this.#remuxClip(clip);
+        return this.#remuxClip(clip, rotation);
     }
 
     /**
@@ -273,14 +275,22 @@ export class RecorderReplayBuffer {
     }
 
     /**
-     * Troca o blob do MediaRecorder pelo MP4 remuxado (duração e corte corretos). Sem remux, mantém o clipe original.
+     * Troca o blob do MediaRecorder pelo MP4 remuxado (duração, corte e orientação corretos). Sem remux, mantém o clipe original
+     * (sem a correção de orientação). Com a rotação final de 90 ou 270, largura e altura trocam.
      * @param {ReplayClip} clip
+     * @param {import("../orientation.js").Rotation} rotation
      * @returns {Promise<ReplayClip>}
      */
-    async #remuxClip(clip) {
+    async #remuxClip(clip, rotation) {
         const { remuxRecording } = await import("../remux.js");
-        const remuxed = await remuxRecording(clip.blob, clip.targetDurationMs);
-        return remuxed ? { ...clip, blob: remuxed.blob, durationMs: remuxed.durationMs } : clip;
+        const remuxed = await remuxRecording(clip.blob, clip.targetDurationMs, rotation);
+        if (!remuxed) {
+            return { ...clip, appliedRotation: 0 };
+        }
+        const oriented = orientedSize(clip.width, clip.height, remuxed.rotation);
+        return {
+            ...clip, blob: remuxed.blob, durationMs: remuxed.durationMs, width: oriented.width, height: oriented.height, appliedRotation: rotation
+        };
     }
 
     /**
@@ -517,7 +527,8 @@ export class RecorderReplayBuffer {
             targetDurationMs,
             width: settings?.width ?? 0,
             height: settings?.height ?? 0,
-            hasAudio: this.#hasAudio
+            hasAudio: this.#hasAudio,
+            appliedRotation: 0
         };
     }
 }

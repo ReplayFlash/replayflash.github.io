@@ -15,12 +15,15 @@ export const DEFAULT_SETTINGS = Object.freeze({
     videoDeviceId: "",           // "" = automático pelo facingMode
     audioDeviceId: "",           // "" = microfone padrão
     previewFit: "cover",         // "cover" | "contain" (enquadramento da prévia)
+    autoRotate: true,            // corrige a orientação dos vídeos, fotos e miniatura pelo sensor (trava de rotação)
     keyboardEnabled: true,
     gamepadEnabled: true,
     mediaSessionEnabled: false,
     triggerTokens: ["key:Space", "key:Enter", "key:NumpadEnter", "key:PageDown", "key:PageUp", "key:ArrowRight",
         "key:ArrowDown", "key:MediaPlayPause", "key:AudioVolumeUp", "gamepad:any"],
-    theme: "sap_horizon_dark"    // "sap_horizon_dark" | "sap_horizon"
+    theme: "sap_horizon_dark",   // "sap_horizon_dark" | "sap_horizon"
+    sport: "generic",            // chave de SPORTS (tipos de lance da anotação)
+    players: []                  // Player[] cadastrados para anotar lances
 });
 export const LIMITS = Object.freeze({ beforeSeconds: { min: 5, max: 120 }, afterSeconds: { min: 0, max: 15 } });
 export const MAX_BEFORE_SECONDS_4K = 60;
@@ -47,6 +50,19 @@ export const AUDIO_CODECS = Object.freeze([
     { codec: "mp4a.40.2", muxCodec: "aac" },
     { codec: "opus", muxCodec: "opus" }
 ]);
+export const SPORTS = Object.freeze(["generic", "football", "volleyball", "basketball"]);
+export const SPORT_ACTIONS = Object.freeze({
+    generic: Object.freeze(["highlight", "other"]),
+    football: Object.freeze(["goal", "save", "chance", "foul", "other"]),
+    volleyball: Object.freeze(["ace", "attack", "block", "dig", "other"]),
+    basketball: Object.freeze(["basket", "three", "block", "steal", "other"])
+});
+export const SPORTS_WITH_ASSIST = Object.freeze(["football", "basketball"]);
+export const MAX_PLAYERS = 60;
+export const PLAYER_NAME_MAX = 40;
+export const SHARE_PART_MAX_BYTES = 150 * 1024 * 1024;
+export const SHARE_PART_MAX_FILES = 10;
+export const TAG_BAR_TIMEOUT_MS = 10000;
 export const SETTINGS_STORAGE_KEY = "replay-flash.settings";
 export const DB_NAME = "replay-flash";
 export const DB_VERSION = 2;
