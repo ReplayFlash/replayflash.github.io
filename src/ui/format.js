@@ -44,6 +44,15 @@ export function formatBytes(bytes) {
 }
 
 /**
+ * Só a hora (HH:MM, formato local do idioma atual).
+ * @param {number} timestamp
+ * @returns {string}
+ */
+export function formatTime(timestamp) {
+    return new Intl.DateTimeFormat(currentLocale(), { timeStyle: "short" }).format(timestamp);
+}
+
+/**
  * Data e hora no idioma atual.
  * @param {number} timestamp
  * @returns {string}

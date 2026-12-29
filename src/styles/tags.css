@@ -1,19 +1,23 @@
 /* Estilos da anotação de lances (barra "Quem fez o lance?" e seção Partida). Fase 2. */
 
-/* Barra de anotação do replay: acima da barra de controles (zoom fica em bottom: 124px, REPLAY em 24px). */
+/*
+ * Barra de anotação do replay: 8px acima do zoom (ou do REPLAY sem zoom), --tag-bottom; o topo fica logo abaixo
+ * dos botões do topo, --tag-top. Usa toda a altura entre os dois e rola por dentro quando não cabe.
+ */
 
 .tag-bar {
     position: absolute;
     left: 8px;
     right: 8px;
-    bottom: 216px;
+    bottom: var(--tag-bottom);
     z-index: 3;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    max-height: 50%;
+    max-height: calc(100% - var(--tag-bottom) - var(--tag-top));
     overflow-y: auto;
-    padding: 12px;
+    overscroll-behavior: contain;
+    padding: 10px;
     border: 1px solid var(--rf-border);
     border-radius: 12px;
     background: var(--rf-surface);
@@ -21,37 +25,109 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
+/* Digitando o nome, a barra fica na parte visível da tela (o teclado do iOS encolhe o visualViewport). */
+
+.tag-bar.is-typing {
+    position: fixed;
+    top: 8px;
+    bottom: auto;
+    left: 8px;
+    right: 8px;
+}
+
+/* Digitando o nome, só sobram título, Pular, o campo e Cancelar/OK: as linhas de chips somem para caber acima do teclado. */
+
+.tag-bar.is-typing .tag-bar-row {
+    display: none;
+}
+
+.tag-bar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 40px;
+}
+
 .tag-bar-title,
 .tag-bar-label {
-    font-size: 0.9rem;
+    font-size: 0.95rem;
     font-weight: 600;
     color: var(--rf-text);
 }
 
+.tag-bar-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* "Pular" é texto visível (não chip) no canto do cabeçalho, com alvo de toque de 40px. */
+
+.tag-bar-skip {
+    flex: none;
+    min-height: 40px;
+    padding: 0 8px;
+    border: none;
+    background: transparent;
+    color: var(--rf-yellow-text);
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.tag-bar-skip:focus-visible,
+.tag-chip:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+/* Cada linha de chips tem uma linha só e rola na horizontal (a borda direita esmaece para indicar que rola). */
+
 .tag-bar-row {
     display: flex;
-    gap: 8px;
+    flex-wrap: nowrap;
+    gap: 6px;
     overflow-x: auto;
-    padding-bottom: 2px;
-    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
 }
 
 .tag-bar-row::-webkit-scrollbar {
     display: none;
 }
 
+/* Linha de status acima da pergunta (ex.: "Replay salvo, 30 s"): uma linha, com reticências. */
+
+.tag-bar-status {
+    margin: 0;
+    overflow: hidden;
+    color: var(--rf-text-muted);
+    font-size: 12px;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .tag-chip {
-    flex: none;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 16px;
+    flex: 0 0 auto;
+    max-width: 70%;
+    min-height: 36px;
+    padding: 0 12px;
     border: 1px solid var(--rf-border);
     border-radius: 999px;
     background: var(--rf-surface-2);
     color: var(--rf-text);
     font: inherit;
-    font-size: 0.95rem;
+    font-size: 14px;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     cursor: pointer;
 }
@@ -63,25 +139,27 @@
     font-weight: 600;
 }
 
-.tag-chip-ghost {
-    background: transparent;
-    color: var(--rf-text-muted);
-}
-
-.tag-chip:focus-visible {
-    outline: 2px solid var(--rf-focus);
-    outline-offset: 2px;
-}
+/* "Outro nome": campo de 16px (evita o zoom do iOS) e, embaixo, Cancelar e OK. */
 
 .tag-bar-other {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    gap: 6px;
 }
 
 .tag-bar-other ui5-input {
-    flex: 1;
+    width: 100%;
+}
+
+.tag-bar-other-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.tag-bar-other-actions ui5-button {
+    flex: 1 1 0;
     min-width: 0;
+    min-height: 44px;
 }
 
 .player-block {
@@ -115,15 +193,15 @@
     min-height: 44px;
 }
 
-/* Cabeçalho fixo da barra: título e "Pular" sempre visíveis, fora da rolagem das linhas de chips. */
+/* Paisagem baixa: a barra ocupa a faixa entre o trilho de abas e a coluna de controles, na altura do palco. */
 
-.tag-bar-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.tag-bar-skip {
-    flex: none;
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {
+    .tag-bar,
+    .tag-bar.is-typing {
+        top: var(--tag-top);
+        bottom: 8px;
+        left: 8px;
+        right: calc(var(--controls-right) + var(--controls-width) + 8px);
+        max-height: none;
+    }
 }

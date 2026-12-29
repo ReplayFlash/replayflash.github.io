@@ -42,9 +42,11 @@ export function createDayReportDialog(ctx, options) {
     const shareButton = h("ui5-button", { design: "Transparent", icon: "share" }, [t("report.shareText")]);
     const csvButton = h("ui5-button", { design: "Transparent", icon: "download" }, [t("report.csv")]);
     const zipButton = h("ui5-button", { design: "Transparent", icon: "download" }, [t("report.zip")]);
+    const closeButton = h("ui5-button", { design: "Transparent" }, [t("replays.close")]);
     setVisible(shareButton, typeof navigator.share === "function");
-    const footer = h("div", { slot: "footer", class: "dialog-footer day-report-actions" }, [copyButton, shareButton, csvButton, zipButton]);
-    const dialog = h("ui5-dialog", { class: "day-report-dialog", "header-text": t("report.title") }, [reportText, footer]);
+    const actions = h("div", { class: "day-report-actions" }, [copyButton, shareButton, csvButton, zipButton]);
+    const footer = h("div", { slot: "footer", class: "dialog-footer" }, [closeButton]);
+    const dialog = h("ui5-dialog", { class: "day-report-dialog", "header-text": t("report.title") }, [reportText, actions, footer]);
 
     /**
      * Copia o texto; sem permissão ou sem clipboard, seleciona o texto para copiar na mão.
@@ -114,6 +116,7 @@ export function createDayReportDialog(ctx, options) {
     shareButton.addEventListener("click", shareText);
     csvButton.addEventListener("click", downloadCsv);
     zipButton.addEventListener("click", downloadZip);
+    closeButton.addEventListener("click", close);
     dialog.addEventListener("close", () => {
         if (!dialog.hasAttribute("open")) {
             report = null;

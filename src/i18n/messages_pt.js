@@ -203,6 +203,8 @@ export const MESSAGES = Object.freeze({
     "tag.bar.noAssist": "Sem assistência",
     "tag.bar.skip": "Pular",
     "tag.bar.otherName": "Outro nome",
+    "tag.bar.confirm": "OK",
+    "tag.bar.cancel": "Cancelar",
     "tag.saved": "Lance anotado: {0}",
     "tag.edit": "Anotar lance",
     "tag.player": "Jogador",

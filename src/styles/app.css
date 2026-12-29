@@ -83,7 +83,7 @@ html[data-theme] {
     --sapButton_Handle_Selected_BorderColor: var(--rf-on-yellow);
 }
 
-/* Azuis do Horizon sobrescritos pela paleta (gerado a partir de css_variables.css). */
+/* Azuis do Horizon sobrescritos pela paleta do app (tokens --rf-*), no tema escuro e no claro. */
 
 html[data-theme="dark"] {
     /* Campos: linha de hover e de informação em cinza/amarelo, sem o contorno azul */
@@ -453,6 +453,21 @@ html[data-theme="light"] {
     color-scheme: dark;
 }
 
+/* iOS dá zoom na página ao focar campo com fonte menor que 16px: todo campo de texto fica em 16px e não volta sozinho. */
+
+input,
+textarea,
+select {
+    font-size: 16px;
+}
+
+ui5-input,
+ui5-combobox,
+ui5-textarea,
+ui5-step-input {
+    --sapFontSize: 16px;
+}
+
 /* Sem o retângulo azul do toque (iOS/Android) em nada que é clicável */
 
 html,
@@ -624,7 +639,17 @@ ui5-button {
     height: 100%;
 }
 
+/* Medidas do palco: REPLAY, zoom e anotação ficam em posições relativas a estas variáveis (ver telas baixas no fim do arquivo). */
+
+/* Pilha de baixo para cima: REPLAY, zoom (80px de altura) e barra rápida 8px acima do zoom, ou do REPLAY sem zoom. */
+
 .camera-stage {
+    --replay-size: 96px;
+    --replay-bottom: 24px;
+    --zoom-bottom: 124px;
+    --zoom-height: 80px;
+    --tag-top: 60px;
+    --tag-bottom: calc(var(--replay-bottom) + var(--replay-size) + 8px);
     position: relative;
     flex: 1;
     min-height: 0;
@@ -637,9 +662,22 @@ ui5-button {
     touch-action: none;
 }
 
+/* Sem dimensão calculada (fitPreview em src/ui/preview-fit.js), a prévia ocupa o palco todo. */
+
+/* Grupo de REPLAY, foto e zoom: na retrato é transparente (os filhos seguem posicionados no palco). */
+
+.camera-controls {
+    display: contents;
+}
+
+.camera-stage.zoom-visible {
+    --tag-bottom: calc(var(--zoom-bottom) + var(--zoom-height) + 8px);
+}
+
 .camera-stage video {
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
     width: 100%;
     height: 100%;
     object-fit: contain;
@@ -682,6 +720,15 @@ ui5-button {
     font-weight: 600;
     letter-spacing: 0.04em;
     font-variant-numeric: tabular-nums;
+    min-width: 0;
+    max-width: calc(100% - 176px);
+}
+
+.badge-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .live-dot {
@@ -785,11 +832,11 @@ ui5-button {
 
 .replay-button {
     position: absolute;
-    bottom: 24px;
+    bottom: var(--replay-bottom);
     left: 50%;
     z-index: 2;
-    width: 96px;
-    height: 96px;
+    width: var(--replay-size);
+    height: var(--replay-size);
     padding: 0;
     border: none;
     border-radius: 50%;
@@ -876,12 +923,12 @@ ui5-button {
     animation: camera-flash 120ms ease-out forwards;
 }
 
-/* Botão de foto: à esquerda do REPLAY, centralizado com ele (bottom = 24 + (96 - 56) / 2) */
+/* Botão de foto: à esquerda do REPLAY, centralizado com ele (16 px de folga da borda do REPLAY) */
 
 .photo-button {
     position: absolute;
-    bottom: 44px;
-    right: calc(50% + 64px);
+    bottom: calc(var(--replay-bottom) + (var(--replay-size) - 56px) / 2);
+    right: calc(50% + var(--replay-size) / 2 + 16px);
     z-index: 2;
     display: flex;
     align-items: center;
@@ -954,7 +1001,7 @@ ui5-button {
 
 .zoom-control {
     position: absolute;
-    bottom: 124px;
+    bottom: var(--zoom-bottom);
     left: 50%;
     z-index: 2;
     display: flex;
@@ -1084,16 +1131,18 @@ ui5-button {
     transition: width 150ms ease;
 }
 
+/* Dois cards por linha a partir de 320 px (retrato); três em telas largas. */
+
 .replay-grid {
     display: grid;
-    grid-template-columns: 1fr;
-    gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
     margin-top: 16px;
 }
 
 @media (min-width: 481px) {
     .replay-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
     }
 }
 
@@ -1194,7 +1243,10 @@ ui5-button {
 
 .card-date {
     padding: 12px 14px 0;
+    overflow: hidden;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .card-kind {
@@ -1672,6 +1724,153 @@ ui5-button {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+}
+
+/* Telas baixas e estreitas (320 x 568, paisagem 568 x 320): medidas menores para caber sem sobrepor. */
+
+@media (max-height: 600px) and (max-width: 1000px) {
+    .camera-stage {
+        --replay-size: 80px;
+        --replay-bottom: 20px;
+        --zoom-bottom: 112px;
+    }
+
+    .zoom-slider {
+        width: 160px;
+    }
+}
+
+@media (max-width: 359px) {
+    .camera-toolbar {
+        gap: 6px;
+    }
+
+    .camera-tool {
+        width: 40px;
+        height: 40px;
+    }
+
+    .camera-badge {
+        padding: 5px 10px;
+        font-size: 0.75rem;
+    }
+}
+
+/*
+ * Paisagem baixa (568 x 320, 667 x 375, 932 x 430): sem cabeçalho, trilho de abas à esquerda e controles da câmera
+ * numa coluna à direita. Selo e botões do topo ficam em linha no canto superior esquerdo do palco.
+ */
+
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {
+    .app-shell {
+        flex-direction: row;
+    }
+
+    .app-header {
+        display: none;
+    }
+
+    .app-tabbar {
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+        width: calc(72px + env(safe-area-inset-left, 0px));
+        padding: 0 0 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+        border-top: none;
+        border-right: 1px solid var(--rf-border);
+    }
+
+    .app-tab {
+        flex: 1 1 0;
+        min-height: 0;
+        width: 100%;
+        gap: 2px;
+        font-size: 0.7rem;
+    }
+
+    .app-tab ui5-icon {
+        width: 20px;
+        height: 20px;
+    }
+
+    .app-tab[aria-current="page"]::before {
+        top: 20%;
+        right: auto;
+        bottom: 20%;
+        left: 0;
+        width: 3px;
+        height: auto;
+        border-radius: 0 3px 3px 0;
+    }
+
+    ui5-toast {
+        max-width: 46vw;
+    }
+
+    .camera-stage {
+        --controls-width: 120px;
+        --controls-right: calc(env(safe-area-inset-right, 0px) + 8px);
+        --toolbar-width: calc(3 * 40px + 2 * 6px);
+        --tag-top: 56px;
+    }
+
+    .camera-controls {
+        position: absolute;
+        top: 50%;
+        right: var(--controls-right);
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        width: var(--controls-width);
+        transform: translateY(-50%);
+    }
+
+    .camera-controls .zoom-control {
+        position: static;
+        left: auto;
+        bottom: auto;
+        transform: none;
+    }
+
+    .camera-controls .replay-button {
+        position: relative;
+        left: auto;
+        bottom: auto;
+        transform: none;
+    }
+
+    .camera-controls .replay-button:active:not(:disabled) {
+        transform: scale(0.94);
+    }
+
+    .camera-controls .photo-button {
+        position: static;
+        right: auto;
+        bottom: auto;
+    }
+
+    .camera-toolbar {
+        top: 8px;
+        left: 8px;
+        right: auto;
+        width: var(--toolbar-width);
+        gap: 6px;
+    }
+
+    .camera-toolbar .camera-tool {
+        width: 40px;
+        height: 40px;
+    }
+
+    .camera-badge {
+        top: 12px;
+        left: calc(16px + var(--toolbar-width));
+        max-width: calc(100% - 24px - var(--toolbar-width) - var(--controls-width) - var(--controls-right));
+        padding: 5px 10px;
+        font-size: 0.75rem;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

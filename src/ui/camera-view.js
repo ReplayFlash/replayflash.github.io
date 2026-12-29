@@ -24,6 +24,7 @@ import { isFullscreen, onFullscreenChange, toggleFullscreen } from "../core/full
 import { t } from "../i18n/i18n.js";
 import { emit, h, setVisible } from "./dom.js";
 import { createTagBar } from "./tag-bar.js";
+import { fitPreview } from "./preview-fit.js";
 import { createZoomControl } from "./zoom-control.js";
 import { attachZoomGestures, attachZoomKeys } from "./zoom-input.js";
 
@@ -38,7 +39,7 @@ import { attachZoomGestures, attachZoomKeys } from "./zoom-input.js";
  *   toolbar: HTMLElement, switchButton: HTMLElement, fullscreenButton: HTMLElement, stopButton: HTMLElement,
  *   startPanel: HTMLElement, errorStrip: HTMLElement, startButton: HTMLElement,
  *   replayButton: HTMLButtonElement, replayIcon: HTMLElement, replayLabel: HTMLElement, countdown: HTMLElement,
- *   photoButton: HTMLButtonElement
+ *   photoButton: HTMLButtonElement, controls: HTMLElement
  * }} CameraLayout
  */
 /**
@@ -82,7 +83,7 @@ function wantsTagBar(settings) {
  * @returns {{ badge: HTMLElement, badgeText: HTMLElement }}
  */
 function createBadge() {
-    const badgeText = h("span", {});
+    const badgeText = h("span", { class: "badge-text" });
     const badge = h("span", { class: "camera-badge" }, [h("span", { class: "live-dot" }), badgeText]);
     return { badge, badgeText };
 }
@@ -218,12 +219,13 @@ function createLayout() {
     const { replayButton, replayIcon, replayLabel, countdown } = createReplayButton();
     const { startPanel, errorStrip, startButton } = createStartPanel();
     const photoButton = createPhotoButton();
-    const stage = h("div", { class: "camera-stage" }, [video, badge, toolbar, startPanel, photoButton, replayButton]);
+    const controls = h("div", { class: "camera-controls" }, [replayButton, photoButton]);
+    const stage = h("div", { class: "camera-stage" }, [video, badge, toolbar, startPanel, controls]);
     stage.addEventListener("animationend", () => stage.classList.remove("flash", "photo-flash"));
     const root = h("section", { class: "view camera-view" }, [stage]);
     return {
         root, stage, video, badge, badgeText, toolbar, switchButton, fullscreenButton, stopButton,
-        startPanel, errorStrip, startButton, replayButton, replayIcon, replayLabel, countdown, photoButton
+        startPanel, errorStrip, startButton, replayButton, replayIcon, replayLabel, countdown, photoButton, controls
     };
 }
 
@@ -300,7 +302,7 @@ function usableZoomRange(controller) {
 export function createCameraView(ctx) {
     const layout = createLayout();
     const zoomControl = createZoomControl((value) => requestZoom(value));
-    layout.stage.append(zoomControl.element);
+    layout.controls.prepend(zoomControl.element);
     const tagBar = createTagBar(ctx);
     layout.stage.append(tagBar.element);
     const wakeLock = createWakeLock();
@@ -343,6 +345,13 @@ export function createCameraView(ctx) {
     /** Recuperação adiada até a página voltar a ficar visível. */
     /** @type {(() => void) | null} */
     let resumeRecovery = null;
+    /**
+     * Redimensiona a prévia ao palco e à track atual (o iOS não refaz o cover sozinho quando a track muda).
+     * @returns {void}
+     */
+    function fitPreviewNow() {
+        fitPreview(layout.stage, layout.video, ctx.getSettings().previewFit);
+    }
     const watchdog = createCameraWatchdog({
         video: layout.video,
         getTrack: () => watchedTrack,
@@ -389,7 +398,9 @@ export function createCameraView(ctx) {
      * @returns {void}
      */
     function renderZoom() {
-        zoomControl.show(state.running && usableZoomRange(zoom) !== null);
+            const showZoom = state.running && usableZoomRange(zoom) !== null;
+        zoomControl.show(showZoom);
+        layout.stage.classList.toggle("zoom-visible", showZoom);
         if (zoom) {
             zoomControl.update(zoom.range, zoom.getValue());
         }
@@ -930,10 +941,12 @@ export function createCameraView(ctx) {
             const thumbnail = frameThumbnail ?? (await createThumbnail(clip.blob));
             const summary = await saveReplay({ ...clip, thumbnail });
             void rememberPersistence();
-            ctx.showToast(savedMessage(settings, clip));
+            const message = savedMessage(settings, clip);
             emit(ctx.events, "replay-saved", summary);
-            if (wantsTagBar(ctx.getSettings())) {
-                tagBar.open(summary);
+            if (wantsTagBar(ctx.getSettings()) && routeActive) {
+                tagBar.open(summary, message);
+            } else {
+                ctx.showToast(message);
             }
         } catch {
             ctx.showToast(t("camera.saveError"));
@@ -962,7 +975,7 @@ export function createCameraView(ctx) {
     }
 
     /**
-     * Ao voltar de outra aba o Android recalcula mal o <video>: tocar de novo e reler o layout corrige.
+     * Ao voltar de outra aba o Android recalcula mal o <video>: tocar de novo, reaplicar o zoom e redimensionar a prévia.
      * @returns {void}
      */
     function refreshPreview() {
@@ -970,8 +983,8 @@ export function createCameraView(ctx) {
             return;
         }
         void layout.video.play().catch(() => undefined);
-        void layout.video.getBoundingClientRect();
         applyPreviewZoom(layout.video, zoom);
+        fitPreviewNow();
     }
 
     /**
@@ -1000,7 +1013,7 @@ export function createCameraView(ctx) {
     }
 
     /**
-     * O visualViewport mudou (ex.: o teclado fechou): com a câmera ativa na tela, reajusta a prévia.
+     * O visualViewport mudou (ex.: o teclado abriu ou fechou): redimensiona a prévia e, com a câmera na tela, relê o layout.
      * @returns {void}
      */
     function onViewportResize() {
@@ -1021,7 +1034,10 @@ export function createCameraView(ctx) {
 
     document.addEventListener("visibilitychange", onPageVisible);
     window.visualViewport?.addEventListener("resize", onViewportResize);
-    const stageResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => refreshPreview()) : null;
+    window.addEventListener("orientationchange", fitPreviewNow);
+    layout.video.addEventListener("loadedmetadata", fitPreviewNow);
+    layout.video.addEventListener("resize", fitPreviewNow);
+    const stageResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(fitPreviewNow) : null;
     stageResizeObserver?.observe(layout.stage);
 
     layout.startButton.addEventListener("click", onStartClick);
@@ -1045,6 +1061,7 @@ export function createCameraView(ctx) {
         const settings = /** @type {CustomEvent<Settings>} */ (event).detail;
         const changed = launchedWith !== null && hasLaunchChange(launchedWith, settings);
         applyPreviewFit(layout.stage, settings);
+        fitPreviewNow();
         applyPreviewAudio(layout.video, settings);
         setOrientationSensor(settings.autoRotate && (state.running || state.starting));
         if (state.starting || (state.running && changed)) {
@@ -1061,6 +1078,7 @@ export function createCameraView(ctx) {
             routeActive = true;
             render();
             reattachPreview();
+            fitPreviewNow();
             window.scrollTo(0, 0);
         },
         onHide() {

@@ -68,7 +68,7 @@
 }
 
 .day-report-text {
-    max-height: 50vh;
+    max-height: 40vh;
     margin: 0;
     overflow: auto;
     font-family: inherit;
@@ -76,8 +76,110 @@
     word-break: break-word;
 }
 
+.day-report-actions {
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 8px;
+    width: 100%;
+    margin-top: 12px;
+}
+
 .day-report-actions ui5-button {
+    flex: none;
+    width: 100%;
+}
+
+.day-report-dialog::part(content),
+.share-parts-dialog::part(content),
+.tag-editor::part(content) {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/*
+ * Rodapés: o do resumo tem só "Fechar" (as ações do resumo ficam no conteúdo, em coluna).
+ * Tag editor e compartilhamento usam linha que quebra (wrap), com botões que dividem a largura; nunca coluna.
+ */
+
+.dialog-footer {
+    flex: none;
+}
+
+.tag-editor .dialog-footer ui5-button,
+.share-parts-dialog .dialog-footer ui5-button {
     flex: 1 1 auto;
+}
+
+/* Cabeçalho do dia em telas estreitas: título e "Resumo" na mesma linha, contagem embaixo do título. */
+
+@media (max-width: 480px) {
+    .day-header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 2px 8px;
+    }
+
+    .day-title {
+        grid-column: 1;
+        grid-row: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .day-count {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    .day-header ui5-button {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        margin-left: 0;
+    }
+
+    .card-date,
+    .card-tag,
+    .card-meta {
+        padding-left: 10px;
+        padding-right: 10px;
+    }
+
+    .card-date {
+        padding-top: 8px;
+        font-size: 0.85rem;
+    }
+
+    .card-tag {
+        padding-top: 2px;
+        font-size: 0.85rem;
+    }
+
+    .card-meta {
+        padding-bottom: 10px;
+        font-size: 0.8rem;
+    }
+}
+
+/* Cabeçalho do player: título da data e, embaixo, a anotação atual (quando houver). */
+
+.player-heading {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.player-tag {
+    overflow: hidden;
+    color: var(--rf-yellow-text);
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .share-parts-body,

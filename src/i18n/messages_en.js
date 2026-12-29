@@ -203,6 +203,8 @@ export const MESSAGES = Object.freeze({
     "tag.bar.noAssist": "No assist",
     "tag.bar.skip": "Skip",
     "tag.bar.otherName": "Other name",
+    "tag.bar.confirm": "OK",
+    "tag.bar.cancel": "Cancel",
     "tag.saved": "Play tagged: {0}",
     "tag.edit": "Tag play",
     "tag.player": "Player",

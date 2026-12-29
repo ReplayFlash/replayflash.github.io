@@ -19,7 +19,7 @@ import {
     deleteReplay, deleteReplays, filterByKind, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays
 } from "../core/replay-store.js";
 import { t } from "../i18n/i18n.js";
-import { formatBytes, formatDateTime, formatDuration } from "./format.js";
+import { formatBytes, formatDateTime, formatDuration, formatTime } from "./format.js";
 import { h, setVisible } from "./dom.js";
 import { bindLongPress } from "./long-press.js";
 import { createHeader, playerAction, setBatchLabels } from "./replays-header.js";
@@ -121,6 +121,7 @@ function createEmptyState() {
  * Diálogo de reprodução: X no topo e ações grandes embaixo. Mostra vídeo ou foto.
  * @returns {{
  *   player: HTMLElement, playerVideo: HTMLVideoElement, playerImage: HTMLImageElement, playerTitle: HTMLElement,
+ *   playerTag: HTMLElement,
  *   closeButton: HTMLElement, shareButton: HTMLElement, tagButton: HTMLElement, downloadButton: HTMLElement,
  *   deleteButton: HTMLElement
  * }}
@@ -129,8 +130,12 @@ function createPlayer() {
     const playerVideo = /** @type {HTMLVideoElement} */ (h("video", { controls: true, playsinline: true, autoplay: true }));
     const playerImage = /** @type {HTMLImageElement} */ (h("img", { class: "player-image", alt: "" }));
     const playerTitle = h("span", { class: "player-title" });
+    const playerTag = h("span", { class: "player-tag" });
     const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", class: "player-close", tooltip: t("replays.close") });
-    const header = h("div", { slot: "header", class: "player-header" }, [playerTitle, closeButton]);
+    const header = h("div", { slot: "header", class: "player-header" }, [
+        h("div", { class: "player-heading" }, [playerTitle, playerTag]),
+        closeButton
+    ]);
     const shareButton = playerAction("share", "replays.share");
     const tagButton = playerAction("tag", "tag.edit");
     const downloadButton = playerAction("download", "replays.download");
@@ -141,7 +146,7 @@ function createPlayer() {
         h("div", { class: "replay-player" }, [playerVideo, playerImage]),
         actions
     ]);
-    return { player, playerVideo, playerImage, playerTitle, closeButton, shareButton, tagButton, downloadButton, deleteButton };
+    return { player, playerVideo, playerImage, playerTitle, playerTag, closeButton, shareButton, tagButton, downloadButton, deleteButton };
 }
 
 /**
@@ -209,7 +214,7 @@ export function createReplaysView(ctx) {
     const grid = h("div", { class: "day-list" });
     const { empty, emptyTitle, emptyAction } = createEmptyState();
     const {
-        player, playerVideo, playerImage, playerTitle, closeButton, shareButton, tagButton, downloadButton, deleteButton
+        player, playerVideo, playerImage, playerTitle, playerTag, closeButton, shareButton, tagButton, downloadButton, deleteButton
     } = createPlayer();
     const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
     const deleteAllDialog = createConfirmDialog(t("replays.deleteAll.title"), "");
@@ -484,7 +489,7 @@ export function createReplaysView(ctx) {
         applyCardTag(tagLine, replay);
         const card = h("button", { class: "replay-card", type: "button" }, [
             createCardMedia(replay),
-            h("span", { class: "card-date" }, [formatDateTime(replay.createdAt)]),
+            h("span", { class: "card-date" }, [formatTime(replay.createdAt)]),
             tagLine,
             h("span", { class: "card-meta" }, [formatBytes(replay.size)])
         ]);
@@ -672,6 +677,7 @@ export function createReplaysView(ctx) {
             playerUrl = URL.createObjectURL(blob);
             showMedia(replay, playerUrl);
             playerTitle.textContent = formatDateTime(replay.createdAt);
+            applyCardTag(playerTag, replay);
             setVisible(shareButton, canShareFile(toFile(replay, blob)));
             player.toggleAttribute("stretch", narrowScreen.matches);
             player.setAttribute("open", "");
@@ -713,6 +719,7 @@ export function createReplaysView(ctx) {
         currentReplays = currentReplays.map((replay) => (replay.id === summary.id ? summary : replay));
         if (selected?.id === summary.id) {
             selected = summary;
+            applyCardTag(playerTag, summary);
         }
         const tagLine = grid.querySelector(`.replay-card[data-id="${summary.id}"] .card-tag`);
         if (tagLine instanceof HTMLElement) {
