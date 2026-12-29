@@ -1605,6 +1605,39 @@ ui5-button {
     padding: 8px;
 }
 
+/* Importar/exportar jogadores: botões quebram em telas de 320px; rodapé do diálogo fica em uma linha */
+
+.player-io-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.players-io-dialog {
+    width: min(92vw, 420px);
+    max-width: 92vw;
+}
+
+.players-io-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.players-io-body ui5-textarea {
+    width: 100%;
+}
+
+.players-io-footer {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px;
+}
+
 .confirm-text {
     margin: 0;
 }

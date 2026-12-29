@@ -1,7 +1,8 @@
 // @ts-check
 import {
-    DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, MAX_PLAYERS, PLAYER_NAME_MAX, SETTINGS_STORAGE_KEY, SPORTS
+    DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, MAX_PLAYERS, SETTINGS_STORAGE_KEY, SPORTS
 } from "../config/constants.js";
+import { cleanName } from "./player-list.js";
 
 /**
  * @typedef {"480p" | "720p" | "1080p" | "2160p"} Resolution
@@ -113,7 +114,7 @@ function normalizePlayer(value) {
     if (typeof source.name !== "string") {
         return null;
     }
-    const name = source.name.trim().slice(0, PLAYER_NAME_MAX).trim();
+    const name = cleanName(source.name);
     if (name.length === 0) {
         return null;
     }

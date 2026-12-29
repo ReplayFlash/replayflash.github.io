@@ -13,7 +13,7 @@ import { asUiInput, emit, h, setVisible } from "./dom.js";
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ element: HTMLElement, open(summary: ReplaySummary, message?: string): void, close(): void }} TagBar */
 /**
- * Estado da barra: replay em anotação (null quando fechada) e a ação escolhida.
+ * Estado da barra: replay em anotação (null quando fechada) e o tipo de lance escolhido no primeiro passo.
  * @typedef {{ summary: ReplaySummary | null, action: string, saving: boolean }} TagBarState
  */
 
@@ -21,20 +21,27 @@ const VIEWPORT_MARGIN_PX = 8;
 const BLUR_RESUME_MS = 300;
 
 /**
- * Chip de escolha (alvo de toque de 36px). Com `selected`, vira o chip de seleção de ação.
+ * Chip de escolha (alvo de toque de 36px).
  * @param {string} label
  * @param {() => void} onClick
- * @param {boolean} [selected]
  * @returns {HTMLButtonElement}
  */
-function createChip(label, onClick, selected) {
-    const chip = /** @type {HTMLButtonElement} */ (h("button", {
-        type: "button",
-        class: "tag-chip",
-        "aria-pressed": selected === undefined ? undefined : String(selected)
-    }, [label]));
+function createChip(label, onClick) {
+    const chip = /** @type {HTMLButtonElement} */ (h("button", { type: "button", class: "tag-chip" }, [label]));
     chip.addEventListener("click", onClick);
     return chip;
+}
+
+/**
+ * Botão de texto do rodapé (mesmo estilo do "Pular"): alvo de toque de 40px.
+ * @param {string} label
+ * @param {() => void} onClick
+ * @returns {HTMLButtonElement}
+ */
+function createTextButton(label, onClick) {
+    const button = /** @type {HTMLButtonElement} */ (h("button", { type: "button", class: "tag-bar-text" }, [label]));
+    button.addEventListener("click", onClick);
+    return button;
 }
 
 /**
@@ -48,8 +55,39 @@ function needsAssist(sport, others) {
 }
 
 /**
- * Barra de anotação sobreposta ao palco: ação, jogador e (em futebol/basquete) assistência.
- * Não foca nenhum campo sozinha, para não abrir o teclado no celular; só o "Outro nome" foca, a pedido do toque.
+ * Título do passo: primeiro o tipo de lance; depois "Quem fez?", com gol ou cesta quando a ação for essa.
+ * @param {"action" | "player"} step
+ * @param {string} action
+ * @returns {string}
+ */
+function stepTitle(step, action) {
+    if (step === "action") {
+        return t("tag.bar.title.action");
+    }
+    if (action === "goal") {
+        return t("tag.bar.title.goal");
+    }
+    if (action === "basket") {
+        return t("tag.bar.title.basket");
+    }
+    return t("tag.bar.title.who");
+}
+
+/**
+ * Texto do aviso de salvo: "Gol — João", ou só "Gol" quando não há jogador.
+ * @param {string} action
+ * @param {string} player
+ * @returns {string}
+ */
+function savedLabel(action, player) {
+    const label = actionLabel(action);
+    return player === "" ? label : `${label} — ${player}`;
+}
+
+/**
+ * Barra de anotação sobreposta ao palco. Passos: tipo de lance, quem fez (jogador ou sem jogador) e,
+ * em futebol/basquete com outros jogadores, assistência. Não foca nenhum campo sozinha, para não abrir o
+ * teclado no celular; só o "Outro nome" foca, a pedido do toque.
  * @param {AppContext} ctx
  * @returns {TagBar}
  */
@@ -62,20 +100,22 @@ export function createTagBar(ctx) {
     let blurTimer;
 
     const status = h("p", { class: "tag-bar-status is-hidden", role: "status" });
-    const title = h("span", { class: "tag-bar-title" }, [t("tag.bar.title")]);
+    const title = h("span", { class: "tag-bar-title" });
     const skip = h("button", { type: "button", class: "tag-bar-skip" }, [t("tag.bar.skip")]);
     skip.addEventListener("click", close);
     const actionRow = h("div", { class: "tag-bar-row", role: "group", "aria-label": t("tag.action") });
     const whoLabel = h("span", { class: "tag-bar-label" });
     const whoRow = h("div", { class: "tag-bar-row", role: "group" });
+    const hint = h("p", { class: "tag-bar-hint is-hidden" }, [t("tag.bar.noPlayers")]);
+    const footer = h("div", { class: "tag-bar-footer is-hidden" });
     const otherInput = h("ui5-input", { placeholder: t("tag.bar.otherName"), maxlength: PLAYER_NAME_MAX, "accessible-name": t("tag.bar.otherName") });
     const otherCancel = h("ui5-button", { design: "Transparent", class: "tag-bar-cancel" }, [t("tag.bar.cancel")]);
     const otherConfirm = h("ui5-button", { design: "Emphasized", class: "tag-bar-confirm" }, [t("tag.bar.confirm")]);
     const otherActions = h("div", { class: "tag-bar-other-actions" }, [otherCancel, otherConfirm]);
     const otherForm = h("div", { class: "tag-bar-other is-hidden" }, [otherInput, otherActions]);
     const head = h("div", { class: "tag-bar-head" }, [title, skip]);
-    const element = h("section", { class: "tag-bar is-hidden", "aria-label": t("tag.bar.title") }, [
-        status, head, actionRow, whoLabel, whoRow, otherForm
+    const element = h("section", { class: "tag-bar is-hidden" }, [
+        status, head, actionRow, whoLabel, whoRow, hint, otherForm, footer
     ]);
 
     /**
@@ -137,16 +177,14 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Chips das ações do esporte; a ação escolhida fica marcada.
+     * Título visível e rótulo acessível da seção, conforme o passo.
+     * @param {"action" | "player"} step
      * @returns {void}
      */
-    function renderActions() {
-        const actions = SPORT_ACTIONS[ctx.getSettings().sport];
-        actionRow.replaceChildren(...actions.map((action) => createChip(actionLabel(action), () => {
-            state.action = action;
-            renderActions();
-            restartTimer();
-        }, action === state.action)));
+    function setStep(step) {
+        const text = stepTitle(step, state.action);
+        title.textContent = text;
+        element.setAttribute("aria-label", text);
     }
 
     /**
@@ -205,15 +243,73 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Passo "quem fez": jogadores ativos e "Outro nome". O "Pular" fica fixo no cabeçalho.
+     * Rodapé da barra: "‹ Voltar" à esquerda e a opção final (Sem jogador / Sem assistência) à direita.
+     * Sem botões, o rodapé some.
+     * @param {{ label: string, onClick: () => void } | null} back
+     * @param {{ label: string, onClick: () => void } | null} end
+     * @returns {void}
+     */
+    function setFooter(back, end) {
+        /** @type {HTMLButtonElement[]} */
+        const buttons = [];
+        if (back !== null) {
+            buttons.push(createTextButton(`\u2039 ${back.label}`, back.onClick));
+        }
+        if (end !== null) {
+            buttons.push(createTextButton(end.label, end.onClick));
+        }
+        footer.replaceChildren(...buttons);
+        setVisible(footer, buttons.length > 0);
+    }
+
+    /**
+     * Primeiro passo: chips dos tipos de lance do esporte. Tocar numa ação avança na hora.
+     * @returns {void}
+     */
+    function showActionStep() {
+        hideOtherForm();
+        setFooter(null, null);
+        setVisible(status, status.textContent !== "");
+        setStep("action");
+        const actions = SPORT_ACTIONS[ctx.getSettings().sport];
+        actionRow.replaceChildren(...actions.map((action) => createChip(actionLabel(action), () => chooseAction(action))));
+        setVisible(actionRow, true);
+        setVisible(whoLabel, false);
+        setVisible(whoRow, false);
+        setVisible(hint, false);
+    }
+
+    /**
+     * Escolheu o tipo de lance: vai para "Quem fez?".
+     * @param {string} action
+     * @returns {void}
+     */
+    function chooseAction(action) {
+        state.action = action;
+        showPlayerStep();
+        restartTimer();
+    }
+
+    /**
+     * Segundo passo: "Voltar", "Outro nome", jogadores ativos e "Sem jogador". Sem jogadores cadastrados, mostra a dica.
      * @returns {void}
      */
     function showPlayerStep() {
-        setVisible(whoLabel, false);
         hideOtherForm();
+        setVisible(status, false);
+        setStep("player");
+        setVisible(actionRow, false);
+        setVisible(whoLabel, false);
+        setVisible(whoRow, true);
+        const players = activePlayers(ctx.getSettings());
         const other = createChip(t("tag.bar.otherName"), showOtherForm);
-        const players = activePlayers(ctx.getSettings()).map((name) => createChip(name, () => choosePlayer(name)));
-        whoRow.replaceChildren(other, ...players);
+        const named = players.map((name) => createChip(name, () => choosePlayer(name)));
+        whoRow.replaceChildren(...named, other);
+        setVisible(hint, players.length === 0);
+        setFooter(
+            { label: t("tag.bar.back"), onClick: showActionStep },
+            { label: t("tag.bar.noPlayer"), onClick: () => void save("", "") }
+        );
     }
 
     /**
@@ -227,18 +323,23 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Passo "Assistência?": outros jogadores ativos e "Sem assistência".
+     * Terceiro passo: "Voltar" (ao jogador), outros jogadores ativos e "Sem assistência".
      * @param {string} player
      * @param {string[]} others
      * @returns {void}
      */
     function showAssistStep(player, others) {
+        setVisible(status, false);
         whoLabel.textContent = t("tag.bar.assist");
         setVisible(whoLabel, true);
+        setVisible(hint, false);
         hideOtherForm();
         const assists = others.map((name) => createChip(name, () => void save(player, name)));
-        assists.push(createChip(t("tag.bar.noAssist"), () => void save(player, "")));
         whoRow.replaceChildren(...assists);
+        setFooter(
+            { label: t("tag.bar.back"), onClick: showPlayerStep },
+            { label: t("tag.bar.noAssist"), onClick: () => void save(player, "") }
+        );
     }
 
     /**
@@ -283,7 +384,7 @@ export function createTagBar(ctx) {
 
     /**
      * Grava a anotação no replay e fecha a barra. Erro: avisa e mantém a barra aberta para tentar de novo.
-     * @param {string} player
+     * @param {string} player vazio quando o lance não tem jogador
      * @param {string} assist
      * @returns {Promise<void>}
      */
@@ -293,23 +394,26 @@ export function createTagBar(ctx) {
             return;
         }
         state.saving = true;
+        const action = state.action;
         try {
-            const updated = await updateReplayTag(summary.id, { action: state.action, player, assist, note: "" });
+            const updated = await updateReplayTag(summary.id, { action, player, assist, note: "" });
             emit(ctx.events, "replay-updated", updated);
-            ctx.showToast(t("tag.saved", `${actionLabel(state.action)} — ${player}`));
+            ctx.showToast(t("tag.saved", savedLabel(action, player)));
             if (state.summary === summary) {
                 close();
             }
         } catch {
             ctx.showToast(t("tag.saveError"));
-            restartTimer();
+            if (state.summary !== null) {
+                restartTimer();
+            }
         } finally {
             state.saving = false;
         }
     }
 
     /**
-     * Abre a barra para um replay; se já havia outro aberto, ele é substituído.
+     * Abre a barra para um replay (começa no tipo de lance); se já havia outro aberto, ele é substituído.
      * @param {ReplaySummary} summary
      * @param {string} [message] texto de status no topo da barra (ex.: confirmação do salvamento)
      * @returns {void}
@@ -317,11 +421,9 @@ export function createTagBar(ctx) {
     function open(summary, message = "") {
         state.summary = summary;
         setStatus(message);
-        state.saving = false;
-        state.action = SPORT_ACTIONS[ctx.getSettings().sport][0];
+        state.action = "";
         asUiInput(otherInput).value = "";
-        renderActions();
-        showPlayerStep();
+        showActionStep();
         setVisible(element, true);
         restartTimer();
     }

@@ -2,18 +2,24 @@
 
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/CheckBox.js";
+import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents/dist/Input.js";
 import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/StepInput.js";
 import "@ui5/webcomponents/dist/Switch.js";
+import "@ui5/webcomponents/dist/TextArea.js";
 import "@ui5/webcomponents-icons/dist/add.js";
 import "@ui5/webcomponents-icons/dist/decline.js";
+import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/lab.js";
+import "@ui5/webcomponents-icons/dist/upload.js";
 import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_PLAYERS, PLAYER_NAME_MAX, PROBE_TIMEOUT_MS, RESOLUTIONS, SPORTS } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
 import { listMediaDevices } from "../core/camera.js";
+import { formatPlayerList, mergePlayers, parsePlayerNames } from "../core/player-list.js";
 import { maxBeforeSeconds } from "../core/settings.js";
+import { canShareFile, downloadBlob, shareFile } from "../core/share.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
 
@@ -26,6 +32,8 @@ import { asUiInput, h, setVisible } from "./dom.js";
 const DEVICE_PREFIX = "device:";
 const FACING_PREFIX = "facing:";
 const PROBE_MAX_LINES = 20;
+const PLAYERS_FILE_NAME = "jogadores.txt";
+const PLAYERS_FILE_TYPE = "text/plain;charset=utf-8";
 
 /**
  * @param {string} labelText
@@ -403,9 +411,102 @@ function renderPlayerList(list, ctx) {
 }
 
 /**
- * Controles da seção Partida: esporte, campo para novo jogador (Enter também adiciona) e lista.
+ * Compartilha o arquivo de jogadores (Web Share com arquivo); sem suporte, baixa.
+ * O compartilhamento é chamado direto no clique, sem await antes (gesto do usuário).
  * @param {AppContext} ctx
- * @returns {{ sportSelect: HTMLElement, playerInput: HTMLElement, addButton: HTMLElement, playerList: HTMLElement }}
+ * @returns {void}
+ */
+function exportPlayers(ctx) {
+    const text = formatPlayerList(ctx.getSettings().players);
+    const file = new File([text], PLAYERS_FILE_NAME, { type: PLAYERS_FILE_TYPE });
+    if (canShareFile(file)) {
+        shareFile(file).catch(() => ctx.showToast(t("replays.shareError")));
+        return;
+    }
+    downloadBlob(file, PLAYERS_FILE_NAME);
+}
+
+/**
+ * Mescla a lista colada ou lida de um .txt aos jogadores atuais e avisa o resultado.
+ * @param {AppContext} ctx
+ * @param {string} text
+ * @returns {void}
+ */
+function importPlayerText(ctx, text) {
+    const result = mergePlayers(ctx.getSettings().players, parsePlayerNames(text));
+    ctx.updateSettings({ players: result.players });
+    ctx.showToast(result.added === 0
+        ? t("settings.players.importNone")
+        : t("settings.players.imported", result.added, result.skipped));
+}
+
+/**
+ * Diálogo de importação: textarea (colar ou abrir .txt), Cancelar e Importar.
+ * @param {AppContext} ctx
+ * @returns {{ element: HTMLElement, open: () => void }}
+ */
+function createPlayerImportDialog(ctx) {
+    const placeholder = t("settings.players.importPlaceholder");
+    const textarea = h("ui5-textarea", { rows: 8, placeholder, "accessible-name": placeholder });
+    const fileInput = /** @type {HTMLInputElement} */ (h("input", { type: "file", accept: ".txt,text/plain", hidden: true }));
+    const openFileButton = h("ui5-button", { design: "Transparent", icon: "upload" }, [t("settings.players.openFile")]);
+    const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
+    const importButton = h("ui5-button", { design: "Emphasized" }, [t("settings.players.import")]);
+    const body = h("div", { class: "players-io-body" }, [textarea, openFileButton, fileInput]);
+    const footer = h("div", { slot: "footer", class: "players-io-footer" }, [cancelButton, importButton]);
+    const dialog = h("ui5-dialog", { class: "players-io-dialog", "header-text": t("settings.players.importTitle") }, [body, footer]);
+
+    /**
+     * @returns {void}
+     */
+    function close() {
+        dialog.removeAttribute("open");
+    }
+
+    /**
+     * Lê o .txt escolhido e coloca o texto no campo; libera o input para escolher o mesmo arquivo de novo.
+     * @returns {Promise<void>}
+     */
+    async function loadFile() {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (file === undefined) {
+            return;
+        }
+        try {
+            asUiInput(textarea).value = await file.text();
+        } catch {
+            ctx.showToast(t("settings.players.fileError"));
+        }
+    }
+
+    /**
+     * @returns {void}
+     */
+    function open() {
+        asUiInput(textarea).value = "";
+        dialog.setAttribute("open", "");
+    }
+
+    /**
+     * @returns {void}
+     */
+    function importFromDialog() {
+        importPlayerText(ctx, String(asUiInput(textarea).value));
+        close();
+    }
+
+    openFileButton.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => void loadFile());
+    cancelButton.addEventListener("click", close);
+    importButton.addEventListener("click", importFromDialog);
+    return { element: dialog, open };
+}
+
+/**
+ * Controles da seção Partida: esporte, campo para novo jogador (Enter também adiciona), lista e importar/exportar.
+ * @param {AppContext} ctx
+ * @returns {{ sportSelect: HTMLElement, playerInput: HTMLElement, addButton: HTMLElement, playerList: HTMLElement, importButton: HTMLElement, exportButton: HTMLElement }}
  */
 function createMatchControls(ctx) {
     const playerInput = h("ui5-input", {
@@ -420,11 +521,16 @@ function createMatchControls(ctx) {
         }
     });
     addButton.addEventListener("click", () => addPlayer(ctx, playerInput));
+    const importButton = h("ui5-button", { design: "Transparent", icon: "upload" }, [t("settings.players.import")]);
+    const exportButton = h("ui5-button", { design: "Transparent", icon: "download" }, [t("settings.players.export")]);
+    exportButton.addEventListener("click", () => exportPlayers(ctx));
     return {
         sportSelect: createSportSelect(ctx),
         playerInput,
         addButton,
-        playerList: h("div", { class: "player-list" })
+        playerList: h("div", { class: "player-list" }),
+        importButton,
+        exportButton
     };
 }
 
@@ -437,6 +543,8 @@ export function createSettingsView(ctx) {
     const capture = createCaptureControls(ctx);
     const triggers = createTriggerControls(ctx);
     const match = createMatchControls(ctx);
+    const importDialog = createPlayerImportDialog(ctx);
+    match.importButton.addEventListener("click", importDialog.open);
     const deviceHelp = h("p", { class: "card-note" }, [t("settings.devices.help")]);
     const resolutionHelp = h("p", { class: "card-note" }, [
         `${t("settings.resolution.help")} ${t("settings.resolution.beforeLimit", maxBeforeSeconds("2160p"))}`
@@ -493,6 +601,7 @@ export function createSettingsView(ctx) {
         renderTriggers(settings.triggerTokens);
         match.sportSelect.setAttribute("value", settings.sport);
         match.addButton.toggleAttribute("disabled", settings.players.length >= MAX_PLAYERS);
+        match.exportButton.toggleAttribute("disabled", settings.players.length === 0);
         renderPlayerList(match.playerList, ctx);
     }
 
@@ -619,6 +728,7 @@ export function createSettingsView(ctx) {
             h("span", { class: "setting-label" }, [t("settings.players")]),
             h("div", { class: "player-add" }, [match.playerInput, match.addButton]),
             match.playerList,
+            h("div", { class: "player-io-row" }, [match.importButton, match.exportButton]),
             h("p", { class: "card-note" }, [t("settings.players.help")])
         ])
     ]);
@@ -642,7 +752,7 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.engine"), [engineSelect]),
         engineHelp
     ]);
-    const root = h("section", { class: "view settings-view" }, [captureCard, matchCard, triggerCard, appearanceCard, advancedCard]);
+    const root = h("section", { class: "view settings-view" }, [captureCard, matchCard, triggerCard, appearanceCard, advancedCard, importDialog.element]);
 
     setVisible(deviceHelp, false);
     syncControls();
