@@ -1,7 +1,7 @@
 // @ts-check
 
 import "@ui5/webcomponents/dist/Button.js";
-import "@ui5/webcomponents/dist/Checkbox.js";
+import "@ui5/webcomponents/dist/CheckBox.js";
 import "@ui5/webcomponents/dist/Input.js";
 import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
