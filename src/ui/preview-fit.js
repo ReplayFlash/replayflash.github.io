@@ -22,7 +22,8 @@ const STUCK_COOLDOWN_MS = 10000;
  *   refit: () => void,
  *   cancel: () => void,
  *   startWatch: () => void,
- *   stopWatch: () => void
+ *   stopWatch: () => void,
+ *   setVideo: (video: HTMLVideoElement) => void
  * }} PreviewFitter
  */
 
@@ -297,5 +298,19 @@ export function createPreviewFitter({ stage, video, getFit, onStuck }) {
         stopWatch();
     }
 
-    return { fit, refit, cancel, startWatch, stopWatch };
+    /**
+     * Passa a medir e dimensionar outro <video> (a prévia foi trocada). Cancela no antigo e retoma no novo se estava vigiando.
+     * @param {HTMLVideoElement} next
+     * @returns {void}
+     */
+    function setVideo(next) {
+        const wasWatching = watching;
+        cancel();
+        video = next;
+        if (wasWatching) {
+            startWatch();
+        }
+    }
+
+    return { fit, refit, cancel, startWatch, stopWatch, setVideo };
 }

@@ -54,6 +54,7 @@ const VIBRATION_MS = 80;
 const ZOOM_ERROR_INTERVAL_MS = 3000;
 const MAX_RECOVERIES = 3;
 const RECOVERY_WINDOW_MS = 120000;
+const RENEW_COALESCE_MS = 500;
 /** @type {(keyof Settings)[]} */
 const LAUNCH_FIELDS = [
     "beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "videoDeviceId", "audioDeviceId", "engine", "audioEnabled"
@@ -208,12 +209,21 @@ function createStartPanel() {
 }
 
 /**
+ * Cria o <video> da prévia com autoplay e playsinline; começa mudo (applyPreviewAudio liga o som, se configurado).
+ * @returns {HTMLVideoElement}
+ */
+function createPreviewVideo() {
+    const video = /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, playsinline: true }));
+    video.muted = true;
+    return video;
+}
+
+/**
  * Monta os elementos da tela da câmera; a lógica fica em createCameraView.
  * @returns {CameraLayout}
  */
 function createLayout() {
-    const video = /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, playsinline: true }));
-    video.muted = true;
+    const video = createPreviewVideo();
     const { badge, badgeText } = createBadge();
     const { toolbar, switchButton, fullscreenButton, stopButton } = createToolbar();
     const { replayButton, replayIcon, replayLabel, countdown } = createReplayButton();
@@ -332,6 +342,8 @@ export function createCameraView(ctx) {
     let lastBusy = null;
     let statusTimer = 0;
     let restartTimer = 0;
+    let renewTimer = 0;
+    let lastRenewAt = -Infinity;
     let persistRequested = false;
     /** @type {string | null} */
     let warnedResolutionKey = null;
@@ -349,10 +361,10 @@ export function createCameraView(ctx) {
         stage: layout.stage,
         video: layout.video,
         getFit: () => ctx.getSettings().previewFit,
-        onStuck: () => reattachPreview()
+        onStuck: () => renewPreviewVideo()
     });
     const watchdog = createCameraWatchdog({
-        video: layout.video,
+        getVideo: () => layout.video,
         getTrack: () => watchedTrack,
         onStall: () => requestRecovery(),
         isBusy: () => state.capturing || !routeActive
@@ -1001,19 +1013,69 @@ export function createCameraView(ctx) {
     }
 
     /**
-     * Reatribui o stream à prévia (o iOS recalcula o tamanho assim), reaplica play e zoom e confere se travou.
-     * O check vai num timeout para rodar depois dos listeners de visibilidade do watchdog.
+     * Liga à prévia os listeners que dependem do tamanho do quadro.
+     * @param {HTMLVideoElement} video
      * @returns {void}
      */
-    function reattachPreview() {
-        if (!state.running) {
+    function watchPreviewVideo(video) {
+        video.addEventListener("loadedmetadata", fitIfActive);
+        video.addEventListener("resize", fitIfActive);
+    }
+
+    /**
+     * Remove de um <video> antigo os listeners ligados por watchPreviewVideo.
+     * @param {HTMLVideoElement} video
+     * @returns {void}
+     */
+    function unwatchPreviewVideo(video) {
+        video.removeEventListener("loadedmetadata", fitIfActive);
+        video.removeEventListener("resize", fitIfActive);
+    }
+
+    /**
+     * Troca o <video> da prévia por um novo com o mesmo stream: o WebKit deixa a camada de vídeo no tamanho antigo,
+     * e só um elemento novo é recalculado. Não mexe na câmera nem no buffer. Sem câmera ligada, não faz nada.
+     * Chamadas dentro de RENEW_COALESCE_MS viram uma só; a última fica agendada para o fim da janela.
+     * @returns {void}
+     */
+    function renewPreviewVideo() {
+        if (!state.running || stream === null) {
             return;
         }
-        if (stream) {
-            layout.video.srcObject = stream;
+        const wait = RENEW_COALESCE_MS - (performance.now() - lastRenewAt);
+        if (wait > 0) {
+            renewTimer ||= window.setTimeout(() => {
+                renewTimer = 0;
+                renewPreviewVideo();
+            }, wait);
+            return;
         }
-        refreshPreview();
-        window.setTimeout(watchdog.check, 0);
+        window.clearTimeout(renewTimer);
+        renewTimer = 0;
+        lastRenewAt = performance.now();
+        swapPreviewVideo(stream);
+    }
+
+    /**
+     * Monta o <video> novo no lugar do atual, com o stream ativo, e transfere listeners, zoom, fit e watchdog.
+     * @param {MediaStream} activeStream
+     * @returns {void}
+     */
+    function swapPreviewVideo(activeStream) {
+        const oldVideo = layout.video;
+        const newVideo = createPreviewVideo();
+        applyPreviewAudio(newVideo, ctx.getSettings());
+        unwatchPreviewVideo(oldVideo);
+        watchPreviewVideo(newVideo);
+        newVideo.srcObject = activeStream;
+        oldVideo.replaceWith(newVideo);
+        oldVideo.srcObject = null;
+        layout.video = newVideo;
+        previewFitter.setVideo(newVideo);
+        watchdog.rebind();
+        void newVideo.play().catch(() => undefined);
+        applyPreviewZoom(newVideo, zoom);
+        previewFitter.refit();
     }
 
     /**
@@ -1036,12 +1098,12 @@ export function createCameraView(ctx) {
     }
 
     /**
-     * Página voltou a ficar visível com a câmera na tela: reatacha a prévia.
+     * Página voltou a ficar visível com a câmera na tela: renova a prévia.
      * @returns {void}
      */
     function onPageVisible() {
         if (document.visibilityState === "visible" && routeActive) {
-            reattachPreview();
+            renewPreviewVideo();
         }
     }
 
@@ -1081,8 +1143,7 @@ export function createCameraView(ctx) {
     document.addEventListener("visibilitychange", onPreviewVisibility);
     window.visualViewport?.addEventListener("resize", onViewportResize);
     window.addEventListener("orientationchange", refitIfActive);
-    layout.video.addEventListener("loadedmetadata", fitIfActive);
-    layout.video.addEventListener("resize", fitIfActive);
+    watchPreviewVideo(layout.video);
     const stageResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(fitIfActive) : null;
     stageResizeObserver?.observe(layout.stage);
 
@@ -1097,6 +1158,9 @@ export function createCameraView(ctx) {
     onFullscreenChange(() => {
         render();
         previewFitter.refit();
+        if (routeActive && !isFullscreen(layout.stage)) {
+            renewPreviewVideo();
+        }
     });
     const zoomSource = {
         getRange: () => usableZoomRange(zoom),
@@ -1115,6 +1179,8 @@ export function createCameraView(ctx) {
         setOrientationSensor(settings.autoRotate && (state.running || state.starting));
         if (state.starting || (state.running && changed)) {
             scheduleRestart();
+        } else if (routeActive) {
+            renewPreviewVideo();
         }
     });
     applyPreviewFit(layout.stage, ctx.getSettings());
@@ -1126,7 +1192,7 @@ export function createCameraView(ctx) {
         onShow() {
             routeActive = true;
             render();
-            reattachPreview();
+            renewPreviewVideo();
             previewFitter.refit();
             syncPreviewWatch();
             window.scrollTo(0, 0);
