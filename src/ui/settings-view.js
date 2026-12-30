@@ -15,6 +15,7 @@ import { asUiInput, h, setVisible } from "./dom.js";
 import { createBackupSection } from "./backup-section.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
 import { createMetricsEditorDialog, metricsCountText } from "./metrics-editor-dialog.js";
+import { createPublishSection } from "./publish-section.js";
 import { createTeamEditorDialog, patchTeam } from "./team-editor-dialog.js";
 import { createSelect, createSwitch, setOptions, settingRow, settingsCard } from "./settings-controls.js";
 
@@ -401,6 +402,7 @@ export function createSettingsView(ctx) {
     const teamEditor = createTeamEditorDialog(ctx, confirm);
     const metricsEditor = createMetricsEditorDialog(ctx, confirm);
     const match = createMatchControls(ctx, teamEditor.open, metricsEditor.open);
+    const publish = createPublishSection(ctx);
     const backup = createBackupSection(ctx, confirm);
     const deviceHelp = h("p", { class: "card-note" }, [t("settings.devices.help")]);
     const resolutionHelp = h("p", { class: "card-note" }, [
@@ -603,6 +605,7 @@ export function createSettingsView(ctx) {
         triggerCard,
         appearanceCard,
         advancedCard,
+        publish.element,
         backup.element,
         dialogs
     ]);
@@ -614,6 +617,7 @@ export function createSettingsView(ctx) {
         element: root,
         onShow() {
             syncControls();
+            publish.refresh();
             void refreshEngineHelp();
             void refreshDevices();
         },

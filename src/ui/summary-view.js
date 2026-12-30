@@ -9,6 +9,7 @@ import "@ui5/webcomponents-icons/dist/list.js";
 import "@ui5/webcomponents-icons/dist/navigation-left-arrow.js";
 import "@ui5/webcomponents-icons/dist/share.js";
 import "@ui5/webcomponents-icons/dist/video.js";
+import "@ui5/webcomponents-icons/dist/world.js";
 import { SPORTS } from "../config/constants.js";
 import { buildReplaysArchive } from "../core/export.js";
 import {
@@ -37,8 +38,17 @@ import { createTagEditor } from "./replay-tag-editor.js";
 /** @typedef {import("../core/match-report.js").KeeperStat} KeeperStat */
 /** @typedef {import("./replay-tag-editor.js").PlayPreset} PlayPreset */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
+/**
+ * Contexto que o resumo usa: o link público não tem gatilhos, então só vem o que o resumo lê.
+ * @typedef {Pick<AppContext, "getSettings" | "updateSettings" | "events" | "showToast">} SummaryContext
+ */
 /** @typedef {import("./summary-play-dialog.js").PlayListScope} PlayListScope */
 /** @typedef {import("./summary-play-dialog.js").PlayListState} PlayListState */
+/** @typedef {import("./summary-play-dialog.js").PlayListActions} PlayListActions */
+/**
+ * Fonte do resumo no link público: dados já publicados (somente leitura) e abertura do vídeo do YouTube.
+ * @typedef {{ load(): Promise<{ plays: Play[], replays: ReplaySummary[], settings: Settings }>, openVideo(id: string): void }} SharedSummarySource
+ */
 /**
  * Lista deixada aberta para trás quando o usuário abre um vídeo a partir dela.
  * @typedef {{ scope: PlayListScope, state: PlayListState }} SavedList
@@ -75,7 +85,16 @@ const SPORT_LIST = /** @type {Sport[]} */ ([...SPORTS]);
 const EMPTY_PRESET = { sport: null, metricId: "", player: "", second: "", third: "" };
 
 /**
- * Hash da tela do resumo com dia e filtros (mesmo formato de #/summary?day=...); "Todos" não entra na URL.
+ * Caminho atual da hash, sem a parte dos parâmetros (ex.: "#/summary" ou "#/shared/<id>").
+ * @returns {string}
+ */
+function currentHashPath() {
+    const [path = ""] = window.location.hash.split("?");
+    return path || "#/summary";
+}
+
+/**
+ * Hash do resumo com dia e filtros, no caminho atual (ex.: "#/summary?day=..."); "Todos" não entra na URL.
  * @param {{ day: string, sport: string, team: string }} state
  * @returns {string}
  */
@@ -87,7 +106,7 @@ function summaryHashOf(state) {
     if (state.team !== ALL) {
         params.set("team", state.team);
     }
-    return `#/summary?${params.toString()}`;
+    return `${currentHashPath()}?${params.toString()}`;
 }
 
 /**
@@ -414,10 +433,12 @@ function summaryText(scope) {
 /**
  * Tela do resumo: escolha de dia e filtros, "+ Adicionar lance", totais por tipo de lance (cards clicáveis), linha do
  * tempo do dia e ações de copiar, compartilhar, baixar planilha e ZIP. Lista do jogador e editor ficam em overlays.
- * @param {AppContext} ctx
+ * Com shared (link público), é só leitura: sem topbar, editor, adicionar, ZIP ou publicar; vídeos abrem por shared.openVideo.
+ * @param {SummaryContext} ctx
+ * @param {SharedSummarySource | null} [shared]
  * @returns {{ element: HTMLElement, onShow: (params: URLSearchParams) => void, onHide: () => void }}
  */
-export function createSummaryView(ctx) {
+export function createSummaryView(ctx, shared = null) {
     let visible = false;
     let refreshId = 0;
     /** @type {Play[]} */
@@ -434,28 +455,54 @@ export function createSummaryView(ctx) {
     /** Lista a reabrir assim que os dados carregarem. @type {SavedList | null} */
     let pendingList = null;
     const body = h("div", { class: "summary-body" });
-    const backButton = h("ui5-button", { design: "Transparent", icon: "navigation-left-arrow" }, [t("summary.back")]);
-    backButton.addEventListener("click", () => {
-        window.location.hash = "#/replays";
-    });
-    const topbar = h("header", { class: "summary-topbar" }, [backButton, h("h1", { class: "view-title" }, [t("summary.title")])]);
-    const editor = createTagEditor(ctx);
-    const playList = createPlayListDialog({
-        onEdit: (play) => editor.openPlay(play),
-        onDelete: askDelete,
-        onOpenReplay: openFromList,
-        onAdd: (preset, day) => editor.openNew(createdAtFor(day), preset)
-    });
+    // Sem shared, o chamador é o app e ctx traz o AppContext completo (com gatilhos, que o editor não usa).
+    const editor = shared === null ? createTagEditor(/** @type {AppContext} */ (ctx)) : null;
+    const playList = createPlayListDialog(listActions());
     const confirm = createConfirmDialog();
-    const overlays = h("div", { class: "summary-overlays" }, [editor.element, playList.element, confirm.element]);
-    const element = h("section", { class: "view summary-view" }, [topbar, body, overlays]);
+    const editorNodes = editor ? [editor.element] : [];
+    const overlays = h("div", { class: "summary-overlays" }, [...editorNodes, playList.element, confirm.element]);
+    const topbarNodes = shared === null ? [topbarOf()] : [];
+    const element = h("section", { class: "view summary-view" }, [...topbarNodes, body, overlays]);
+
+    /**
+     * Barra do topo do resumo normal: voltar para Replays e o título.
+     * @returns {HTMLElement}
+     */
+    function topbarOf() {
+        const backButton = h("ui5-button", { design: "Transparent", icon: "navigation-left-arrow" }, [t("summary.back")]);
+        backButton.addEventListener("click", () => {
+            window.location.hash = "#/replays";
+        });
+        return h("header", { class: "summary-topbar" }, [backButton, h("h1", { class: "view-title" }, [t("summary.title")])]);
+    }
+
+    /**
+     * Ações da lista: no link público só abre o vídeo; no resumo normal também edita, exclui e adiciona.
+     * @returns {PlayListActions}
+     */
+    function listActions() {
+        if (shared !== null) {
+            return { onOpenReplay: (id) => shared.openVideo(id), missingVideoText: t("shared.noVideo") };
+        }
+        return {
+            onEdit: (play) => editor?.openPlay(play),
+            onDelete: askDelete,
+            onOpenReplay: openFromList,
+            onAdd: (preset, day) => editor?.openNew(createdAtFor(day), preset)
+        };
+    }
 
     /**
      * Abre o replay na aba Replays (mesmo pedido de sempre: volta para esta tela ao fechar o player).
+     * No link público, abre o vídeo do YouTube num diálogo por cima.
      * @param {string} id
      * @returns {void}
      */
     function openReplay(id) {
+        if (shared !== null) {
+            shared.openVideo(id);
+            return;
+        }
         emit(ctx.events, "replay-open-request", { id, returnHash: window.location.hash });
     }
 
@@ -664,7 +711,7 @@ export function createSummaryView(ctx) {
     function addRow(day, sport) {
         const button = h("ui5-button", { design: "Emphasized", icon: "add", class: "summary-add" }, [t("summary.addPlay")]);
         const preset = { ...EMPTY_PRESET, sport: sport === ALL ? null : /** @type {Sport} */ (sport) };
-        button.addEventListener("click", () => editor.openNew(createdAtFor(day), preset));
+        button.addEventListener("click", () => editor?.openNew(createdAtFor(day), preset));
         return h("div", { class: "summary-add-row" }, [button]);
     }
 
@@ -714,7 +761,8 @@ export function createSummaryView(ctx) {
         const available = new Set(replays.map((replay) => replay.id));
         const sorted = [...scope.plays].sort((a, b) => a.createdAt - b.createdAt);
         const withDate = scope.day === ALL_DAYS;
-        const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay, withDate)]));
+        const missingText = shared === null ? null : t("shared.noVideo");
+        const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay, withDate, missingText)]));
         return section(t("summary.timeline"), h("ol", { class: "summary-plays" }, items));
     }
 
@@ -732,6 +780,7 @@ export function createSummaryView(ctx) {
     }
 
     /**
+     * Botões de ação do resumo: texto, planilha e ZIP (só no resumo normal); publicar o link (só no resumo normal).
      * @param {Scope} scope
      * @returns {HTMLElement | null}
      */
@@ -743,10 +792,24 @@ export function createSummaryView(ctx) {
         if (scope.plays.length > 0) {
             buttons.push(actionButton("download", t("summary.act.csv"), () => downloadCsv(scope)));
         }
+        if (shared === null) {
+            buttons.push(...normalActionButtons(scope));
+        }
+        return section(t("summary.share"), h("div", { class: "summary-actions" }, buttons));
+    }
+
+    /**
+     * Ações que só existem no resumo do dono: ZIP dos vídeos no aparelho e publicar o link.
+     * @param {Scope} scope
+     * @returns {HTMLElement[]}
+     */
+    function normalActionButtons(scope) {
+        const buttons = [];
         if (scope.zipReplays.some((replay) => replay.hasLocalVideo)) {
             buttons.push(actionButton("download", t("summary.act.zip"), () => void downloadZip(scope)));
         }
-        return section(t("summary.share"), h("div", { class: "summary-actions" }, buttons));
+        buttons.push(actionButton("world", t("summary.act.publish"), () => emit(ctx.events, "publish-request", null)));
+        return buttons;
     }
 
     /**
@@ -770,13 +833,24 @@ export function createSummaryView(ctx) {
     }
 
     /**
+     * Resumo sem lances: no resumo normal, convite para adicionar; no link público, só o aviso.
+     * @returns {HTMLElement[]}
+     */
+    function emptyNodes() {
+        if (shared !== null) {
+            return [h("p", { class: "summary-empty" }, [t("shared.empty")])];
+        }
+        return [addRow(ALL_DAYS, ALL), h("p", { class: "summary-empty" }, [t("summary.empty")])];
+    }
+
+    /**
      * Monta a tela inteira a partir do estado atual.
      * @returns {void}
      */
     function render() {
         if (plays.length === 0) {
             lastScope = null;
-            body.replaceChildren(addRow(ALL_DAYS, ALL), h("p", { class: "summary-empty" }, [t("summary.empty")]));
+            body.replaceChildren(...emptyNodes());
             return;
         }
         const scope = buildScope();
@@ -784,7 +858,7 @@ export function createSummaryView(ctx) {
         const actions = actionsSection(scope);
         const nodes = [
             h("div", { class: "summary-filters" }, filterRows(scope)),
-            addRow(scope.day, scope.sport),
+            ...(shared === null ? [addRow(scope.day, scope.sport)] : []),
             ...dayContent(scope)
         ];
         if (actions) {
@@ -804,6 +878,19 @@ export function createSummaryView(ctx) {
     }
 
     /**
+     * Lances e replays: do aparelho, ou do link público (que guarda também as configurações carregadas).
+     * @returns {Promise<{ plays: Play[], replays: ReplaySummary[] }>}
+     */
+    async function loadData() {
+        if (shared === null) {
+            const [nextPlays, nextReplays] = await Promise.all([listPlays(), listReplays()]);
+            return { plays: nextPlays, replays: nextReplays };
+        }
+        const loaded = await shared.load();
+        return { plays: loaded.plays, replays: loaded.replays };
+    }
+
+    /**
      * Carrega lances e replays e redesenha (inclusive a lista do jogador, se estiver aberta); respostas antigas
      * são descartadas.
      * @returns {Promise<void>}
@@ -811,16 +898,16 @@ export function createSummaryView(ctx) {
     async function refresh() {
         const id = ++refreshId;
         try {
-            const [nextPlays, nextReplays] = await Promise.all([listPlays(), listReplays()]);
+            const data = await loadData();
             if (id === refreshId) {
-                plays = nextPlays;
-                replays = nextReplays;
+                plays = data.plays;
+                replays = data.replays;
                 render();
                 playList.setData(plays, replays);
                 restorePendingList();
             }
         } catch {
-            ctx.showToast(t("replays.loadError"));
+            ctx.showToast(shared === null ? t("replays.loadError") : t("shared.error"));
         }
     }
 
@@ -862,7 +949,7 @@ export function createSummaryView(ctx) {
         pendingList = null;
         openList = null;
         playList.close();
-        editor.close();
+        editor?.close();
     }
 
     /**
@@ -874,10 +961,12 @@ export function createSummaryView(ctx) {
             void refresh();
         }
     }
-    ctx.events.addEventListener("replay-saved", onDataChanged);
-    ctx.events.addEventListener("replay-updated", onDataChanged);
-    ctx.events.addEventListener("plays-changed", onDataChanged);
-    ctx.events.addEventListener("settings-changed", onDataChanged);
+    if (shared === null) {
+        ctx.events.addEventListener("replay-saved", onDataChanged);
+        ctx.events.addEventListener("replay-updated", onDataChanged);
+        ctx.events.addEventListener("plays-changed", onDataChanged);
+        ctx.events.addEventListener("settings-changed", onDataChanged);
+    }
 
     return { element, onShow, onHide };
 }

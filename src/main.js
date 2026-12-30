@@ -11,9 +11,14 @@ import "./styles/replays-day.css";
 import "./styles/youtube.css";
 import "./styles/summary.css";
 import "./styles/bubble.css";
+import "./styles/publish.css";
+import "./styles/shared.css";
+import { consumeAuthRedirect } from "./core/google-auth.js";
+import { sharedFileIdFromHash } from "./core/publication.js";
 import { loadSettings } from "./core/settings.js";
 import { getLanguage, t } from "./i18n/i18n.js";
 import { mountApp } from "./ui/app-shell.js";
+import { mountSharedApp } from "./ui/shared-app.js";
 import { installSafeAreaPopovers } from "./ui/safe-popovers.js";
 import { applyTheme } from "./ui/theme.js";
 import { createUpdateManager } from "./ui/update-manager.js";
@@ -33,5 +38,11 @@ installSafeAreaPopovers();
 
 const root = document.getElementById("app");
 if (root) {
-    mountApp(root, updates);
+    const sharedId = sharedFileIdFromHash(window.location.hash);
+    if (sharedId !== null) {
+        mountSharedApp(root, sharedId);
+    } else {
+        const auth = consumeAuthRedirect();
+        mountApp(root, updates, auth);
+    }
 }

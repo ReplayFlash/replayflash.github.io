@@ -23,12 +23,14 @@ import { playItem } from "./summary-play-item.js";
  * @typedef {{ title: string, day: string, select: (plays: Play[]) => Play[], preset: PlayPreset }} PlayListScope
  */
 /**
- * Ações da lista: editar e excluir um lance, abrir o vídeo, e adicionar um lance no dia escolhido na lista.
+ * Ações da lista: editar, excluir e adicionar são opcionais (sem elas a lista é só leitura); abrir o vídeo é obrigatório.
+ * missingVideoText troca o texto dos lances sem vídeo publicado (link público).
  * @typedef {{
- *   onEdit: (play: Play) => void,
- *   onDelete: (play: Play) => void,
+ *   onEdit?: (play: Play) => void,
+ *   onDelete?: (play: Play) => void,
  *   onOpenReplay: (id: string) => void,
- *   onAdd: (preset: PlayPreset, day: string) => void
+ *   onAdd?: (preset: PlayPreset, day: string) => void,
+ *   missingVideoText?: string
  * }} PlayListActions
  */
 /**
@@ -123,19 +125,47 @@ export function createPlayListDialog(actions) {
     const body = h("div", { class: "play-list-body" }, [modeSwitch, countText, list]);
     const addButton = h("ui5-button", { design: "Emphasized", icon: "add", class: "play-list-add" }, [t("summary.play.add")]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [addButton]);
-    const dialog = h("ui5-dialog", { class: "match-dialog play-list-dialog" }, [header, body, footer]);
+    const dialogChildren = actions.onAdd ? [header, body, footer] : [header, body];
+    const dialog = h("ui5-dialog", { class: "match-dialog play-list-dialog" }, dialogChildren);
 
     /**
-     * Botões de Editar e Excluir de um lance.
+     * Botão de Editar de um lance (só quando a lista tem edição).
      * @param {Play} play
+     * @param {(play: Play) => void} onEdit
      * @returns {HTMLElement}
      */
-    function rowActions(play) {
+    function editButton(play, onEdit) {
         const edit = h("ui5-button", { design: "Transparent", icon: "edit", tooltip: t("summary.play.edit"), "accessible-name": t("summary.play.edit"), class: "play-row-action" });
+        edit.addEventListener("click", () => onEdit(play));
+        return edit;
+    }
+
+    /**
+     * Botão de Excluir de um lance (só quando a lista tem exclusão).
+     * @param {Play} play
+     * @param {(play: Play) => void} onDelete
+     * @returns {HTMLElement}
+     */
+    function deleteButton(play, onDelete) {
         const remove = h("ui5-button", { design: "Transparent", icon: "delete", tooltip: t("summary.play.delete"), "accessible-name": t("summary.play.delete"), class: "play-row-action" });
-        edit.addEventListener("click", () => actions.onEdit(play));
-        remove.addEventListener("click", () => actions.onDelete(play));
-        return h("div", { class: "play-row-actions" }, [edit, remove]);
+        remove.addEventListener("click", () => onDelete(play));
+        return remove;
+    }
+
+    /**
+     * Editar e Excluir de um lance; null quando a lista é só leitura.
+     * @param {Play} play
+     * @returns {HTMLElement | null}
+     */
+    function rowActions(play) {
+        const buttons = [];
+        if (actions.onEdit) {
+            buttons.push(editButton(play, actions.onEdit));
+        }
+        if (actions.onDelete) {
+            buttons.push(deleteButton(play, actions.onDelete));
+        }
+        return buttons.length > 0 ? h("div", { class: "play-row-actions" }, buttons) : null;
     }
 
     /**
@@ -144,8 +174,9 @@ export function createPlayListDialog(actions) {
      * @returns {HTMLElement}
      */
     function playRow(play, withDate) {
-        const item = playItem(play, availableIds, actions.onOpenReplay, withDate);
-        return h("li", { class: "play-list-item" }, [item, rowActions(play)]);
+        const item = playItem(play, availableIds, actions.onOpenReplay, withDate, actions.missingVideoText ?? null);
+        const rowAction = rowActions(play);
+        return h("li", { class: "play-list-item" }, rowAction ? [item, rowAction] : [item]);
     }
 
     /**
@@ -208,7 +239,7 @@ export function createPlayListDialog(actions) {
      * @returns {void}
      */
     function onAdd() {
-        if (scope === null) {
+        if (scope === null || !actions.onAdd) {
             return;
         }
         actions.onAdd(scope.preset, mode === MODE_DAY ? dayTarget : ALL_DAYS);

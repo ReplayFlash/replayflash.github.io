@@ -1,0 +1,167 @@
+/* Link público (#/shared/<id>): cabeçalho, estados e diálogo do vídeo. Pensado para 320x568 até 932x430 (paisagem). */
+
+.shared-app {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* Cabeçalho fixo: título quebra linha; em tela estreita o botão Atualizar desce para a linha de baixo. */
+
+.shared-header {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    box-sizing: border-box;
+    padding: max(12px, var(--rf-safe-inset-top, env(safe-area-inset-top, 0px))) calc(16px + env(safe-area-inset-right, 0px)) 12px calc(16px + env(safe-area-inset-left, 0px));
+    border-bottom: 1px solid var(--rf-border);
+    background: var(--rf-surface);
+}
+
+.shared-heading {
+    display: flex;
+    flex: 1 1 180px;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.shared-title {
+    margin: 0;
+    color: var(--rf-text);
+    font-size: 1.25rem;
+    font-weight: 800;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.shared-updated {
+    margin: 0;
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+}
+
+.shared-refresh {
+    flex: none;
+    min-height: 44px;
+}
+
+/* Único contêiner que rola: resumo e rodapé juntos, abaixo do cabeçalho fixo. */
+
+.shared-main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* O resumo cresce com o conteúdo (quem rola é o .shared-main); o padding é o do próprio resumo (summary.css). */
+
+.shared-main > .summary-view {
+    flex: none;
+    overflow: visible;
+}
+
+/* Carregando ou erro: tela cheia abaixo do cabeçalho, com o botão de tentar de novo com 44px. */
+
+.shared-state {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    box-sizing: border-box;
+    padding: 24px calc(16px + env(safe-area-inset-right, 0px)) 24px calc(16px + env(safe-area-inset-left, 0px));
+    text-align: center;
+}
+
+.shared-state-text {
+    max-width: 32ch;
+    margin: 0;
+    color: var(--rf-text);
+    font-size: 1rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.shared-retry {
+    min-height: 44px;
+}
+
+/* Tela baixa (paisagem, ex.: 568x320): cabeçalho em uma linha, título com reticências, data e Atualizar lado a lado. */
+
+@media (max-height: 500px) {
+    .shared-header {
+        flex-wrap: nowrap;
+        gap: 8px;
+        padding-top: max(6px, var(--rf-safe-inset-top, env(safe-area-inset-top, 0px)));
+        padding-bottom: 6px;
+    }
+
+    .shared-heading {
+        flex: 1 1 auto;
+        flex-direction: row;
+        align-items: baseline;
+        gap: 8px;
+    }
+
+    .shared-title {
+        min-width: 0;
+        overflow: hidden;
+        font-size: 1rem;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    .shared-updated {
+        flex: none;
+        font-size: 0.75rem;
+        white-space: nowrap;
+    }
+}
+
+/* Rodapé discreto: só o link para o app, centralizado, com a área segura embaixo. */
+
+.shared-footer {
+    display: flex;
+    flex: none;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 8px calc(16px + env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
+}
+
+.shared-open-app {
+    min-height: 44px;
+}
+
+/* Diálogo do vídeo: largura de até 960px, dentro da margem segura do .match-dialog (settings-match.css). */
+
+.match-dialog.shared-video-dialog {
+    width: min(960px, calc(100vw - 2 * var(--dialog-margin-x, 12px)));
+}
+
+.shared-video-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.shared-video-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+.shared-video-footer ui5-button {
+    min-height: 44px;
+}

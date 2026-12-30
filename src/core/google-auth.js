@@ -1,0 +1,219 @@
+// @ts-check
+import { DRIVE_SCOPE, GOOGLE_CLIENT_ID } from "../config/google.js";
+
+/** @typedef {"publish" | "unpublish"} AuthAction */
+
+/**
+ * Resultado do retorno do Google. returnHash é para onde voltar (ex.: "#/settings").
+ * @typedef {{ ok: true, action: AuthAction, returnHash: string } | { ok: false, error: "denied" | "invalid", returnHash: string }} AuthRedirectResult
+ */
+
+/**
+ * Pedido de login guardado antes de sair do app; o state confere a volta do Google.
+ * @typedef {{ state: string, action: AuthAction, returnHash: string, createdAt: number }} AuthRequest
+ */
+
+/**
+ * @typedef {{ accessToken: string, expiresAt: number }} StoredToken
+ */
+
+const REQUEST_KEY = "replay-flash-auth-request";
+const TOKEN_KEY = "replay-flash-google-token";
+const REQUEST_MAX_AGE_MS = 15 * 60 * 1000;
+const EXPIRY_MARGIN_MS = 60 * 1000;
+const DEFAULT_RETURN_HASH = "#/settings";
+const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {string} key
+ * @returns {unknown}
+ */
+function readSession(key) {
+    try {
+        const raw = sessionStorage.getItem(key);
+        return raw === null ? null : JSON.parse(raw);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Sem sessionStorage o pedido se perde e a volta do Google vira "invalid".
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {void}
+ */
+function writeSession(key, value) {
+    try {
+        sessionStorage.setItem(key, JSON.stringify(value));
+    } catch {
+        return;
+    }
+}
+
+/**
+ * @param {string} key
+ * @returns {void}
+ */
+function removeSession(key) {
+    try {
+        sessionStorage.removeItem(key);
+    } catch {
+        return;
+    }
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is AuthRequest}
+ */
+function isAuthRequest(value) {
+    return isRecord(value) && typeof value.state === "string" && (value.action === "publish" || value.action === "unpublish")
+        && typeof value.returnHash === "string" && typeof value.createdAt === "number" && Number.isFinite(value.createdAt);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is StoredToken}
+ */
+function isStoredToken(value) {
+    return isRecord(value) && typeof value.accessToken === "string" && value.accessToken !== ""
+        && typeof value.expiresAt === "number" && Number.isFinite(value.expiresAt);
+}
+
+/**
+ * Pedido guardado é apagado ao ser lido; JSON inválido ou formato errado vira null.
+ * @returns {AuthRequest | null}
+ */
+function takeAuthRequest() {
+    const stored = readSession(REQUEST_KEY);
+    removeSession(REQUEST_KEY);
+    return isAuthRequest(stored) ? stored : null;
+}
+
+/**
+ * Endereço de volta ao app, sem query nem hash. Ex.: "https://replayflash.github.io/".
+ * @param {Pick<Location, "origin" | "pathname">} [loc]
+ * @returns {string}
+ */
+export function redirectUri(loc = window.location) {
+    return `${loc.origin}${loc.pathname}`;
+}
+
+/**
+ * Guarda o pedido e leva o usuário à tela de login do Google (redirecionamento, não popup).
+ * @param {AuthAction} action
+ * @param {string} returnHash
+ * @returns {void}
+ */
+export function startGoogleLogin(action, returnHash) {
+    const state = crypto.randomUUID();
+    writeSession(REQUEST_KEY, { state, action, returnHash, createdAt: Date.now() });
+    const params = new URLSearchParams({
+        client_id: GOOGLE_CLIENT_ID,
+        redirect_uri: redirectUri(),
+        response_type: "token",
+        scope: DRIVE_SCOPE,
+        include_granted_scopes: "true",
+        state
+    });
+    window.location.assign(`${AUTH_URL}?${params.toString()}`);
+}
+
+/**
+ * Resultado para a volta do Google: pedido inválido, negado ou token salvo.
+ * @param {URLSearchParams} params
+ * @param {AuthRequest | null} request
+ * @param {string} returnHash
+ * @returns {AuthRedirectResult}
+ */
+function outcomeOf(params, request, returnHash) {
+    if (request === null || request.state !== params.get("state") || Date.now() - request.createdAt > REQUEST_MAX_AGE_MS) {
+        return { ok: false, error: "invalid", returnHash };
+    }
+    if (params.has("error")) {
+        return { ok: false, error: "denied", returnHash };
+    }
+    const accessToken = params.get("access_token") ?? "";
+    const expiresIn = Number(params.get("expires_in"));
+    if (accessToken === "" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+        return { ok: false, error: "invalid", returnHash };
+    }
+    writeSession(TOKEN_KEY, { accessToken, expiresAt: Date.now() + expiresIn * 1000 });
+    return { ok: true, action: request.action, returnHash };
+}
+
+/**
+ * Lê a volta do Google no hash da URL. Sem token nem erro no hash, não faz nada e devolve null.
+ * Em qualquer outro caso limpa a URL (o token não pode ficar nela) antes de devolver.
+ * @returns {AuthRedirectResult | null}
+ */
+export function consumeAuthRedirect() {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const isReturn = params.has("access_token") || params.has("error");
+    if (!isReturn) {
+        return null;
+    }
+    const request = takeAuthRequest();
+    const returnHash = request?.returnHash ?? DEFAULT_RETURN_HASH;
+    const result = outcomeOf(params, request, returnHash);
+    window.history.replaceState(null, "", returnHash);
+    return result;
+}
+
+/**
+ * Token salvo se ainda vale por mais de um minuto; vencido ou inválido é apagado.
+ * @returns {string | null}
+ */
+export function getAccessToken() {
+    const stored = readSession(TOKEN_KEY);
+    if (isStoredToken(stored) && stored.expiresAt - EXPIRY_MARGIN_MS > Date.now()) {
+        return stored.accessToken;
+    }
+    clearAccessToken();
+    return null;
+}
+
+/**
+ * @returns {void}
+ */
+export function clearAccessToken() {
+    removeSession(TOKEN_KEY);
+}
+
+/**
+ * Revoga o token no Google (erros são ignorados) e sempre apaga o token local.
+ * @returns {Promise<void>}
+ */
+export async function signOut() {
+    const stored = readSession(TOKEN_KEY);
+    if (isStoredToken(stored)) {
+        await revokeToken(stored.accessToken);
+    }
+    clearAccessToken();
+}
+
+/**
+ * @param {string} token
+ * @returns {Promise<void>}
+ */
+async function revokeToken(token) {
+    try {
+        await fetch(REVOKE_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ token })
+        });
+    } catch {
+        return;
+    }
+}

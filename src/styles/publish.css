@@ -1,0 +1,67 @@
+/* Link público: diálogo "Link público" e card nas Configurações. Pensado para 320x568 até 932x430 (paisagem). */
+
+/* O diálogo usa a classe match-dialog (margens seguras, rolagem do conteúdo e cabeçalho compacto na horizontal). */
+
+.publish-text,
+.publish-hint {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.publish-text {
+    color: var(--rf-text);
+}
+
+.publish-hint {
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+}
+
+.publish-label {
+    margin: 0;
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+/* Link em caixa própria: quebra em qualquer lugar e pode ser selecionado para copiar à mão. */
+
+.publish-link-box {
+    padding: 12px;
+    border: 1px solid var(--rf-border);
+    border-radius: 12px;
+    background: var(--rf-surface-2);
+}
+
+.publish-link-text {
+    margin: 0;
+    color: var(--rf-text);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+/* Uma ação por linha, largura total, com 44px ou mais de altura. */
+
+.publish-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.publish-actions ui5-button,
+.publish-card-button {
+    flex: none;
+    width: 100%;
+    min-height: 44px;
+}
+
+.publish-danger {
+    padding-top: 8px;
+    border-top: 1px solid var(--rf-border);
+}
+
+.publish-card-button {
+    margin-top: 4px;
+}

@@ -57,14 +57,15 @@ function playLines(play) {
 
 /**
  * Linha do lance com o vídeo: abre o replay quando ele ainda existe. Sem vídeo mostra "Sem vídeo" (lance sem vídeo)
- * ou "Vídeo excluído" (o replay foi apagado), sem ação.
+ * ou "Vídeo excluído" (o replay foi apagado), sem ação. missingVideoText substitui esses textos (link público).
  * @param {Play} play
  * @param {Set<string>} available ids dos replays que ainda existem
  * @param {(id: string) => void} onOpen
  * @param {boolean} withDate mostra a data junto da hora (vários dias)
+ * @param {string | null} [missingVideoText] texto no lugar de "Sem vídeo" / "Vídeo excluído"
  * @returns {HTMLElement}
  */
-export function playItem(play, available, onOpen, withDate) {
+export function playItem(play, available, onOpen, withDate, missingVideoText = null) {
     const time = h("span", { class: "summary-play-time" }, [timeOf(play.createdAt, withDate)]);
     const body = h("span", { class: "summary-play-body" }, playLines(play));
     const replayId = play.replayId;
@@ -79,6 +80,6 @@ export function playItem(play, available, onOpen, withDate) {
         return button;
     }
     const statusKey = replayId === null ? "summary.play.noVideo" : "summary.videoDeleted";
-    const status = h("span", { class: "summary-play-status" }, [t(statusKey)]);
+    const status = h("span", { class: "summary-play-status" }, [missingVideoText ?? t(statusKey)]);
     return h("div", { class: `${playClass} summary-play-gone` }, [time, body, status]);
 }

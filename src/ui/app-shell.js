@@ -9,8 +9,10 @@ import { setTheme } from "@ui5/webcomponents-base/dist/config/Theme.js";
 import { createTriggerController } from "../core/triggers.js";
 import { loadSettings, saveSettings } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
+import { sharedFileIdFromHash } from "../core/publication.js";
 import { createCameraView } from "./camera-view.js";
 import { emit, h, setVisible } from "./dom.js";
+import { createPublishDialog } from "./publish-dialog.js";
 import { createReplayBubble } from "./replay-bubble.js";
 import { createReplaysView } from "./replays-view.js";
 import { createSettingsView } from "./settings-view.js";
@@ -22,6 +24,8 @@ import { applyTheme } from "./theme.js";
 /** @typedef {{ element: HTMLElement, onShow: (params: URLSearchParams) => void, onHide: () => void }} View */
 /** @typedef {{ route: string, icon: string, labelKey: string }} NavItem */
 /** @typedef {{ route: string, params: URLSearchParams }} Route */
+/** @typedef {import("../core/google-auth.js").AuthRedirectResult} AuthRedirectResult */
+/** @typedef {import("./publish-dialog.js").PublishDialog} PublishDialog */
 
 const DEFAULT_ROUTE = "camera";
 /** @type {NavItem[]} */
@@ -92,12 +96,31 @@ function showView(name, element, active) {
 }
 
 /**
+ * Volta do login do Google: abre o diálogo para concluir a ação, ou avisa que o login não aconteceu.
+ * @param {AuthRedirectResult | null} authResult
+ * @param {PublishDialog} publishDialog
+ * @param {(text: string) => void} showToast
+ * @returns {void}
+ */
+function resumePublish(authResult, publishDialog, showToast) {
+    if (authResult === null) {
+        return;
+    }
+    if (authResult.ok) {
+        publishDialog.open({ resume: authResult.action });
+        return;
+    }
+    showToast(t(authResult.error === "denied" ? "publish.loginCancelled" : "publish.loginFailed"));
+}
+
+/**
  * Monta a aplicação dentro de root: topo, telas, navegação inferior e toast.
  * @param {HTMLElement} root
  * @param {UpdateManager} updates
+ * @param {AuthRedirectResult | null} [authResult] resultado da volta do login do Google (null se não houve volta)
  * @returns {void}
  */
-export function mountApp(root, updates) {
+export function mountApp(root, updates, authResult = null) {
     const events = new EventTarget();
     let settings = loadSettings();
     const toast = h("ui5-toast", { placement: "TopCenter", duration: 2500 });
@@ -137,6 +160,8 @@ export function mountApp(root, updates) {
         events,
         showToast
     };
+    const publishDialog = createPublishDialog(ctx);
+    events.addEventListener("publish-request", () => publishDialog.open());
 
     /** @type {Partial<Record<string, View>>} */
     const views = {
@@ -200,8 +225,21 @@ export function mountApp(root, updates) {
         syncNavigation(route);
     }
 
-    const shell = h("div", { class: "app-shell" }, [createHeader(), content, tabbar, toast, bubble.element]);
+    /**
+     * Link compartilhado colado numa aba já aberta: recarrega para abrir a tela pública; senão troca a rota.
+     * @returns {void}
+     */
+    function onHashChange() {
+        if (sharedFileIdFromHash(window.location.hash) !== null) {
+            window.location.reload();
+            return;
+        }
+        showRoute();
+    }
+
+    const shell = h("div", { class: "app-shell" }, [createHeader(), content, tabbar, toast, publishDialog.element, bubble.element]);
     root.append(shell);
-    window.addEventListener("hashchange", showRoute);
+    window.addEventListener("hashchange", onHashChange);
     showRoute();
+    resumePublish(authResult, publishDialog, showToast);
 }

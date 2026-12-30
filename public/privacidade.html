@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="pt-BR">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="description" content="Política de privacidade do Replay Flash: como os dados são usados, onde ficam guardados e como removê-los, incluindo o acesso opcional ao Google Drive." />
+        <meta name="theme-color" content="#0e1216" />
+        <title>Replay Flash - Política de Privacidade</title>
+        <style>
+            :root {
+                color-scheme: dark;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: #0e1216;
+                color: #e8edf2;
+                font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+                font-size: 1rem;
+                line-height: 1.6;
+                overflow-wrap: anywhere;
+            }
+            .wrap {
+                max-width: 720px;
+                margin: 0 auto;
+                padding-top: max(24px, env(safe-area-inset-top));
+                padding-right: max(16px, env(safe-area-inset-right));
+                padding-bottom: max(32px, env(safe-area-inset-bottom));
+                padding-left: max(16px, env(safe-area-inset-left));
+            }
+            a {
+                color: #4db1ff;
+            }
+            h1 {
+                font-size: 1.75rem;
+                margin-bottom: 0.25rem;
+            }
+            h2 {
+                font-size: 1.2rem;
+                margin-top: 2rem;
+            }
+            ul {
+                padding-left: 1.25rem;
+            }
+            li {
+                margin-bottom: 0.4rem;
+            }
+            .meta {
+                color: #9fb0c3;
+                font-size: 0.95rem;
+            }
+            .lang-link {
+                font-size: 0.9rem;
+            }
+            .quote {
+                margin: 1rem 0;
+                padding: 12px 16px;
+                border-left: 3px solid #4db1ff;
+                background: #151b22;
+            }
+            section[lang="en"] {
+                margin-top: 2.5rem;
+                padding-top: 1rem;
+                border-top: 1px solid #243041;
+            }
+            footer {
+                margin-top: 2.5rem;
+                padding-top: 1rem;
+                border-top: 1px solid #243041;
+                font-size: 0.95rem;
+            }
+            footer ul {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px 16px;
+                list-style: none;
+                padding: 0;
+            }
+        </style>
+    </head>
+    <body>
+        <main class="wrap">
+            <p class="lang-link"><a href="#en">English version</a></p>
+
+            <h1>Política de Privacidade do Replay Flash</h1>
+            <p class="meta">Atualizado em 30/12/2026</p>
+
+            <h2>1. Quem somos e o escopo</h2>
+            <p>
+                Esta política explica como o aplicativo web Replay Flash, disponível em
+                <a href="https://replayflash.github.io/">https://replayflash.github.io/</a>, trata dados. O responsável é o projeto
+                Replay Flash. O app não tem servidor próprio: ele roda no seu navegador.
+            </p>
+
+            <h2>2. Dados no seu aparelho</h2>
+            <ul>
+                <li>A câmera e o microfone são usados somente para manter o buffer de replay no seu aparelho. Nada é enviado para fora dele, exceto quando você publica um Link público (item 5).</li>
+                <li>
+                    Vídeos, fotos, lances, jogadores, times e configurações ficam no armazenamento do navegador do seu aparelho
+                    (IndexedDB e localStorage).
+                </li>
+                <li>Você pode apagar esses dados quando quiser, pelo próprio app ou limpando os dados do site no navegador.</li>
+                <li>O backup é um arquivo que você mesmo baixa para o seu aparelho.</li>
+            </ul>
+
+            <h2>3. Sem conta, sem anúncios, sem rastreamento</h2>
+            <p>
+                O Replay Flash não exige conta, não exibe anúncios, não usa analytics ou rastreamento e não grava cookies próprios.
+                O site é hospedado no GitHub Pages. O GitHub pode registrar dados técnicos de acesso, como o endereço IP, conforme a
+                política dele:
+                <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">Declaração de Privacidade do GitHub</a>.
+            </p>
+
+            <h2>4. YouTube (opcional)</h2>
+            <p>
+                O envio de vídeos ao YouTube é feito por você, no aplicativo oficial do YouTube. O Replay Flash guarda apenas o link
+                que você cola. O player embutido usa o domínio youtube-nocookie.com e está sujeito à
+                <a href="https://policies.google.com/privacy">Política de Privacidade do Google</a> e aos
+                <a href="https://www.youtube.com/t/terms">Termos do YouTube</a>.
+            </p>
+
+            <h2>5. Login com Google e Google Drive (opcional, somente para o "Link público")</h2>
+            <p>
+                Esse recurso só é usado se você escolher publicar um resumo. Ele pede o escopo
+                <code>https://www.googleapis.com/auth/drive.file</code>, que permite acessar somente os arquivos que o próprio app cria
+                no seu Google Drive. O app não consegue ver seus outros arquivos.
+            </p>
+            <ul>
+                <li>
+                    <strong>Token de acesso:</strong> é usado um token de acesso temporário (cerca de 1 hora), guardado somente na sessão
+                    do navegador. Ele nunca é enviado a outro lugar além das APIs do Google.
+                </li>
+                <li>
+                    <strong>O que é gravado:</strong> um arquivo JSON chamado "Replay Flash - &lt;nome&gt;.json", com o nome do link, a ordem
+                    dos tipos de lance configurados, os lances (data, esporte, time, jogadores envolvidos e observações) e os links dos
+                    vídeos do YouTube, junto com a data, a duração e as dimensões (largura e altura) de cada vídeo.
+                </li>
+                <li>
+                    <strong>Compartilhamento:</strong> esse arquivo é compartilhado como "qualquer pessoa com o link pode ver". Quem
+                    tiver o link do Replay Flash vê esse conteúdo.
+                </li>
+                <li>
+                    <strong>Dados não lidos:</strong> não lemos seu e-mail, seu nome nem seus contatos.
+                </li>
+                <li>
+                    <strong>Como remover:</strong> use "Parar de publicar" no app (isso apaga o arquivo), apague o arquivo no seu Google
+                    Drive ou revogue o acesso do app em
+                    <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>.
+                </li>
+            </ul>
+
+            <p class="quote">
+                "Replay Flash's use and transfer to any other app of information received from Google APIs will adhere to the Google
+                API Services User Data Policy, including the Limited Use requirements."
+            </p>
+            <p>
+                Declaração de Uso Limitado, conforme a
+                <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de Dados do Usuário dos Serviços de API do Google</a>.
+            </p>
+            <ul>
+                <li>Não vendemos dados.</li>
+                <li>Não usamos esses dados para publicidade.</li>
+                <li>Não transferimos esses dados a terceiros.</li>
+                <li>Nenhum humano lê seus dados.</li>
+            </ul>
+
+            <h2>6. Pessoas que aparecem nos vídeos e lances</h2>
+            <p>
+                Quem publica um resumo é responsável por ter autorização das pessoas que aparecem nos vídeos e nos lances. Pedidos
+                de remoção devem ser feitos a quem publicou o conteúdo ou pelo contato indicado no fim desta página.
+            </p>
+
+            <h2>7. Crianças</h2>
+            <p>O aplicativo não é direcionado a menores de 13 anos para o login com Google.</p>
+
+            <h2>8. Mudanças nesta política</h2>
+            <p>
+                Esta política pode ser atualizada. A data no topo indica a última revisão. Mudanças relevantes serão refletidas
+                nesta página antes de passarem a valer.
+            </p>
+
+            <h2>9. Contato</h2>
+            <p>
+                Dúvidas, pedidos e solicitações de remoção podem ser enviados pelas
+                <a href="https://github.com/ReplayFlash/replayflash.github.io/issues">Issues do GitHub</a>.
+            </p>
+
+            <footer>
+                <nav aria-label="Links do rodapé">
+                    <ul>
+                        <li><a href="./">Início do app</a></li>
+                        <li><a href="./sobre.html">Sobre</a></li>
+                        <li><a href="./privacidade.html">Privacidade</a></li>
+                        <li><a href="https://github.com/ReplayFlash/replayflash.github.io/issues">Contato</a></li>
+                    </ul>
+                </nav>
+                <p>Responsável: o projeto Replay Flash.</p>
+            </footer>
+        </main>
+
+        <section lang="en" id="en">
+            <div class="wrap">
+                <h1>Replay Flash Privacy Policy</h1>
+                <p class="meta">Last updated: December 30, 2026</p>
+
+                <h2>1. Who we are and scope</h2>
+                <p>
+                    This policy explains how the Replay Flash web app, available at
+                    <a href="https://replayflash.github.io/">https://replayflash.github.io/</a>, handles data. The responsible party is
+                    the Replay Flash project. The app has no server of its own: it runs in your browser.
+                </p>
+
+                <h2>2. Data on your device</h2>
+                <ul>
+                    <li>The camera and microphone are used only to keep the replay buffer on your device. Nothing is sent outside it, except when you publish a Public link (item 5).</li>
+                    <li>
+                        Videos, photos, plays, players, teams and settings are stored in your browser's storage on your device
+                        (IndexedDB and localStorage).
+                    </li>
+                    <li>You can delete this data whenever you want, inside the app or by clearing the site data in your browser.</li>
+                    <li>The backup is a file that you download yourself to your device.</li>
+                </ul>
+
+                <h2>3. No account, no ads, no tracking</h2>
+                <p>
+                    Replay Flash does not require an account, shows no ads, uses no analytics or tracking and sets no cookies of its own.
+                    The site is hosted on GitHub Pages. GitHub may record technical access data, such as your IP address, according to its
+                    policy:
+                    <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>.
+                </p>
+
+                <h2>4. YouTube (optional)</h2>
+                <p>
+                    Uploading videos to YouTube is done by you, in the official YouTube app. Replay Flash only stores the link you paste.
+                    The embedded player uses the youtube-nocookie.com domain and is subject to the
+                    <a href="https://policies.google.com/privacy">Google Privacy Policy</a> and the
+                    <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>.
+                </p>
+
+                <h2>5. Google sign-in and Google Drive (optional, only for the "Public link")</h2>
+                <p>
+                    This feature is used only if you choose to publish a summary. It requests the scope
+                    <code>https://www.googleapis.com/auth/drive.file</code>, which allows access only to the files the app itself creates
+                    in your Google Drive. The app cannot see your other files.
+                </p>
+                <ul>
+                    <li>
+                        <strong>Access token:</strong> a temporary access token (about 1 hour) is used and kept only in the browser session.
+                        It is never sent anywhere other than Google's APIs.
+                    </li>
+                    <li>
+                        <strong>What is written:</strong> a JSON file named "Replay Flash - &lt;name&gt;.json", with the link name, the order
+                        of the configured play types, the plays (date, sport, team, players involved and notes) and the YouTube video
+                        links, together with the date, duration and dimensions (width and height) of each video.
+                    </li>
+                    <li>
+                        <strong>Sharing:</strong> this file is shared as "anyone with the link can view". Anyone who has the Replay Flash
+                        link can see this content.
+                    </li>
+                    <li>
+                        <strong>Data not read:</strong> we do not read your email, name or contacts.
+                    </li>
+                    <li>
+                        <strong>How to remove it:</strong> use "Stop publishing" in the app (this deletes the file), delete the file in your
+                        Google Drive, or revoke the app's access at
+                        <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>.
+                    </li>
+                </ul>
+
+                <p class="quote">
+                    "Replay Flash's use and transfer to any other app of information received from Google APIs will adhere to the Google
+                    API Services User Data Policy, including the Limited Use requirements."
+                </p>
+                <p>
+                    Limited Use disclosure, in accordance with the
+                    <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>.
+                </p>
+                <ul>
+                    <li>We do not sell data.</li>
+                    <li>We do not use this data for advertising.</li>
+                    <li>We do not transfer this data to third parties.</li>
+                    <li>No human reads your data.</li>
+                </ul>
+
+                <h2>6. People shown in videos and plays</h2>
+                <p>
+                    Whoever publishes a summary is responsible for having permission from the people shown in the videos and plays.
+                    Removal requests must be made to whoever published the content or through the contact listed at the end of this page.
+                </p>
+
+                <h2>7. Children</h2>
+                <p>The app is not directed at children under 13 for Google sign-in.</p>
+
+                <h2>8. Changes to this policy</h2>
+                <p>
+                    This policy may be updated. The date at the top shows the last revision. Relevant changes will be reflected on this
+                    page before they take effect.
+                </p>
+
+                <h2>9. Contact</h2>
+                <p>
+                    Questions, requests and removal requests can be sent through
+                    <a href="https://github.com/ReplayFlash/replayflash.github.io/issues">GitHub Issues</a>.
+                </p>
+
+                <footer>
+                    <nav aria-label="Footer links">
+                        <ul>
+                            <li><a href="./">App home</a></li>
+                            <li><a href="./sobre.html">About</a></li>
+                            <li><a href="./privacidade.html">Privacy</a></li>
+                            <li><a href="https://github.com/ReplayFlash/replayflash.github.io/issues">Contact</a></li>
+                        </ul>
+                    </nav>
+                    <p>Responsible party: the Replay Flash project.</p>
+                </footer>
+            </div>
+        </section>
+    </body>
+</html>
