@@ -2,31 +2,29 @@
 
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents-icons/dist/share-2.js";
-import { loadPublishState } from "../core/publication.js";
+import { loadLinks } from "../core/publication.js";
 import { t } from "../i18n/i18n.js";
 import { emit, h } from "./dom.js";
-import { formatDateTime } from "./format.js";
 import { settingsCard } from "./settings-controls.js";
 
-/** @typedef {import("../core/publication.js").PublishState} PublishState */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ element: HTMLElement, refresh: () => void }} PublishSection */
 
 /**
- * Status do link: nada publicado ou a data da última publicação.
- * @param {PublishState} state
+ * Status dos links publicados: nenhum, um ou vários.
+ * @param {number} count
  * @returns {string}
  */
-function statusText(state) {
-    if (state.fileId === null) {
+function statusText(count) {
+    if (count === 0) {
         return t("publish.statusNone");
     }
-    return t("publish.statusPublished", state.publishedAt === null ? "" : formatDateTime(state.publishedAt));
+    return count === 1 ? t("publish.statusOne") : t("publish.statusCount", count);
 }
 
 /**
- * Card "Link público" nas Configurações: mostra o status e abre o diálogo (publicar ou ver o link).
- * Atualiza sozinho quando o diálogo publica, atualiza ou desativa o link.
+ * Card "Link público" nas Configurações: quantos links estão publicados e o botão que abre o diálogo.
+ * Atualiza sozinho quando o diálogo muda algum link.
  * @param {AppContext} ctx
  * @returns {PublishSection}
  */
@@ -37,13 +35,14 @@ export function createPublishSection(ctx) {
     const element = settingsCard(t("settings.section.publish"), [status, button]);
 
     /**
-     * Redesenha o status e o texto do botão conforme o link salvo.
+     * Redesenha o status e o texto do botão conforme os links salvos.
      * @returns {void}
      */
     function refresh() {
-        const state = loadPublishState();
-        status.textContent = statusText(state);
-        button.textContent = t(state.fileId === null ? "publish.create" : "publish.manage");
+        const links = loadLinks();
+        const published = links.filter((link) => link.fileId !== null).length;
+        status.textContent = statusText(published);
+        button.textContent = t(links.length === 0 ? "publish.create" : "publish.manage");
     }
 
     ctx.events.addEventListener("publish-changed", refresh);

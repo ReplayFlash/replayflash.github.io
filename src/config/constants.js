@@ -11,7 +11,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     beforeSeconds: 30,           // segundos antes do botão
     afterSeconds: 2,             // segundos depois do botão
     resolution: "720p",          // chave de RESOLUTIONS
-    frameRate: 30,               // 30 | 60
+    frameRate: 30,               // 30 | 60 | 120 (120 só se a câmera informar)
+    zoomMode: "auto",            // "auto" | "digital" (recorte; "auto" troca para ele se o zoom nativo for ignorado)
     facingMode: "environment",   // "environment" | "user"
     engine: "auto",              // "auto" | "mediarecorder"
     audioEnabled: true,          // microfone gravado junto com o vídeo
@@ -32,6 +33,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 export const LIMITS = Object.freeze({ beforeSeconds: { min: 5, max: 120 }, afterSeconds: { min: 0, max: 15 } });
 export const MAX_BEFORE_SECONDS_4K = 60;
+export const HIGH_FPS_MEMORY_BYTES = 150 * 1024 * 1024;
+export const HIGH_FRAME_RATE = 120;
+export const ZOOM_MODES = Object.freeze(["auto", "digital"]);
 export const DIGITAL_ZOOM_MAX = 4;
 export const ZOOM_STEP = 0.1;
 export const NATIVE_ZOOM_CAP = 10;
@@ -41,7 +45,7 @@ export const RESOLUTIONS = Object.freeze({
     "1080p": { width: 1920, height: 1080, bitrate: 12_000_000 },
     "2160p": { width: 3840, height: 2160, bitrate: 20_000_000 }
 });
-export const FRAME_RATES = Object.freeze([30, 60]);
+export const FRAME_RATES = Object.freeze([30, 60, 120]);
 export const TRIGGER_COOLDOWN_MS = 1500;
 export const LEARN_TIMEOUT_MS = 10000;
 export const PROBE_TIMEOUT_MS = 60000;

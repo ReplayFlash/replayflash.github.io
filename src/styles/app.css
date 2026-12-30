@@ -1059,8 +1059,8 @@ ui5-button {
 .zoom-slider {
     -webkit-appearance: none;
     appearance: none;
-    width: 220px;
-    height: 28px;
+    width: min(220px, calc(100vw - 48px));
+    height: 44px;
     margin: 0;
     background: transparent;
     accent-color: var(--rf-focus);
@@ -1354,12 +1354,57 @@ ui5-button {
 }
 
 .replay-player {
+    position: relative;
     flex: 1 1 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
     justify-content: center;
     background: #000;
+}
+
+/* Velocidade de reprodução: pílula no canto superior direito do vídeo, com alvo de toque de 44 px. */
+
+.player-speed {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 56px;
+    height: 44px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 22px;
+    background: rgba(0, 0, 0, 0.5);
+    color: #ffffff;
+    font-size: 0.9rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+.player-speed:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+/* Texto e alertas dos diagnósticos: somente leitura, quebra de linha e seleção liberada. */
+
+.diagnostics-text {
+    margin: 0;
+    max-height: 50vh;
+    overflow: auto;
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--rf-surface-2);
+    font-size: 0.8rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+    -webkit-user-select: text;
 }
 
 .replay-player video,
@@ -1790,7 +1835,7 @@ ui5-button {
     }
 
     .zoom-slider {
-        width: 160px;
+        width: min(160px, calc(100vw - 48px));
     }
 }
 
@@ -1866,6 +1911,7 @@ ui5-button {
         --safe-right: 0px;
         --controls-width: 120px;
         --controls-right: calc(var(--safe-right) + 8px);
+        --zoom-track: clamp(140px, 60vh, calc(100vh - 80px));
         --toolbar-width: calc(3 * 40px + 2 * 6px);
         --tag-top: calc(var(--safe-top) + 56px);
     }
@@ -1894,6 +1940,21 @@ ui5-button {
         left: auto;
         bottom: auto;
         transform: none;
+        max-width: 100%;
+    }
+
+    /*
+     * Slider vertical à esquerda da coluna: o input gira -90deg (arrastar para cima = mais zoom). O trilho tem 60% da altura
+     * útil (mínimo 140 px) e fica fora da coluna, então não cobre o REPLAY nem a barra de abas.
+     */
+    .camera-controls .zoom-slider {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: var(--zoom-track);
+        height: 44px;
+        margin: 0;
+        transform: translate(calc(-50% - var(--controls-width) / 2 - 30px), -50%) rotate(-90deg);
     }
 
     .camera-controls .replay-button {

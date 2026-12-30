@@ -1,6 +1,6 @@
 // @ts-check
 import { AUDIO_BITRATE, RECORDER_MAX_CONCURRENT, RECORDER_SEGMENT_SECONDS, RESOLUTIONS } from "../../config/constants.js";
-import { bitrateForSize } from "../bitrate.js";
+import { bitrateForSize, effectiveFrameRate } from "../bitrate.js";
 import { orientedSize } from "../orientation.js";
 import { ZoomedSource } from "./composed-source.js";
 
@@ -349,7 +349,8 @@ export class RecorderReplayBuffer {
         this.#zoomOpening = true;
         try {
             const output = await zoomed.start(this.#stream, {
-                width: requested.width, height: requested.height, frameRate: this.#options.frameRate
+                width: requested.width, height: requested.height,
+                frameRate: effectiveFrameRate(this.#options.frameRate, this.#stream.getVideoTracks()[0]?.getSettings().frameRate)
             });
             if (!this.#running) {
                 zoomed.stop();
@@ -410,7 +411,8 @@ export class RecorderReplayBuffer {
     #videoBitrate(stream) {
         const settings = stream.getVideoTracks()[0]?.getSettings();
         const requested = RESOLUTIONS[this.#options.resolution];
-        return bitrateForSize(settings?.width || requested.width, settings?.height || requested.height);
+        const frameRate = effectiveFrameRate(this.#options.frameRate, settings?.frameRate);
+        return bitrateForSize(settings?.width || requested.width, settings?.height || requested.height, frameRate);
     }
 
     /**

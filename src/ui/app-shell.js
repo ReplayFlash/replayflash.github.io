@@ -9,7 +9,7 @@ import { setTheme } from "@ui5/webcomponents-base/dist/config/Theme.js";
 import { createTriggerController } from "../core/triggers.js";
 import { loadSettings, saveSettings } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
-import { sharedFileIdFromHash } from "../core/publication.js";
+import { setPendingLink, sharedFileIdFromHash } from "../core/publication.js";
 import { createCameraView } from "./camera-view.js";
 import { emit, h, setVisible } from "./dom.js";
 import { createPublishDialog } from "./publish-dialog.js";
@@ -26,6 +26,7 @@ import { applyTheme } from "./theme.js";
 /** @typedef {{ route: string, params: URLSearchParams }} Route */
 /** @typedef {import("../core/google-auth.js").AuthRedirectResult} AuthRedirectResult */
 /** @typedef {import("./publish-dialog.js").PublishDialog} PublishDialog */
+/** @typedef {import("../core/publication.js").LinkFilter} LinkFilter */
 
 const DEFAULT_ROUTE = "camera";
 /** @type {NavItem[]} */
@@ -110,6 +111,7 @@ function resumePublish(authResult, publishDialog, showToast) {
         publishDialog.open({ resume: authResult.action });
         return;
     }
+    setPendingLink(null);
     showToast(t(authResult.error === "denied" ? "publish.loginCancelled" : "publish.loginFailed"));
 }
 
@@ -161,7 +163,9 @@ export function mountApp(root, updates, authResult = null) {
         showToast
     };
     const publishDialog = createPublishDialog(ctx);
-    events.addEventListener("publish-request", () => publishDialog.open());
+    events.addEventListener("publish-request", (event) => {
+        publishDialog.open({ filter: /** @type {CustomEvent<LinkFilter | null>} */ (event).detail });
+    });
 
     /** @type {Partial<Record<string, View>>} */
     const views = {

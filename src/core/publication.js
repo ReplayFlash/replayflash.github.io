@@ -1,8 +1,9 @@
 // @ts-check
+import { SPORTS } from "../config/constants.js";
 import { t } from "../i18n/i18n.js";
 import { createPublicJsonFile, deleteFile, DriveError, isDriveFileId, readPublicJsonFile, renameFile, updateJsonFile } from "./drive.js";
 import { normalizePlay } from "./play-store.js";
-import { normalizeSettings } from "./settings.js";
+import { newId, normalizeSettings } from "./settings.js";
 import { parseYoutubeId } from "./youtube.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
@@ -21,16 +22,22 @@ import { parseYoutubeId } from "./youtube.js";
  */
 
 /**
- * Link publicado deste aparelho. fileId null quando nada está publicado; title é o último nome usado.
- * @typedef {{ fileId: string | null, title: string, publishedAt: number | null }} PublishState
+ * Filtro de um link: esporte ("all" = todos) e times (vazio = todos os times; só faz sentido com um esporte).
+ * @typedef {{ sport: Sport | "all", teamIds: string[] }} LinkFilter
  */
 
 /**
- * @typedef {{ title: string, plays: Play[], replays: ReplaySummary[], settings: Settings }} PublishInput
+ * Link público deste aparelho. fileId null quando é rascunho (ainda não publicado); title é o último nome usado.
+ * @typedef {{ id: string, fileId: string | null, title: string, filter: LinkFilter, publishedAt: number | null }} PublishedLink
  */
 
 /**
- * @typedef {{ state: PublishState, created: boolean, replaced: boolean }} PublishOutcome
+ * Dados do estado atual usados para montar qualquer link.
+ * @typedef {{ plays: Play[], replays: ReplaySummary[], settings: Settings }} PublishSource
+ */
+
+/**
+ * @typedef {{ link: PublishedLink, created: boolean, replaced: boolean }} PublishLinkOutcome
  */
 
 /**
@@ -41,20 +48,52 @@ const PLAY_TEXT_FIELDS = [
     "thirdTeamId", "thirdTeamName", "note"
 ];
 
-export const PUBLICATION_FORMAT = 1;
+const PUBLICATION_FORMAT = 1;
 export const TITLE_MAX = 60;
+/** @type {Readonly<LinkFilter>} */
+const ALL_FILTER = Object.freeze(/** @type {LinkFilter} */ ({ sport: "all", teamIds: [] }));
 const APP_ID = "replay-flash";
-const STORAGE_KEY = "replay-flash-publication";
+const OLD_STATE_KEY = "replay-flash-publication";
+const LINKS_KEY = "replay-flash-public-links";
+const PENDING_KEY = "replay-flash-publish-pending";
 const SHARED_HASH = /^#\/shared\/([A-Za-z0-9_-]+)/;
 
+/**
+ * Erro de publicação: "invalid" (formato errado) ou "storage" (o aparelho não gravou o link).
+ */
 export class PublicationError extends Error {
-    /** @type {"invalid"} */
+    /** @type {"invalid" | "storage"} */
     code;
 
-    constructor() {
-        super("invalid");
+    /**
+     * @param {"invalid" | "storage"} [code]
+     */
+    constructor(code = "invalid") {
+        super(code);
         this.name = "PublicationError";
-        this.code = "invalid";
+        this.code = code;
+    }
+}
+
+/**
+ * Falha ao republicar os links: `updated` links foram atualizados antes do erro, `total` é quantos tinham arquivo.
+ */
+export class PublishAllError extends Error {
+    /** @type {number} */
+    updated;
+    /** @type {number} */
+    total;
+
+    /**
+     * @param {unknown} cause
+     * @param {number} updated
+     * @param {number} total
+     */
+    constructor(cause, updated, total) {
+        super("publishAll", { cause });
+        this.name = "PublishAllError";
+        this.updated = updated;
+        this.total = total;
     }
 }
 
@@ -103,37 +142,86 @@ function fileNameFor(title) {
 }
 
 /**
- * Vídeos que têm link do YouTube (os só no aparelho não entram).
+ * Vídeo com link do YouTube (os só no aparelho não entram).
+ * @param {ReplaySummary} replay
+ * @returns {replay is ReplaySummary & { kind: "video", youtubeId: string }}
+ */
+function isPublishedVideo(replay) {
+    return replay.kind === "video" && replay.youtubeId !== null;
+}
+
+/**
+ * Vídeos do link: no filtro "todos", todos os com YouTube; com filtro, só os de lances incluídos.
+ * @param {ReplaySummary[]} replays
+ * @param {Play[]} includedPlays lances que já passaram por filterPlays
+ * @param {LinkFilter} filter
+ * @returns {ReplaySummary[]}
+ */
+export function videosFor(replays, includedPlays, filter) {
+    const videos = replays.filter(isPublishedVideo);
+    if (filter.sport === "all") {
+        return videos;
+    }
+    const replayIds = new Set(includedPlays.map((play) => play.replayId));
+    return videos.filter((video) => replayIds.has(video.id));
+}
+
+/**
  * @param {ReplaySummary[]} replays
  * @returns {PublishedVideo[]}
  */
 function publishedVideosOf(replays) {
-    return replays.flatMap((replay) => (replay.kind === "video" && replay.youtubeId !== null
-        ? [{
-            id: replay.id,
-            createdAt: replay.createdAt,
-            durationMs: replay.durationMs,
-            width: replay.width,
-            height: replay.height,
-            source: { type: "youtube", id: replay.youtubeId }
-        }]
-        : []));
+    return replays.filter(isPublishedVideo).map((replay) => ({
+        id: replay.id,
+        createdAt: replay.createdAt,
+        durationMs: replay.durationMs,
+        width: replay.width,
+        height: replay.height,
+        source: { type: "youtube", id: replay.youtubeId }
+    }));
 }
 
 /**
- * Publicação completa a partir do estado atual: todos os lances (por data) e os vídeos com YouTube.
- * @param {{ title: string, plays: Play[], replays: ReplaySummary[], settings: Settings, now?: number }} input
+ * Lance entra no filtro: esporte igual (ou "todos") e, com times, o time como autor ou como 3ª pessoa.
+ * @param {Play} play
+ * @param {LinkFilter} filter
+ * @returns {boolean}
+ */
+function matchesFilter(play, filter) {
+    if (filter.sport === "all") {
+        return true;
+    }
+    if (play.sport !== filter.sport) {
+        return false;
+    }
+    return filter.teamIds.length === 0 || filter.teamIds.includes(play.teamId) || filter.teamIds.includes(play.thirdTeamId);
+}
+
+/**
+ * Lances que cabem no filtro (sem alterar a lista original).
+ * @param {Play[]} plays
+ * @param {LinkFilter} filter
+ * @returns {Play[]}
+ */
+export function filterPlays(plays, filter) {
+    return plays.filter((play) => matchesFilter(play, filter));
+}
+
+/**
+ * Publicação do link: lances do filtro (por data) e vídeos com YouTube ligados a eles.
+ * @param {{ title: string, plays: Play[], replays: ReplaySummary[], settings: Settings, filter?: LinkFilter, now?: number }} input
  * @returns {Publication}
  */
-export function buildPublication({ title, plays, replays, settings, now = Date.now() }) {
+export function buildPublication({ title, plays, replays, settings, filter = ALL_FILTER, now = Date.now() }) {
+    const included = filterPlays(plays, filter);
     return {
         app: APP_ID,
         format: PUBLICATION_FORMAT,
         title: cleanTitle(title),
         publishedAt: now,
         metrics: settings.metrics,
-        plays: plays.map((play) => normalizePlay(play)).sort((a, b) => a.createdAt - b.createdAt),
-        videos: publishedVideosOf(replays)
+        plays: included.map((play) => normalizePlay(play)).sort((a, b) => a.createdAt - b.createdAt),
+        videos: publishedVideosOf(videosFor(replays, included, filter))
     };
 }
 
@@ -262,53 +350,214 @@ export function publicationReplays(publication) {
 }
 
 /**
- * Estado vazio: nada publicado.
- * @returns {PublishState}
+ * Cópia do filtro; com "todos" os times ficam vazios.
+ * @param {LinkFilter} filter
+ * @returns {LinkFilter}
  */
-function emptyState() {
-    return { fileId: null, title: "", publishedAt: null };
+function copyFilter(filter) {
+    return { sport: filter.sport, teamIds: filter.sport === "all" ? [] : [...filter.teamIds] };
 }
 
 /**
- * @returns {PublishState}
+ * @param {unknown} value
+ * @returns {value is Sport | "all"}
  */
-export function loadPublishState() {
+function isFilterSport(value) {
+    return value === "all" || (typeof value === "string" && SPORTS.some((sport) => sport === value));
+}
+
+/**
+ * Filtro do JSON; inválido vira null. Com "todos", os times viram [].
+ * @param {unknown} value
+ * @returns {LinkFilter | null}
+ */
+function readFilter(value) {
+    if (!isRecord(value) || !isFilterSport(value.sport) || !Array.isArray(value.teamIds)) {
+        return null;
+    }
+    const teamIds = /** @type {unknown[]} */ (value.teamIds);
+    if (!teamIds.every((id) => typeof id === "string")) {
+        return null;
+    }
+    return copyFilter({ sport: value.sport, teamIds: /** @type {string[]} */ (teamIds) });
+}
+
+/**
+ * Id do Drive, null (rascunho) ou undefined quando inválido.
+ * @param {unknown} value
+ * @returns {string | null | undefined}
+ */
+function readFileId(value) {
+    if (value === null) {
+        return null;
+    }
+    return isDriveFileId(value) ? /** @type {string} */ (value) : undefined;
+}
+
+/**
+ * Data de publicação: número finito ou null; outra coisa vira undefined (inválido).
+ * @param {unknown} value
+ * @returns {number | null | undefined}
+ */
+function readPublishedAt(value) {
+    if (value === null) {
+        return null;
+    }
+    return isFiniteNumber(value) ? value : undefined;
+}
+
+/**
+ * Link do JSON; qualquer campo inválido descarta o link.
+ * @param {unknown} value
+ * @returns {PublishedLink | null}
+ */
+function readLink(value) {
+    if (!isRecord(value)) {
+        return null;
+    }
+    const { id, title } = value;
+    const fileId = readFileId(value.fileId);
+    const filter = readFilter(value.filter);
+    const publishedAt = readPublishedAt(value.publishedAt);
+    if (typeof id !== "string" || id === "" || typeof title !== "string") {
+        return null;
+    }
+    if (fileId === undefined || filter === null || publishedAt === undefined) {
+        return null;
+    }
+    return { id, fileId, title, filter, publishedAt };
+}
+
+/**
+ * JSON lido sem lançar; texto inválido vira null.
+ * @param {string} raw
+ * @returns {unknown}
+ */
+function parseJson(raw) {
     try {
-        const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-        if (!isRecord(stored)) {
-            return emptyState();
+        return JSON.parse(raw);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Estado antigo (link único) com arquivo publicado válido; senão null.
+ * @param {string} raw
+ * @returns {{ fileId: string, title: string, publishedAt: number | null } | null}
+ */
+function readOldState(raw) {
+    const stored = parseJson(raw);
+    if (!isRecord(stored) || !isDriveFileId(stored.fileId)) {
+        return null;
+    }
+    return {
+        fileId: /** @type {string} */ (stored.fileId),
+        title: typeof stored.title === "string" ? stored.title : "",
+        publishedAt: isFiniteNumber(stored.publishedAt) ? stored.publishedAt : null
+    };
+}
+
+/**
+ * Grava a lista de links; devolve false quando o armazenamento recusou.
+ * @param {PublishedLink[]} links
+ * @returns {boolean}
+ */
+function writeLinks(links) {
+    try {
+        localStorage.setItem(LINKS_KEY, JSON.stringify(links));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Migra o link único da versão anterior para a lista (filtro "todos") e apaga o estado antigo.
+ * Estado antigo sem arquivo válido também é apagado; com arquivo, só depois de gravar a lista nova.
+ * @returns {PublishedLink[]}
+ */
+function migrateSingleLink() {
+    const raw = localStorage.getItem(OLD_STATE_KEY);
+    if (raw === null) {
+        return [];
+    }
+    const old = readOldState(raw);
+    if (old === null) {
+        localStorage.removeItem(OLD_STATE_KEY);
+        return [];
+    }
+    /** @type {PublishedLink[]} */
+    const links = [{ id: newId("link"), fileId: old.fileId, title: old.title, filter: copyFilter(ALL_FILTER), publishedAt: old.publishedAt }];
+    if (writeLinks(links)) {
+        localStorage.removeItem(OLD_STATE_KEY);
+    }
+    return links;
+}
+
+/**
+ * Links publicados deste aparelho. Na primeira leitura migra o link único antigo, se houver.
+ * @returns {PublishedLink[]}
+ */
+export function loadLinks() {
+    try {
+        const raw = localStorage.getItem(LINKS_KEY);
+        if (raw === null) {
+            return migrateSingleLink();
         }
-        return {
-            fileId: isDriveFileId(stored.fileId) ? /** @type {string} */ (stored.fileId) : null,
-            title: typeof stored.title === "string" ? stored.title : "",
-            publishedAt: isFiniteNumber(stored.publishedAt) ? stored.publishedAt : null
-        };
+        return readList(JSON.parse(raw), readLink);
     } catch {
-        return emptyState();
+        return [];
     }
 }
 
 /**
- * @param {PublishState} state
+ * Grava a lista de links; lança PublicationError("storage") quando o aparelho não grava.
+ * @param {PublishedLink[]} links
  * @returns {void}
  */
-export function savePublishState(state) {
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-        return;
+function saveLinks(links) {
+    if (!writeLinks(links)) {
+        throw new PublicationError("storage");
     }
 }
 
 /**
- * @returns {void}
+ * Link novo ainda não publicado (não grava). Com "todos", o filtro não tem times.
+ * @param {LinkFilter} [filter]
+ * @param {string} [title]
+ * @returns {PublishedLink}
  */
-export function clearPublishState() {
-    try {
-        localStorage.removeItem(STORAGE_KEY);
-    } catch {
-        return;
+export function createDraftLink(filter = ALL_FILTER, title = "") {
+    return { id: newId("link"), fileId: null, title, filter: copyFilter(filter), publishedAt: null };
+}
+
+/**
+ * Grava o link (substitui pelo id ou adiciona no fim) e devolve a lista.
+ * @param {PublishedLink} link
+ * @returns {PublishedLink[]}
+ */
+export function upsertLink(link) {
+    const links = loadLinks();
+    const index = links.findIndex((item) => item.id === link.id);
+    const next = index === -1 ? [...links, link] : links.map((item, i) => (i === index ? link : item));
+    saveLinks(next);
+    return next;
+}
+
+/**
+ * Mesmo esporte e mesmo conjunto de times (ordem não importa).
+ * @param {LinkFilter} a
+ * @param {LinkFilter} b
+ * @returns {boolean}
+ */
+export function sameFilter(a, b) {
+    if (a.sport !== b.sport) {
+        return false;
     }
+    const idsB = new Set(b.teamIds);
+    const idsA = new Set(a.teamIds);
+    return idsA.size === idsB.size && [...idsA].every((id) => idsB.has(id));
 }
 
 /**
@@ -397,50 +646,60 @@ async function updateExisting(token, fileId, name, publication) {
 }
 
 /**
- * Publica (ou atualiza) o link com os dados atuais. Se o arquivo anterior sumiu, cria outro.
+ * Publica (ou atualiza) o link com o filtro e os dados atuais. Se o arquivo anterior sumiu, cria outro (replaced true).
  * @param {string} token
- * @param {PublishInput} input
- * @returns {Promise<PublishOutcome>}
+ * @param {PublishedLink} link
+ * @param {PublishSource} source
+ * @returns {Promise<PublishLinkOutcome>}
  */
-export async function publishNow(token, input) {
-    const publication = buildPublication({ ...input, now: Date.now() });
+export async function publishLink(token, link, source) {
+    const publication = buildPublication({ ...source, title: link.title, filter: link.filter, now: Date.now() });
     const name = fileNameFor(publication.title);
-    const previous = loadPublishState();
-    const updatedId = previous.fileId === null ? null : await updateExisting(token, previous.fileId, name, publication);
-    if (updatedId !== null) {
-        return saveOutcome(updatedId, publication, false, false);
-    }
-    const createdId = await createPublicJsonFile(token, name, publication);
-    return saveOutcome(createdId, publication, true, previous.fileId !== null);
+    const updatedId = link.fileId === null ? null : await updateExisting(token, link.fileId, name, publication);
+    const created = updatedId === null;
+    const fileId = updatedId ?? (await createPublicJsonFile(token, name, publication));
+    const saved = { ...link, fileId, title: publication.title, publishedAt: publication.publishedAt };
+    upsertLink(saved);
+    return { link: saved, created, replaced: created && link.fileId !== null };
 }
 
 /**
- * Grava o estado publicado e devolve o resultado.
- * @param {string} fileId
- * @param {Publication} publication
- * @param {boolean} created
- * @param {boolean} replaced
- * @returns {PublishOutcome}
- */
-function saveOutcome(fileId, publication, created, replaced) {
-    /** @type {PublishState} */
-    const state = { fileId, title: publication.title, publishedAt: publication.publishedAt };
-    savePublishState(state);
-    return { state, created, replaced };
-}
-
-/**
- * Apaga o arquivo do Drive (se houver) e marca como não publicado, mantendo o último nome.
- * Arquivo apagado ou sem acesso não impede a desativação local; outros erros sobem.
- * @param {string} token
+ * Apaga o arquivo do Drive (se o link estiver publicado) e tira o link da lista. Rascunho não precisa de token.
+ * Arquivo apagado ou sem acesso não impede a remoção local; outros erros sobem.
+ * @param {string | null} token
+ * @param {string} linkId
  * @returns {Promise<void>}
  */
-export async function unpublish(token) {
-    const state = loadPublishState();
-    if (state.fileId !== null) {
-        await deleteOrSkip(token, state.fileId);
+export async function removeLink(token, linkId) {
+    const fileId = loadLinks().find((item) => item.id === linkId)?.fileId ?? null;
+    if (fileId !== null) {
+        if (token === null) {
+            throw new DriveError("unauthorized");
+        }
+        await deleteOrSkip(token, fileId);
     }
-    savePublishState({ fileId: null, title: state.title, publishedAt: null });
+    saveLinks(loadLinks().filter((item) => item.id !== linkId));
+}
+
+/**
+ * Republica em sequência todos os links que têm arquivo (ex.: depois de mudar o conteúdo dos lances).
+ * Erro no meio para a sequência e vira PublishAllError com `updated` (quantos já foram) e `total`.
+ * @param {string} token
+ * @param {PublishSource} source
+ * @returns {Promise<{ updated: number, total: number }>}
+ */
+export async function publishAllLinks(token, source) {
+    const published = loadLinks().filter((link) => link.fileId !== null);
+    let updated = 0;
+    for (const link of published) {
+        try {
+            await publishLink(token, link, source);
+        } catch (error) {
+            throw new PublishAllError(error, updated, published.length);
+        }
+        updated += 1;
+    }
+    return { updated, total: published.length };
 }
 
 /**
@@ -455,6 +714,37 @@ async function deleteOrSkip(token, fileId) {
         if (!isInaccessibleFile(error)) {
             throw error;
         }
+    }
+}
+
+/**
+ * Guarda o id do link que está sendo publicado ou removido antes do redirect do login (null limpa).
+ * @param {string | null} id
+ * @returns {void}
+ */
+export function setPendingLink(id) {
+    try {
+        if (id === null) {
+            sessionStorage.removeItem(PENDING_KEY);
+        } else {
+            sessionStorage.setItem(PENDING_KEY, id);
+        }
+    } catch {
+        return;
+    }
+}
+
+/**
+ * Lê e apaga o id do link pendente (null quando não há).
+ * @returns {string | null}
+ */
+export function takePendingLink() {
+    try {
+        const id = sessionStorage.getItem(PENDING_KEY);
+        sessionStorage.removeItem(PENDING_KEY);
+        return id === null || id === "" ? null : id;
+    } catch {
+        return null;
     }
 }
 

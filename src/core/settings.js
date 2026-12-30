@@ -1,13 +1,20 @@
 // @ts-check
 import {
-    DEFAULT_METRICS, DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, MAX_METRICS_PER_SPORT, MAX_PLAYERS,
-    MAX_TEAMS, METRIC_LABEL_MAX, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS, TEAM_NAME_MAX, THIRD_ROLES
+    DEFAULT_METRICS, DEFAULT_SETTINGS, FRAME_RATES, HIGH_FPS_MEMORY_BYTES, HIGH_FRAME_RATE, LIMITS, MAX_BEFORE_SECONDS_4K,
+    MAX_METRICS_PER_SPORT, MAX_PLAYERS, MAX_TEAMS, METRIC_LABEL_MAX, RESOLUTIONS, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS,
+    TEAM_NAME_MAX, THIRD_ROLES, ZOOM_MODES
 } from "../config/constants.js";
+import { bitrateForSize } from "./bitrate.js";
 import { cleanName } from "./player-list.js";
 import { metricLabel } from "./metric-labels.js";
 
 /**
  * @typedef {"480p" | "720p" | "1080p" | "2160p"} Resolution
+ */
+
+/**
+ * "auto": zoom nativo da câmera, com troca para o recorte se ela ignorar; "digital": sempre recorte.
+ * @typedef {"auto" | "digital"} ZoomPreference
  */
 
 /**
@@ -45,6 +52,7 @@ import { metricLabel } from "./metric-labels.js";
  *   afterSeconds: number,
  *   resolution: Resolution,
  *   frameRate: number,
+ *   zoomMode: ZoomPreference,
  *   facingMode: "environment" | "user",
  *   engine: "auto" | "mediarecorder",
  *   audioEnabled: boolean,
@@ -71,6 +79,7 @@ const FACING_MODES = /** @type {const} */ (["environment", "user"]);
 const ENGINES = /** @type {const} */ (["auto", "mediarecorder"]);
 const THEMES = /** @type {const} */ (["sap_horizon_dark", "sap_horizon"]);
 const PREVIEW_FITS = /** @type {const} */ (["cover", "contain"]);
+const ZOOM_MODE_KEYS = /** @type {readonly ZoomPreference[]} */ (ZOOM_MODES);
 const ID_PATTERN = /^[a-z0-9-]{1,40}$/;
 
 /**
@@ -348,12 +357,45 @@ function normalizeMetricsBySport(value) {
 }
 
 /**
- * Limite do tempo antes do botão; em 4K é menor para não estourar a memória do buffer.
+ * Segundos totais (antes + depois) que cabem no orçamento de memória do buffer em 120 fps.
+ * @param {Resolution} resolution
+ * @param {number} frameRate
+ * @returns {number}
+ */
+function highFpsTotalSeconds(resolution, frameRate) {
+    const { width, height } = RESOLUTIONS[resolution];
+    const bitsPerSecond = bitrateForSize(width, height, frameRate);
+    return Math.floor((HIGH_FPS_MEMORY_BYTES * 8) / bitsPerSecond);
+}
+
+/**
+ * Limite do tempo antes do botão. 4K tem teto fixo. Em 120 fps o limite é por bytes: bitrate x (antes + depois)
+ * precisa caber em HIGH_FPS_MEMORY_BYTES, então o tempo "depois" também desconta.
+ * @param {Resolution} resolution
+ * @param {number} [frameRate] fps pedido; ausente vale o padrão (30)
+ * @param {number} [afterSeconds] tempo depois do botão; ausente vale 0
+ * @returns {number}
+ */
+export function maxBeforeSeconds(resolution, frameRate = DEFAULTS.frameRate, afterSeconds = 0) {
+    if (resolution === "2160p") {
+        return MAX_BEFORE_SECONDS_4K;
+    }
+    if (frameRate < HIGH_FRAME_RATE) {
+        return LIMITS.beforeSeconds.max;
+    }
+    const byMemory = highFpsTotalSeconds(resolution, frameRate) - afterSeconds;
+    return Math.max(LIMITS.beforeSeconds.min, Math.min(LIMITS.beforeSeconds.max, byMemory));
+}
+
+/**
+ * fps salvo válido; 4K não usa 120 fps (cai para 60).
+ * @param {unknown} value
  * @param {Resolution} resolution
  * @returns {number}
  */
-export function maxBeforeSeconds(resolution) {
-    return resolution === "2160p" ? MAX_BEFORE_SECONDS_4K : LIMITS.beforeSeconds.max;
+function allowedFrameRate(value, resolution) {
+    const picked = pickAllowed(value, FRAME_RATES, DEFAULTS.frameRate);
+    return resolution === "2160p" && picked >= HIGH_FRAME_RATE ? 60 : picked;
 }
 
 /**
@@ -364,13 +406,16 @@ export function maxBeforeSeconds(resolution) {
 export function normalizeSettings(raw, nav = globalThis.navigator) {
     const source = typeof raw === "object" && raw !== null ? /** @type {Record<string, unknown>} */ (raw) : {};
     const resolution = allowedResolution(source.resolution, nav);
-    const beforeRange = { min: LIMITS.beforeSeconds.min, max: maxBeforeSeconds(resolution) };
+    const frameRate = allowedFrameRate(source.frameRate, resolution);
+    const afterSeconds = clampNumber(source.afterSeconds, LIMITS.afterSeconds, DEFAULTS.afterSeconds);
+    const beforeRange = { min: LIMITS.beforeSeconds.min, max: maxBeforeSeconds(resolution, frameRate, afterSeconds) };
     const sport = pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport);
     return {
         beforeSeconds: clampNumber(source.beforeSeconds, beforeRange, DEFAULTS.beforeSeconds),
-        afterSeconds: clampNumber(source.afterSeconds, LIMITS.afterSeconds, DEFAULTS.afterSeconds),
+        afterSeconds,
         resolution,
-        frameRate: pickAllowed(source.frameRate, FRAME_RATES, DEFAULTS.frameRate),
+        frameRate,
+        zoomMode: pickAllowed(source.zoomMode, ZOOM_MODE_KEYS, DEFAULTS.zoomMode),
         facingMode: pickAllowed(source.facingMode, FACING_MODES, DEFAULTS.facingMode),
         engine: pickAllowed(source.engine, ENGINES, DEFAULTS.engine),
         audioEnabled: asBoolean(source.audioEnabled, DEFAULTS.audioEnabled),

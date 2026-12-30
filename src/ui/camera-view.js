@@ -17,6 +17,7 @@ import { createAndStartReplayBuffer } from "../core/buffer/index.js";
 import { savePhoto } from "../core/photo.js";
 import { createThumbnail, createVideoFrameThumbnail } from "../core/thumbnail.js";
 import { createZoomController } from "../core/zoom.js";
+import { clearCameraSession, setCameraSession } from "../core/camera-session.js";
 import { wantsTagBar } from "../core/settings.js";
 import { requestPersistentStorage, saveReplay } from "../core/replay-store.js";
 import { createWakeLock } from "../core/wake-lock.js";
@@ -58,7 +59,8 @@ const RENEW_COALESCE_MS = 500;
 const RESTART_RENEW_DELAY_MS = 300;
 /** @type {(keyof Settings)[]} */
 const LAUNCH_FIELDS = [
-    "beforeSeconds", "afterSeconds", "resolution", "frameRate", "facingMode", "videoDeviceId", "audioDeviceId", "engine", "audioEnabled"
+    "beforeSeconds", "afterSeconds", "resolution", "frameRate", "zoomMode", "facingMode", "videoDeviceId", "audioDeviceId", "engine",
+    "audioEnabled"
 ];
 
 /**
@@ -413,13 +415,27 @@ export function createCameraView(ctx) {
      * @returns {void}
      */
     function renderZoom() {
-            const showZoom = state.running && usableZoomRange(zoom) !== null;
+        const showZoom = state.running && usableZoomRange(zoom) !== null;
         zoomControl.show(showZoom);
         layout.stage.classList.toggle("zoom-visible", showZoom);
         if (zoom) {
             zoomControl.update(zoom.range, zoom.getValue());
         }
         applyPreviewZoom(layout.video, zoom);
+    }
+
+    /**
+     * A câmera recusou ou ignorou o zoom nativo: a tela passa a mostrar o recorte e avisa.
+     * Ignora o aviso de um controlador que já não é o atual (câmera reiniciada ou desligada).
+     * @param {ZoomController} controller
+     * @returns {void}
+     */
+    function onZoomModeChange(controller) {
+        if (zoom !== controller || stream === null) {
+            return;
+        }
+        ctx.showToast(t("camera.zoomDigitalFallback"));
+        renderZoom();
     }
 
     /**
@@ -723,19 +739,19 @@ export function createCameraView(ctx) {
         warnIfAudioMissing(settings, stream);
         warnIfResolutionShort(settings, stream);
         swapPreviewVideo(stream);
-        const controller = createZoomController(stream);
+        const controller = await createZoomController(stream, settings.zoomMode, () => onZoomModeChange(controller));
         zoom = controller;
         await restoreZoom(controller, zoomCarry, settings, showZoomError);
-        const digitalZoom = controller.range.mode === "digital" ? () => controller.getDigitalFactor() : null;
         buffer = await createAndStartReplayBuffer(stream, {
             ...settings,
-            digitalZoom,
+            digitalZoom: () => controller.getDigitalFactor(),
             onRecordFallback: showRecordFallback,
             onAudioLost: showAudioLost,
             onRecorderFailure: () => requestRecovery()
         });
         await wakeLock.enable();
         launchedWith = settings;
+        setCameraSession({ stream, engine: buffer.kind, zoom: controller });
         watchedTrack = stream.getVideoTracks()[0] ?? null;
         watchedTrack?.addEventListener("ended", requestRecovery);
         state.running = true;
@@ -768,12 +784,13 @@ export function createCameraView(ctx) {
             watchedTrack = null;
             await buffer?.stop();
             buffer = null;
+            await wakeLock.disable();
+        } finally {
+            clearCameraSession();
             closeCamera(stream);
             stream = null;
             layout.video.srcObject = null;
-            await wakeLock.disable();
             state.running = false;
-        } finally {
             previewFitter.stopWatch();
             window.clearTimeout(renewTimer);
             renewTimer = 0;

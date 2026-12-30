@@ -5,14 +5,16 @@ import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/StepInput.js";
 import "@ui5/webcomponents-icons/dist/add.js";
 import "@ui5/webcomponents-icons/dist/lab.js";
-import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_TEAMS, PROBE_TIMEOUT_MS, SPORTS } from "../config/constants.js";
+import { DEFAULT_SETTINGS, FRAME_RATES, HIGH_FRAME_RATE, LIMITS, MAX_TEAMS, PROBE_TIMEOUT_MS, SPORTS } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
 import { listMediaDevices } from "../core/camera.js";
+import { cameraMaxFrameRate } from "../core/camera-session.js";
 import { sportLabel, teamLabel } from "../core/metric-labels.js";
 import { availableResolutions, maxBeforeSeconds, metricsFor, newId, teamsFor } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
 import { createBackupSection } from "./backup-section.js";
+import { createCameraDiagnostics } from "./camera-diagnostics.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
 import { createMetricsEditorDialog, metricsCountText } from "./metrics-editor-dialog.js";
 import { createPublishSection } from "./publish-section.js";
@@ -188,6 +190,18 @@ function chooseResolution(ctx, value) {
 }
 
 /**
+ * 120 fps aparece só se a câmera em uso informa esse máximo (ou se já está salvo). Sem câmera ligada: 30 e 60.
+ * @param {number} current
+ * @returns {Option[]}
+ */
+function frameRateOptions(current) {
+    const maxFps = cameraMaxFrameRate();
+    return FRAME_RATES
+        .filter((rate) => rate < HIGH_FRAME_RATE || rate === current || maxFps >= rate)
+        .map((rate) => ({ value: String(rate), text: String(rate) }));
+}
+
+/**
  * Controles de captura: tempos, resolução, fps, câmera, microfone, áudio, enquadramento da prévia e orientação.
  * @param {AppContext} ctx
  * @returns {{
@@ -207,7 +221,7 @@ function createCaptureControls(ctx) {
         ),
         frameRateSelect: createSelect(
             t("settings.fps"),
-            FRAME_RATES.map((rate) => ({ value: String(rate), text: String(rate) })),
+            [],
             (value) => ctx.updateSettings({ frameRate: Number(value) })
         ),
         cameraSelect: createSelect(t("settings.facing"), [], (value) => ctx.updateSettings(cameraPatch(value))),
@@ -408,6 +422,9 @@ export function createSettingsView(ctx) {
     const resolutionHelp = h("p", { class: "card-note" }, [
         `${t("settings.resolution.help")} ${t("settings.resolution.beforeLimit", maxBeforeSeconds("2160p"))}`
     ]);
+    const fpsHelp = h("p", { class: "card-note" });
+    /** @type {string} */
+    let frameRateKey = "";
     /** @type {DeviceLists} */
     let devices = { videoInputs: [], audioInputs: [] };
     const engineSelect = createSelect(t("settings.engine"), [
@@ -415,6 +432,12 @@ export function createSettingsView(ctx) {
         { value: "mediarecorder", text: t("settings.engine.mediarecorder") }
     ], (value) => ctx.updateSettings({ engine: /** @type {Settings["engine"]} */ (value) }));
     const engineHelp = h("p", { class: "card-note" });
+    const zoomSelect = createSelect(t("settings.zoom"), [
+        { value: "auto", text: t("settings.zoom.auto") },
+        { value: "digital", text: t("settings.zoom.digital") }
+    ], (value) => ctx.updateSettings({ zoomMode: /** @type {Settings["zoomMode"]} */ (value) }));
+    const diagnostics = createCameraDiagnostics(ctx);
+    const diagnosticsButton = h("ui5-button", { design: "Transparent" }, [t("settings.diagnostics")]);
     const themeSelect = createSelect(t("settings.theme"), [
         { value: "sap_horizon_dark", text: t("settings.theme.dark") },
         { value: "sap_horizon", text: t("settings.theme.light") }
@@ -438,12 +461,17 @@ export function createSettingsView(ctx) {
      */
     function syncControls() {
         const settings = ctx.getSettings();
-        capture.beforeInput.setAttribute("max", String(maxBeforeSeconds(settings.resolution)));
+        capture.beforeInput.setAttribute("max", String(maxBeforeSeconds(settings.resolution, settings.frameRate, settings.afterSeconds)));
         capture.beforeInput.setAttribute("value", String(settings.beforeSeconds));
         capture.afterInput.setAttribute("value", String(settings.afterSeconds));
         capture.resolutionSelect.setAttribute("value", settings.resolution);
         setVisible(resolutionHelp, settings.resolution === "2160p");
+        syncFrameRates(settings.frameRate);
         capture.frameRateSelect.setAttribute("value", String(settings.frameRate));
+        const highFpsLimit = maxBeforeSeconds(settings.resolution, HIGH_FRAME_RATE, settings.afterSeconds);
+        setVisible(fpsHelp, settings.frameRate >= HIGH_FRAME_RATE && highFpsLimit < LIMITS.beforeSeconds.max);
+        fpsHelp.textContent = t("settings.fps.help120", highFpsLimit);
+        zoomSelect.setAttribute("value", settings.zoomMode);
         capture.cameraSelect.setAttribute("value", cameraSelectValue(settings, devices.videoInputs));
         capture.micSelect.setAttribute("value", settings.audioDeviceId);
         capture.micSelect.toggleAttribute("disabled", !settings.audioEnabled);
@@ -459,6 +487,20 @@ export function createSettingsView(ctx) {
         triggers.mediaSessionSwitch.toggleAttribute("checked", settings.mediaSessionEnabled);
         renderTriggers(settings.triggerTokens);
         syncMatchControls(match, ctx);
+    }
+
+    /**
+     * Reconstrói as opções de fps só quando a lista muda (120 depende da câmera ligada).
+     * @param {number} current
+     * @returns {void}
+     */
+    function syncFrameRates(current) {
+        const options = frameRateOptions(current);
+        const key = options.map((option) => option.value).join(",");
+        if (key !== frameRateKey) {
+            frameRateKey = key;
+            setOptions(capture.frameRateSelect, options);
+        }
     }
 
     /**
@@ -555,6 +597,7 @@ export function createSettingsView(ctx) {
         ctx.triggers.probe((signal) => addProbeLine(triggers.probeLog, signal));
     }
 
+    diagnosticsButton.addEventListener("click", () => diagnostics.open());
     triggers.learnButton.addEventListener("click", () => void learnTrigger());
     triggers.probeButton.addEventListener("click", () => (probing ? stopProbe() : startProbe()));
     triggers.restoreButton.addEventListener("click", () => {
@@ -570,6 +613,7 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.resolution"), [capture.resolutionSelect]),
         resolutionHelp,
         settingRow(t("settings.fps"), [capture.frameRateSelect]),
+        fpsHelp,
         settingRow(t("settings.facing"), [capture.cameraSelect]),
         settingRow(t("settings.audio"), [capture.audioSwitch], t("settings.audio.help")),
         settingRow(t("settings.monitor"), [capture.monitorSwitch], t("settings.monitor.help")),
@@ -596,9 +640,11 @@ export function createSettingsView(ctx) {
     ]);
     const advancedCard = settingsCard(t("settings.section.advanced"), [
         settingRow(t("settings.engine"), [engineSelect]),
-        engineHelp
+        engineHelp,
+        settingRow(t("settings.zoom"), [zoomSelect], t("settings.zoom.help")),
+        h("div", { class: "button-row" }, [diagnosticsButton])
     ]);
-    const dialogs = h("div", { class: "dialog-host" }, [teamEditor.element, metricsEditor.element, confirm.element]);
+    const dialogs = h("div", { class: "dialog-host" }, [teamEditor.element, metricsEditor.element, confirm.element, diagnostics.element]);
     const root = h("section", { class: "view settings-view" }, [
         captureCard,
         createMatchCard(match),

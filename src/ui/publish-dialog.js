@@ -1,40 +1,35 @@
 // @ts-check
 
-import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Dialog.js";
-import "@ui5/webcomponents/dist/Input.js";
-import "@ui5/webcomponents-icons/dist/chain-link.js";
-import "@ui5/webcomponents-icons/dist/copy.js";
-import "@ui5/webcomponents-icons/dist/delete.js";
-import "@ui5/webcomponents-icons/dist/log.js";
-import "@ui5/webcomponents-icons/dist/refresh.js";
-import "@ui5/webcomponents-icons/dist/share-2.js";
-import "@ui5/webcomponents-icons/dist/upload.js";
 import "../styles/publish.css";
 import { listPlays } from "../core/play-store.js";
-import { listReplays } from "../core/replay-store.js";
-import { clearAccessToken, getAccessToken, signOut, startGoogleLogin } from "../core/google-auth.js";
 import { DriveError } from "../core/drive.js";
-import { cleanTitle, loadPublishState, publishNow, savePublishState, sharedLink, TITLE_MAX, unpublish } from "../core/publication.js";
+import { clearAccessToken, getAccessToken, signOut, startGoogleLogin } from "../core/google-auth.js";
+import { createDraftLink, loadLinks, PublicationError, PublishAllError, publishAllLinks, publishLink, removeLink, sameFilter, setPendingLink, takePendingLink, upsertLink } from "../core/publication.js";
+import { listReplays } from "../core/replay-store.js";
 import { copyText, shareLink } from "../core/share.js";
 import { t } from "../i18n/i18n.js";
-import { asUiInput, emit, h } from "./dom.js";
-import { formatDateTime } from "./format.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
-import { closeDialog, fieldBlock, openDialog } from "./settings-controls.js";
+import { emit, h } from "./dom.js";
+import { createLinkEditor } from "./publish-editor.js";
+import { listNodes } from "./publish-list.js";
+import { publishedText } from "./publish-format.js";
+import { closeDialog, openDialog } from "./settings-controls.js";
 
 /** @typedef {import("../core/google-auth.js").AuthAction} AuthAction */
-/** @typedef {import("../core/play-store.js").Play} Play */
-/** @typedef {import("../core/publication.js").PublishOutcome} PublishOutcome */
-/** @typedef {import("../core/publication.js").PublishState} PublishState */
-/** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
+/** @typedef {import("../core/publication.js").LinkFilter} LinkFilter */
+/** @typedef {import("../core/publication.js").PublishedLink} PublishedLink */
+/** @typedef {import("../core/publication.js").PublishSource} PublishSource */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
-/** @typedef {"Default" | "Emphasized" | "Transparent" | "Negative"} ButtonDesign */
-/** @typedef {{ plays: Play[], replays: ReplaySummary[] }} PublishContents */
-/** @typedef {{ element: HTMLElement, open: (options?: { resume?: AuthAction }) => void }} PublishDialog */
+/** @typedef {import("./publish-format.js").PublishContents} PublishContents */
+/** @typedef {{ resume?: AuthAction, filter?: LinkFilter | null }} PublishOpenOptions */
+/** @typedef {{ element: HTMLElement, open: (options?: PublishOpenOptions) => void }} PublishDialog */
+
+/** Pendência do login que publica (ou atualiza) todos os links publicados. */
+const PENDING_ALL = "all";
 
 /**
- * Lances e replays do aparelho (o que pode ir para o link).
+ * Lances e replays do aparelho (para as contagens e para publicar).
  * @returns {Promise<PublishContents>}
  */
 async function loadContents() {
@@ -43,88 +38,43 @@ async function loadContents() {
 }
 
 /**
- * Vídeos com link do YouTube (os só no aparelho não entram no link).
- * @param {ReplaySummary[]} replays
- * @returns {number}
- */
-function youtubeVideoCount(replays) {
-    return replays.filter((replay) => replay.kind === "video" && replay.youtubeId !== null).length;
-}
-
-/**
- * Aviso do resultado: link novo (o antigo tinha sumido), criado ou atualizado.
- * @param {PublishOutcome} outcome
- * @returns {string}
- */
-function publishedText(outcome) {
-    if (outcome.replaced) {
-        return t("publish.newLink");
-    }
-    return t(outcome.created ? "publish.done" : "publish.updated");
-}
-
-/**
- * Campo do nome do link, já com o valor dado.
- * @param {string} name
- * @returns {HTMLElement}
- */
-function createNameInput(name) {
-    const input = h("ui5-input", {
-        placeholder: t("publish.namePlaceholder"),
-        maxlength: TITLE_MAX,
-        "accessible-name": t("publish.nameLabel")
-    });
-    asUiInput(input).value = name;
-    return input;
-}
-
-/**
- * Botão largo com ícone; o clique vai para onClick.
- * @param {string} icon
- * @param {string} labelText
- * @param {() => void} onClick
- * @param {ButtonDesign} [design]
- * @returns {HTMLElement}
- */
-function actionButton(icon, labelText, onClick, design = "Emphasized") {
-    const button = h("ui5-button", { design, icon }, [labelText]);
-    button.addEventListener("click", onClick);
-    return button;
-}
-
-/**
- * Texto de privacidade com o link para a política (abre em outra aba).
- * @returns {HTMLElement}
- */
-function privacyNote() {
-    const link = h("a", { href: "./privacidade.html", target: "_blank", rel: "noopener" }, [t("publish.privacyLink")]);
-    return h("p", { class: "publish-hint" }, [t("publish.privacy"), " ", link]);
-}
-
-/**
- * Erro do Drive: sessão vencida limpa o token; sem internet ou falha, avisa de forma específica.
- * @param {AppContext} ctx
+ * Texto aviso para um erro do Drive (sessão vencida limpa o token).
  * @param {AuthAction} action
  * @param {unknown} error
- * @returns {void}
+ * @returns {string}
  */
-function notifyError(ctx, action, error) {
+function driveFailureText(action, error) {
     const code = error instanceof DriveError ? error.code : "failed";
     if (code === "unauthorized") {
         clearAccessToken();
-        ctx.showToast(t("publish.sessionExpired"));
-        return;
+        return t("publish.sessionExpired");
     }
     if (code === "network") {
-        ctx.showToast(t("publish.offline"));
-        return;
+        return t("publish.offline");
     }
-    ctx.showToast(t(action === "publish" ? "publish.error" : "publish.stopError"));
+    return t(action === "publish" ? "publish.error" : "publish.stopError");
 }
 
 /**
- * Diálogo "Link público": publicar, compartilhar, atualizar e desativar o link do resumo no Drive do dono.
- * O elemento devolvido é um wrapper com o diálogo e a confirmação de "Parar de publicar" (irmãos, sem aninhar).
+ * Texto do aviso para um erro de ação. Atualização de todos com parte feita ganha o "X de Y" antes do erro.
+ * @param {AuthAction} action
+ * @param {unknown} error
+ * @returns {string}
+ */
+function failureText(action, error) {
+    if (error instanceof PublicationError && error.code === "storage") {
+        return t("publish.storageError");
+    }
+    if (error instanceof PublishAllError) {
+        const partial = error.updated > 0 ? `${t("publish.updatedPartial", error.updated, error.total)} ` : "";
+        return `${partial}${failureText(action, error.cause)}`;
+    }
+    return driveFailureText(action, error);
+}
+
+/**
+ * Diálogo "Links públicos": lista de links com filtro e editor. O fluxo cuida de login, pendência e toasts.
+ * O elemento devolvido é um wrapper com o diálogo e a confirmação de "Parar" (irmãos, sem aninhar).
  * @param {AppContext} ctx
  * @returns {PublishDialog}
  */
@@ -132,26 +82,18 @@ export function createPublishDialog(ctx) {
     let busy = false;
     /** @type {PublishContents} */
     let contents = { plays: [], replays: [] };
-    /** @type {HTMLElement} */
-    let nameInput = createNameInput("");
+    /** @type {{ element: HTMLElement, setContents: (next: PublishContents) => void } | null} */
+    let editor = null;
     const confirm = createConfirmDialog();
     const body = h("div", { class: "match-dialog-body" });
     const closeButton = h("ui5-button", { design: "Transparent" }, [t("publish.close")]);
-    const dialog = h("ui5-dialog", { class: "match-dialog publish-dialog", "header-text": t("publish.title") }, [
+    const dialog = h("ui5-dialog", { class: "match-dialog publish-dialog", "header-text": t("publish.linksTitle") }, [
         body,
         h("div", { slot: "footer", class: "dialog-footer" }, [closeButton])
     ]);
     const element = h("div", { class: "dialog-host" }, [dialog, confirm.element]);
 
     /**
-     * @returns {string}
-     */
-    function readName() {
-        return String(asUiInput(nameInput).value);
-    }
-
-    /**
-     * Desabilita os botões do corpo enquanto a ação roda.
      * @param {boolean} value
      * @returns {void}
      */
@@ -162,113 +104,168 @@ export function createPublishDialog(ctx) {
     }
 
     /**
-     * Publica (ou atualiza) com os lances e vídeos do aparelho agora.
+     * @returns {void}
+     */
+    function emitChanged() {
+        emit(ctx.events, "publish-changed", null);
+    }
+
+    /**
+     * @returns {Promise<PublishSource>}
+     */
+    async function loadSource() {
+        return { ...(await loadContents()), settings: ctx.getSettings() };
+    }
+
+    /**
+     * Publica (ou atualiza) um link pelo id. Link sumido vira erro.
      * @param {string} token
-     * @param {string} title
+     * @param {string} id
      * @returns {Promise<void>}
      */
-    async function publish(token, title) {
-        contents = await loadContents();
-        const outcome = await publishNow(token, { title, plays: contents.plays, replays: contents.replays, settings: ctx.getSettings() });
+    async function publishOne(token, id) {
+        const link = loadLinks().find((item) => item.id === id);
+        if (link === undefined) {
+            throw new Error("missing link");
+        }
+        const outcome = await publishLink(token, link, await loadSource());
         ctx.showToast(publishedText(outcome));
     }
 
     /**
-     * Desativa o link: apaga o arquivo do Drive.
+     * Atualiza todos os links publicados (a regra fica no core).
      * @param {string} token
      * @returns {Promise<void>}
      */
-    async function stopPublishing(token) {
-        await unpublish(token);
-        ctx.showToast(t("publish.stopped"));
+    async function updateAll(token) {
+        const result = await publishAllLinks(token, await loadSource());
+        ctx.showToast(t("publish.updatedAll", result.updated));
     }
 
     /**
-     * Executa a ação; erro vira aviso. Devolve se deu certo.
+     * Remove o link: apaga o arquivo do Drive se estiver publicado; rascunho sai sem conta.
+     * @param {string | null} token
+     * @param {string} id
+     * @returns {Promise<void>}
+     */
+    async function removeOne(token, id) {
+        const link = loadLinks().find((item) => item.id === id);
+        const wasPublished = link !== undefined && link.fileId !== null;
+        await removeLink(token, id);
+        ctx.showToast(t(wasPublished ? "publish.stopped" : "publish.draftDeleted"));
+    }
+
+    /**
+     * Tarefa para a ação e o id (ou PENDING_ALL), com o token já na mão.
      * @param {AuthAction} action
-     * @param {string} token
-     * @param {string} title
+     * @param {string} pending
+     * @returns {(token: string) => Promise<void>}
+     */
+    function jobFor(action, pending) {
+        if (action === "unpublish") {
+            return (token) => removeOne(token, pending);
+        }
+        if (pending === PENDING_ALL) {
+            return (token) => updateAll(token);
+        }
+        return (token) => publishOne(token, pending);
+    }
+
+    /**
+     * Roda a tarefa; erro vira aviso. Devolve se deu certo.
+     * @param {AuthAction} action
+     * @param {() => Promise<void>} job
      * @returns {Promise<boolean>}
      */
-    async function attempt(action, token, title) {
+    async function attempt(action, job) {
         try {
-            if (action === "publish") {
-                await publish(token, title);
-            } else {
-                await stopPublishing(token);
-            }
+            await job();
             return true;
         } catch (error) {
-            notifyError(ctx, action, error);
+            ctx.showToast(failureText(action, error));
             return false;
         }
     }
 
     /**
-     * Sem token: guarda o nome digitado e leva ao login do Google; ao voltar, o diálogo retoma a ação.
+     * Sem conta: guarda o id pendente e leva ao login do Google. O botão fica travado (a página sai do app).
      * @param {AuthAction} action
-     * @param {string} typed
+     * @param {string} pending
      * @returns {void}
      */
-    function startLogin(action, typed) {
-        savePublishState({ ...loadPublishState(), title: cleanTitle(typed) });
+    function startLogin(action, pending) {
+        setPendingLink(pending);
         ctx.showToast(t("publish.signingIn"));
         startGoogleLogin(action, window.location.hash || "#/settings");
     }
 
     /**
-     * Roda a ação (publicar, atualizar ou parar). Sem sessão, começa pelo login.
+     * Roda a ação com a conta Google. Trava contra duplo clique; sem conta, começa pelo login.
      * @param {AuthAction} action
+     * @param {string} pending id do link ou PENDING_ALL
      * @returns {Promise<void>}
      */
-    async function run(action) {
+    async function runWithAccount(action, pending) {
         if (busy) {
             return;
         }
-        const typed = readName();
+        busy = true;
         const token = getAccessToken();
         if (token === null) {
-            startLogin(action, typed);
+            startLogin(action, pending);
             return;
         }
-        busy = true;
         setBusy(true);
-        const ok = await attempt(action, token, cleanTitle(typed));
+        const job = jobFor(action, pending);
+        const ok = await attempt(action, () => job(token));
         busy = false;
-        render(ok ? undefined : typed);
+        showList();
         if (ok) {
-            emit(ctx.events, "publish-changed", null);
+            emitChanged();
         }
     }
 
     /**
-     * Pergunta antes de desativar o link.
+     * Exclui um rascunho (sem publicação, não precisa de conta).
+     * @param {string} id
+     * @returns {Promise<void>}
+     */
+    async function deleteDraft(id) {
+        const ok = await attempt("unpublish", () => removeOne(null, id));
+        showList();
+        if (ok) {
+            emitChanged();
+        }
+    }
+
+    /**
+     * Pergunta antes de parar (apaga do Drive) um link publicado.
+     * @param {string} id
      * @returns {void}
      */
-    function confirmStop() {
+    function confirmStop(id) {
         confirm.open({
             title: t("publish.stopTitle"),
             text: t("publish.stopText"),
             confirmText: t("publish.stopConfirm"),
             negative: true,
-            onConfirm: () => void run("unpublish")
+            onConfirm: () => void runWithAccount("unpublish", id)
         });
     }
 
     /**
-     * Encerra a conta Google neste aparelho e redesenha.
+     * Encerra a conta Google neste aparelho.
      * @returns {Promise<void>}
      */
     async function signOutNow() {
-        const typed = readName();
         await signOut();
         ctx.showToast(t("publish.signedOut"));
-        render(typed);
-        emit(ctx.events, "publish-changed", null);
+        showList();
+        emitChanged();
     }
 
     /**
-     * Compartilha pelo menu do aparelho (o clique chama shareLink direto, sem await antes).
+     * Compartilha pelo menu do aparelho (chamado direto no clique, sem await antes).
      * @param {string} url
      * @returns {Promise<void>}
      */
@@ -299,119 +296,156 @@ export function createPublishDialog(ctx) {
     }
 
     /**
-     * Sem sessão, o aviso de login aparece antes do botão de publicar.
-     * @returns {HTMLElement[]}
+     * Grava um rascunho. Falha de armazenamento vira aviso e não segue.
+     * @param {PublishedLink} link
+     * @returns {boolean}
      */
-    function loginNote() {
-        return getAccessToken() === null ? [h("p", { class: "publish-hint" }, [t("publish.loginHint")])] : [];
-    }
-
-    /**
-     * Estado A: ainda não publicado. Explica o que vai, pede o nome e publica.
-     * @returns {HTMLElement[]}
-     */
-    function draftContent() {
-        const videos = youtubeVideoCount(contents.replays);
-        const notes = [
-            h("p", { class: "publish-text" }, [t("publish.intro")]),
-            h("p", { class: "publish-text" }, [t("publish.counts", contents.plays.length, videos)])
-        ];
-        if (videos === 0) {
-            notes.push(h("p", { class: "publish-hint" }, [t("publish.noVideosHint")]));
+    function saveLink(link) {
+        try {
+            upsertLink(link);
+            return true;
+        } catch {
+            ctx.showToast(t("publish.storageError"));
+            return false;
         }
-        return [
-            ...notes,
-            fieldBlock(t("publish.nameLabel"), nameInput),
-            privacyNote(),
-            ...loginNote(),
-            actionButton("upload", t("publish.publish"), () => void run("publish")),
-            ...draftSignOut()
-        ];
     }
 
     /**
-     * Sair da conta no estado A, separado do botão de publicar, só quando há sessão.
-     * @returns {HTMLElement[]}
-     */
-    function draftSignOut() {
-        const buttons = signOutButton();
-        return buttons.length === 0 ? [] : [h("div", { class: "publish-actions publish-danger" }, buttons)];
-    }
-
-    /**
-     * Ações do link: compartilhar, copiar e abrir; atualizar com o nome atual; desativar e sair da conta.
-     * @param {string} fileId
-     * @param {PublishState} state
-     * @returns {HTMLElement[]}
-     */
-    function publishedContent(fileId, state) {
-        const url = sharedLink(fileId);
-        const updated = state.publishedAt === null
-            ? []
-            : [h("p", { class: "publish-hint" }, [t("publish.updatedAt", formatDateTime(state.publishedAt))])];
-        return [
-            h("p", { class: "publish-label" }, [t("publish.linkLabel")]),
-            h("div", { class: "publish-link-box" }, [h("p", { class: "publish-link-text" }, [url])]),
-            ...updated,
-            h("div", { class: "publish-actions" }, [
-                actionButton("share-2", t("publish.share"), () => void shareUrl(url)),
-                actionButton("copy", t("publish.copy"), () => void copyUrl(url), "Default"),
-                actionButton("chain-link", t("publish.open"), () => openUrl(url), "Default")
-            ]),
-            fieldBlock(t("publish.nameLabel"), nameInput),
-            actionButton("refresh", t("publish.update"), () => void run("publish"), "Default"),
-            h("p", { class: "publish-hint" }, [t("publish.manualNote")]),
-            h("div", { class: "publish-actions publish-danger" }, [
-                actionButton("delete", t("publish.stop"), confirmStop, "Negative"),
-                ...signOutButton()
-            ])
-        ];
-    }
-
-    /**
-     * Botão de sair da conta Google, só quando há sessão.
-     * @returns {HTMLElement[]}
-     */
-    function signOutButton() {
-        if (getAccessToken() === null) {
-            return [];
-        }
-        return [actionButton("log", t("publish.signOut"), () => void signOutNow(), "Transparent")];
-    }
-
-    /**
-     * Redesenha o corpo conforme o estado salvo. O nome vem do argumento (ex.: o que foi digitado antes de um erro).
-     * @param {string} [name]
+     * @param {PublishedLink} link
      * @returns {void}
      */
-    function render(name = loadPublishState().title) {
-        const state = loadPublishState();
-        nameInput = createNameInput(name);
-        body.replaceChildren(...(state.fileId === null ? draftContent() : publishedContent(state.fileId, state)));
-    }
-
-    /**
-     * Carrega lances e vídeos para as contagens; com o resumo já carregado, retoma a ação pedida.
-     * @param {AuthAction | undefined} resume
-     * @returns {Promise<void>}
-     */
-    async function refreshCounts(resume) {
-        contents = await loadContents().catch(() => contents);
-        render(readName());
-        if (resume !== undefined) {
-            await run(resume);
+    function saveDraft(link) {
+        if (saveLink(link)) {
+            ctx.showToast(t("publish.saved"));
+            showList();
+            emitChanged();
         }
     }
 
     /**
-     * Abre o diálogo. Com resume (volta do login), executa a ação sozinha quando as contagens carregam.
-     * @param {{ resume?: AuthAction }} [options]
+     * Grava e publica (ou atualiza o mesmo link, se já estava publicado).
+     * @param {PublishedLink} link
+     * @returns {void}
+     */
+    function publishDraft(link) {
+        if (saveLink(link)) {
+            void runWithAccount("publish", link.id);
+        }
+    }
+
+    /**
+     * Ações da lista ligadas ao fluxo.
+     * @returns {import("./publish-list.js").ListActions}
+     */
+    function listActions() {
+        return {
+            publish: (link) => void runWithAccount("publish", link.id),
+            edit: (link) => showEditor(link),
+            deleteDraft: (link) => void deleteDraft(link.id),
+            stop: (link) => confirmStop(link.id),
+            share: (url) => void shareUrl(url),
+            copy: (url) => void copyUrl(url),
+            open: (url) => openUrl(url),
+            addLink: () => showEditor(createDraftLink()),
+            updateAll: () => void runWithAccount("publish", PENDING_ALL),
+            signOut: () => void signOutNow()
+        };
+    }
+
+    /**
+     * Mostra a lista de links; highlightId destaca um card e leva a ele.
+     * @param {string | null} [highlightId]
+     * @returns {void}
+     */
+    function showList(highlightId = null) {
+        editor = null;
+        body.replaceChildren(...listNodes({
+            links: loadLinks(),
+            teams: ctx.getSettings().teams,
+            highlightId,
+            hasToken: getAccessToken() !== null,
+            actions: listActions()
+        }));
+        body.querySelector(".publish-card-highlight")?.scrollIntoView({ block: "center" });
+    }
+
+    /**
+     * Abre o editor de um link (novo ou existente).
+     * @param {PublishedLink} link
+     * @returns {void}
+     */
+    function showEditor(link) {
+        editor = createLinkEditor({
+            link,
+            teams: ctx.getSettings().teams,
+            contents,
+            onBack: () => showList(),
+            onSave: saveDraft,
+            onPublish: publishDraft
+        });
+        body.replaceChildren(editor.element);
+    }
+
+    /**
+     * Com filtro de esporte (vindo do resumo): mostra o link com esse filtro, ou abre o editor com ele.
+     * @param {LinkFilter | null} filter
+     * @returns {void}
+     */
+    function openTarget(filter) {
+        if (filter === null || filter.sport === "all") {
+            showList();
+            return;
+        }
+        const existing = loadLinks().find((link) => sameFilter(link.filter, filter));
+        if (existing === undefined) {
+            showEditor(createDraftLink(filter));
+            return;
+        }
+        showList(existing.id);
+    }
+
+    /**
+     * Retoma a ação pendente depois do login: link que sumiu vira erro de publicação.
+     * @param {AuthAction} action
+     * @param {string} pending
+     * @returns {Promise<void>}
+     */
+    async function resumeAction(action, pending) {
+        const missing = action === "publish" && pending !== PENDING_ALL && !loadLinks().some((link) => link.id === pending);
+        if (missing) {
+            ctx.showToast(t("publish.error"));
+            return;
+        }
+        await runWithAccount(action, pending);
+    }
+
+    /**
+     * Carrega lances e vídeos (contagens) e, se veio do login, retoma a ação.
+     * @param {AuthAction | undefined} resume
+     * @param {string | null} pending
+     * @returns {Promise<void>}
+     */
+    async function refreshCounts(resume, pending) {
+        contents = await loadContents().catch(() => {
+            ctx.showToast(t("replays.loadError"));
+            return contents;
+        });
+        editor?.setContents(contents);
+        if (resume !== undefined && pending !== null) {
+            await resumeAction(resume, pending);
+        }
+    }
+
+    /**
+     * Abre o diálogo. Com filter (esporte escolhido no resumo), mostra o link ou o editor. Com resume, retoma a ação.
+     * @param {PublishOpenOptions} [options]
      * @returns {void}
      */
     function open(options = {}) {
-        render();
         openDialog(dialog);
-        void refreshCounts(options.resume);
+        const pending = options.resume === undefined ? null : takePendingLink();
+        openTarget(options.filter ?? null);
+        void refreshCounts(options.resume, pending);
     }
 
     closeButton.addEventListener("click", () => closeDialog(dialog));

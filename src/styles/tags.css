@@ -280,10 +280,19 @@
 
 /* Data do lance: input nativo (calendário do aparelho), com as cores dos outros campos. */
 
+/* Safari do iOS dá ao input[type=date] uma largura mínima própria: appearance none, min-width 0 e max-width 100% contêm. */
+
+.tag-editor .tag-editor-body,
+.tag-editor .tag-editor-field,
+.tag-editor .tag-editor-date {
+    min-width: 0;
+}
+
 .tag-editor .tag-editor-date {
     box-sizing: border-box;
     display: block;
     width: 100%;
+    max-width: 100%;
     min-height: 44px;
     margin: 0;
     padding: 0 12px;
@@ -293,7 +302,19 @@
     color: var(--sapTextColor);
     font: inherit;
     font-size: 16px;
+    line-height: 44px;
+    -webkit-appearance: none;
+    appearance: none;
     color-scheme: dark;
+}
+
+.tag-editor .tag-editor-date::-webkit-date-and-time-value {
+    text-align: left;
+    margin: 0;
+}
+
+.tag-editor .tag-editor-date::-webkit-calendar-picker-indicator {
+    margin-left: auto;
 }
 
 html[data-theme="light"] .tag-editor .tag-editor-date {

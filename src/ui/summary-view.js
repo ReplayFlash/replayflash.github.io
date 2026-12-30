@@ -31,6 +31,7 @@ import { createTagEditor } from "./replay-tag-editor.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Sport} Sport */
+/** @typedef {import("../core/publication.js").LinkFilter} LinkFilter */
 /** @typedef {import("../core/play-store.js").Play} Play */
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/match-report.js").StatCard} StatCard */
@@ -808,8 +809,23 @@ export function createSummaryView(ctx, shared = null) {
         if (scope.zipReplays.some((replay) => replay.hasLocalVideo)) {
             buttons.push(actionButton("download", t("summary.act.zip"), () => void downloadZip(scope)));
         }
-        buttons.push(actionButton("world", t("summary.act.publish"), () => emit(ctx.events, "publish-request", null)));
+        if (scope.team !== "") {
+            buttons.push(actionButton("world", t("summary.act.publish"), () => emit(ctx.events, "publish-request", publishFilterOf(scope))));
+        }
         return buttons;
+    }
+
+    /**
+     * Filtro do link para o esporte e o time escolhidos no resumo ("tudo" sem esporte; time "Sem time" não tem id).
+     * @param {Scope} scope
+     * @returns {LinkFilter}
+     */
+    function publishFilterOf(scope) {
+        if (scope.sport === ALL) {
+            return { sport: "all", teamIds: [] };
+        }
+        const teamIds = scope.team === ALL ? [] : [scope.team];
+        return { sport: /** @type {Sport} */ (scope.sport), teamIds };
     }
 
     /**

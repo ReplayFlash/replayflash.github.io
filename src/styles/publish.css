@@ -1,4 +1,4 @@
-/* Link público: diálogo "Link público" e card nas Configurações. Pensado para 320x568 até 932x430 (paisagem). */
+/* Links públicos: diálogo com a lista e o editor, e card nas Configurações. Pensado para 320x568 até 932x430 (paisagem). */
 
 /* O diálogo usa a classe match-dialog (margens seguras, rolagem do conteúdo e cabeçalho compacto na horizontal). */
 
@@ -17,32 +17,65 @@
     font-size: 0.85rem;
 }
 
-.publish-label {
-    margin: 0;
-    color: var(--rf-text-muted);
-    font-size: 0.85rem;
-    font-weight: 600;
-}
+/* Card de um link: nome em negrito, resumo do filtro e status, depois os botões em grade. */
 
-/* Link em caixa própria: quebra em qualquer lugar e pode ser selecionado para copiar à mão. */
-
-.publish-link-box {
+.publish-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     padding: 12px;
     border: 1px solid var(--rf-border);
     border-radius: 12px;
     background: var(--rf-surface-2);
 }
 
-.publish-link-text {
+.publish-card-highlight {
+    border-color: var(--rf-yellow);
+    box-shadow: 0 0 0 2px var(--rf-yellow);
+}
+
+.publish-card-name {
     margin: 0;
     color: var(--rf-text);
     font-weight: 600;
     overflow-wrap: anywhere;
-    user-select: text;
-    -webkit-user-select: text;
 }
 
-/* Uma ação por linha, largura total, com 44px ou mais de altura. */
+/* Um botão por linha no celular (texto inteiro, sem corte); três colunas a partir de 560px (inclusive paisagem). */
+
+.publish-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+
+@media (min-width: 560px) {
+    .publish-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.publish-grid ui5-button,
+.publish-actions ui5-button,
+.publish-card-button {
+    width: 100%;
+    min-height: 44px;
+}
+
+/* Voltar fica encostado à esquerda, sem ocupar a largura. */
+
+.publish-back {
+    display: flex;
+    justify-content: flex-start;
+}
+
+.publish-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+/* Uma ação por linha, largura total. */
 
 .publish-actions {
     display: flex;
@@ -50,16 +83,21 @@
     gap: 8px;
 }
 
-.publish-actions ui5-button,
-.publish-card-button {
-    flex: none;
-    width: 100%;
-    min-height: 44px;
-}
-
 .publish-danger {
     padding-top: 8px;
     border-top: 1px solid var(--rf-border);
+}
+
+/* Times do esporte: uma caixa por linha, texto com quebra. */
+
+.publish-teams {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.publish-teams ui5-checkbox {
+    width: 100%;
 }
 
 .publish-card-button {

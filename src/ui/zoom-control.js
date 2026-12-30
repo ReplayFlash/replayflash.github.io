@@ -78,6 +78,17 @@ export function createZoomControl(onRequest) {
     }
 
     /**
+     * Fim do arrasto (soltar ou cancelar em qualquer lugar da tela); remove o outro ouvinte para não sobrar.
+     * @returns {void}
+     */
+    function endDrag() {
+        dragging = false;
+        keepOpen();
+        window.removeEventListener("pointerup", endDrag);
+        window.removeEventListener("pointercancel", endDrag);
+    }
+
+    /**
      * Qualquer uso da barra adia o fechamento automático.
      * @returns {void}
      */
@@ -120,13 +131,8 @@ export function createZoomControl(onRequest) {
     slider.addEventListener("pointerdown", () => {
         dragging = true;
         keepOpen();
-    });
-    slider.addEventListener("pointerup", () => {
-        dragging = false;
-        keepOpen();
-    });
-    slider.addEventListener("pointercancel", () => {
-        dragging = false;
+        window.addEventListener("pointerup", endDrag, { once: true });
+        window.addEventListener("pointercancel", endDrag, { once: true });
     });
     slider.addEventListener("input", () => {
         keepOpen();

@@ -2,7 +2,7 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import { orientedSize } from "../orientation.js";
 import { BUFFER_MARGIN_SECONDS, KEYFRAME_INTERVAL_US } from "../../config/constants.js";
-import { bitrateForSize } from "../bitrate.js";
+import { bitrateForSize, effectiveFrameRate } from "../bitrate.js";
 import { drawCropped } from "../zoom.js";
 import { AudioRecorder } from "./audio-recorder.js";
 import { createAudioFrameSource, isAudioCaptureSupported } from "./audio-source.js";
@@ -19,15 +19,33 @@ export const H264_CODECS_HD = Object.freeze(["avc1.64002a", "avc1.640028", "avc1
 /** Codecs de nível alto para 4K; só entram quando o quadro passa de 1080p. */
 export const H264_CODECS_UHD = Object.freeze(["avc1.640033", "avc1.640034"]);
 const HD_MAX_SIDE = 1920;
+/** Macroblocos por segundo do nível 4.2 (limite dos codecs de H264_CODECS_HD); acima disso o nível 5.x é necessário. */
+const LEVEL_42_MACROBLOCKS_PER_SECOND = 522_240;
+const MACROBLOCK_SIZE = 16;
 
 /**
- * Codecs candidatos para o tamanho do quadro: em quadros maiores que 1080p, os de nível alto vêm antes.
+ * Taxa de macroblocos por segundo do quadro (ex.: 720p a 120 fps = 432 mil; 1080p a 120 fps = 979 mil).
  * @param {number} width
  * @param {number} height
+ * @param {number} frameRate
+ * @returns {number}
+ */
+function macroblocksPerSecond(width, height, frameRate) {
+    return Math.ceil(width / MACROBLOCK_SIZE) * Math.ceil(height / MACROBLOCK_SIZE) * frameRate;
+}
+
+/**
+ * Codecs candidatos para o quadro: acima de 1080p ou de um nível 4.2 de macroblocos (ex.: 1080p a 120 fps),
+ * os de nível alto vêm antes.
+ * @param {number} width
+ * @param {number} height
+ * @param {number} [frameRate] fps do encoder; ausente vale 30
  * @returns {readonly string[]}
  */
-export function codecsFor(width, height) {
-    return Math.max(width, height) > HD_MAX_SIDE ? [...H264_CODECS_UHD, ...H264_CODECS_HD] : H264_CODECS_HD;
+export function codecsFor(width, height, frameRate = 30) {
+    const needsHighLevel = Math.max(width, height) > HD_MAX_SIDE
+        || macroblocksPerSecond(width, height, frameRate) > LEVEL_42_MACROBLOCKS_PER_SECOND;
+    return needsHighLevel ? [...H264_CODECS_UHD, ...H264_CODECS_HD] : H264_CODECS_HD;
 }
 
 const HAVE_CURRENT_DATA = 2;
@@ -168,6 +186,9 @@ export class WebCodecsReplayBuffer {
     /** @type {BufferOptions} */
     #options;
 
+    /** @type {number} fps do encoder: o pedido, limitado ao que a câmera entrega */
+    #frameRate;
+
     /** @type {HTMLVideoElement | null} */
     #video = null;
 
@@ -213,6 +234,7 @@ export class WebCodecsReplayBuffer {
     constructor(stream, options) {
         this.#stream = stream;
         this.#options = options;
+        this.#frameRate = effectiveFrameRate(options.frameRate, stream.getVideoTracks()[0]?.getSettings().frameRate);
         this.#hasAudio = stream.getAudioTracks().length > 0;
     }
 
@@ -322,10 +344,13 @@ export class WebCodecsReplayBuffer {
         this.#lastKeyTimestamp = -Infinity;
         this.#encodeFailed = false;
 
-        const bitrate = bitrateForSize(this.#width, this.#height);
+        const bitrate = bitrateForSize(this.#width, this.#height, this.#frameRate);
         const codec = await this.#findCodec(bitrate);
         if (!codec) {
             throw new Error("unsupported");
+        }
+        if (!this.#running) {
+            return;
         }
         const encoder = new VideoEncoder({
             output: (chunk, meta) => this.#onChunk(chunk, meta),
@@ -338,7 +363,7 @@ export class WebCodecsReplayBuffer {
             width: this.#width,
             height: this.#height,
             bitrate,
-            framerate: this.#options.frameRate,
+            framerate: this.#frameRate,
             latencyMode: "realtime",
             avc: { format: "avc" }
         });
@@ -350,8 +375,8 @@ export class WebCodecsReplayBuffer {
      * @returns {Promise<string | null>}
      */
     async #findCodec(bitrate) {
-        for (const codec of codecsFor(this.#width, this.#height)) {
-            if (await isCodecSupported(codec, this.#width, this.#height, bitrate, this.#options.frameRate)) {
+        for (const codec of codecsFor(this.#width, this.#height, this.#frameRate)) {
+            if (await isCodecSupported(codec, this.#width, this.#height, bitrate, this.#frameRate)) {
                 return codec;
             }
         }
@@ -430,7 +455,7 @@ export class WebCodecsReplayBuffer {
             return;
         }
         const nowMs = performance.now();
-        if (nowMs - this.#lastFrameMs < 1000 / this.#options.frameRate - 2) {
+        if (nowMs - this.#lastFrameMs < 1000 / this.#frameRate - 2) {
             return;
         }
         if (encoder.encodeQueueSize > MAX_ENCODE_QUEUE_SIZE) {
@@ -483,7 +508,7 @@ export class WebCodecsReplayBuffer {
     #onChunk(chunk, meta) {
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
-        const duration = chunk.duration ?? frameDurationUs(this.#options.frameRate);
+        const duration = chunk.duration ?? frameDurationUs(this.#frameRate);
         this.#chunks.push({ type: chunk.type, timestamp: chunk.timestamp, duration, data });
         if (meta?.decoderConfig) {
             this.#decoderConfig = meta.decoderConfig;
@@ -562,7 +587,7 @@ export class WebCodecsReplayBuffer {
         if (chunks.length === 0 || !decoderConfig) {
             throw new Error("emptyBuffer");
         }
-        const size = { width: this.#width, height: this.#height, frameRate: this.#options.frameRate, rotation };
+        const size = { width: this.#width, height: this.#height, frameRate: this.#frameRate, rotation };
         const audio = this.#audio?.selectTrack(chunks) ?? null;
         const { blob, durationMs, hasAudio } = this.#mux(chunks, decoderConfig, size, audio);
         const targetDurationMs = beforeMs + afterMs;

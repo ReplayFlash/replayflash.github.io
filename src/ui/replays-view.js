@@ -36,6 +36,7 @@ import { ALL, matchesPlayFilter, sanitizeFilter, summaryHash } from "./replay-pl
 import { createSharePartsDialog } from "./share-parts-dialog.js";
 import { createTagEditor, playSummaryText } from "./replay-tag-editor.js";
 import { createYoutubeDialog } from "./youtube-dialog.js";
+import { createPlaybackSpeed } from "./playback-speed.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/replay-store.js").MediaKindFilter} MediaKindFilter */
@@ -182,6 +183,7 @@ function createEmptyState() {
  * @returns {{
  *   player: HTMLElement, playerVideo: HTMLVideoElement, playerImage: HTMLImageElement, playerFrame: HTMLIFrameElement,
  *   playerOffline: HTMLElement, playerTitle: HTMLElement, playerTag: HTMLElement, closeButton: HTMLElement,
+ *   playerSpeed: import("./playback-speed.js").PlaybackSpeed,
  *   shareButton: HTMLElement, tagButton: HTMLElement, youtubeButton: HTMLElement, downloadButton: HTMLElement,
  *   deleteButton: HTMLElement
  * }}
@@ -209,13 +211,14 @@ function createPlayer() {
     const downloadButton = playerAction("download", "replays.download", false, "replays.short.download");
     const deleteButton = playerAction("delete", "replays.delete", true, "replays.short.delete");
     const actions = h("div", { class: "player-actions" }, [shareButton, tagButton, youtubeButton, downloadButton, deleteButton]);
+    const playerSpeed = createPlaybackSpeed(playerVideo);
     const player = h("ui5-dialog", { class: "replay-dialog" }, [
         header,
-        h("div", { class: "replay-player" }, [playerVideo, playerImage, playerFrame, playerOffline]),
+        h("div", { class: "replay-player" }, [playerVideo, playerImage, playerFrame, playerOffline, playerSpeed.element]),
         actions
     ]);
     return {
-        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton,
+        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton, playerSpeed,
         shareButton, tagButton, youtubeButton, downloadButton, deleteButton
     };
 }
@@ -314,7 +317,7 @@ export function createReplaysView(ctx) {
     const grid = h("div", { class: "day-list" });
     const { empty, emptyTitle, emptyAction } = createEmptyState();
     const {
-        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton,
+        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton, playerSpeed,
         shareButton, tagButton, youtubeButton, downloadButton, deleteButton
     } = createPlayer();
     const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
@@ -651,11 +654,12 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Botão Resumo: some sem replays e no modo seleção, para o título ter a linha toda.
+     * Botão Resumo: some só no modo seleção, para o título ter a linha toda. Sem replays continua visível,
+     * porque lances sem vídeo ainda aparecem no Resumo.
      * @returns {void}
      */
     function renderSummaryButton() {
-        setVisible(summaryButton, allReplays.length > 0 && !selectMode);
+        setVisible(summaryButton, !selectMode);
     }
 
     /**
@@ -774,10 +778,12 @@ export function createReplaysView(ctx) {
         const photo = replay.kind === "photo";
         setVisible(playerVideo, !photo);
         setVisible(playerImage, photo);
+        playerSpeed.show(!photo);
         if (photo) {
             playerImage.src = url;
             return;
         }
+        playerSpeed.reset();
         playerVideo.src = url;
     }
 
@@ -817,6 +823,7 @@ export function createReplaysView(ctx) {
         playerFrame.style.aspectRatio = frameRatio(replay);
         setVisible(playerVideo, false);
         setVisible(playerImage, false);
+        playerSpeed.show(false);
         setVisible(downloadButton, false);
         setVisible(shareButton, true);
         applyConnection(replay);
@@ -1010,6 +1017,7 @@ export function createReplaysView(ctx) {
      * @returns {void}
      */
     function clearMedia() {
+        playerSpeed.show(false);
         playerVideo.pause();
         playerVideo.removeAttribute("src");
         playerVideo.load();
