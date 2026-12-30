@@ -1,0 +1,148 @@
+/* YouTube: diálogo "Subir no YouTube", player com o vídeo embutido e selo do card. Pensado para 320x568 até 932x430. */
+
+/* Passos numerados: texto simples em blocos com borda, botões largos (44px ou mais). */
+
+.youtube-body {
+    gap: 16px;
+}
+
+.youtube-step {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--rf-border);
+    border-radius: 12px;
+    background: var(--rf-surface-2);
+}
+
+.youtube-step-title {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0;
+    color: var(--rf-text);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.youtube-step-num {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--rf-yellow);
+    color: var(--rf-on-yellow);
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+.youtube-hint {
+    margin: 0;
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+}
+
+.youtube-title-text,
+.youtube-link-text {
+    margin: 0;
+    color: var(--rf-text);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+/* Uma ação por linha, largura total: sem reticências em 320px. */
+
+.youtube-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.youtube-actions ui5-button {
+    flex: none;
+    width: 100%;
+    min-height: 44px;
+}
+
+.youtube-danger {
+    padding-top: 8px;
+    border-top: 1px solid var(--rf-border);
+}
+
+/* Campo do link com 16px: evita zoom automático no iPhone ao focar. */
+
+.youtube-link-input {
+    width: 100%;
+    font-size: 16px;
+}
+
+/* Player com o YouTube embutido: proporção do replay (inline, fallback 16:9), largura total, centralizado como o <video>. */
+
+.player-frame {
+    display: block;
+    flex: none;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    height: auto;
+    max-height: 70dvh;
+    margin: auto 0;
+    border: 0;
+    background: #000;
+}
+
+.replay-dialog[stretch] .player-frame {
+    max-height: 100%;
+}
+
+.player-offline {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    margin: 0;
+    padding: 16px;
+    background: #000;
+    color: #ffffff;
+    font-weight: 600;
+    text-align: center;
+}
+
+/* Selo do card: canto superior direito (o círculo de seleção fica no esquerdo). Não passa da largura do card. */
+
+.card-youtube {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: calc(100% - 16px);
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.card-youtube ui5-icon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: #ffffff;
+}
+
+.card-youtube-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

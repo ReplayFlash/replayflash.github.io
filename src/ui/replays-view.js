@@ -6,19 +6,23 @@ import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents/dist/Icon.js";
 import "@ui5/webcomponents-icons/dist/accept.js";
 import "@ui5/webcomponents-icons/dist/camera.js";
+import "@ui5/webcomponents-icons/dist/chain-link.js";
 import "@ui5/webcomponents-icons/dist/decline.js";
 import "@ui5/webcomponents-icons/dist/play.js";
 import "@ui5/webcomponents-icons/dist/tag.js";
+import "@ui5/webcomponents-icons/dist/upload.js";
 import "@ui5/webcomponents-icons/dist/video.js";
 import { buildReplaysArchive, loadReplayFiles, planShareParts } from "../core/export.js";
 import { dayKey } from "../core/match-report.js";
 import {
-    buildArchiveFileName, buildReplayFileName, canShareFile, canShareFiles, downloadBlob, shareFile, shareFiles
+    buildArchiveFileName, buildReplayFileName, canShareFile, canShareFiles, downloadBlob, shareFile, shareFiles, shareLink,
+    toReplayFile
 } from "../core/share.js";
 import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
 import {
     deleteReplay, deleteReplays, filterByKind, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays
 } from "../core/replay-store.js";
+import { youtubeEmbedUrl, youtubeWatchUrl } from "../core/youtube.js";
 import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration, formatTime } from "./format.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
@@ -27,10 +31,11 @@ import { createHeader, playerAction, setBatchLabels } from "./replays-header.js"
 import {
     areAllSelected, pruneSelection, selectionTitle, toggleSelectedId
 } from "./replay-selection.js";
-import { createDayGroup, groupReplaysByDay } from "./replay-day-group.js";
+import { createDayGroup, groupReplaysByDay, youtubeBadges } from "./replay-day-group.js";
 import { ALL, matchesPlayFilter, sanitizeFilter, summaryHash } from "./replay-play-filter.js";
 import { createSharePartsDialog } from "./share-parts-dialog.js";
 import { createTagEditor, playSummaryText } from "./replay-tag-editor.js";
+import { createYoutubeDialog } from "./youtube-dialog.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/replay-store.js").MediaKindFilter} MediaKindFilter */
@@ -62,6 +67,24 @@ const COUNT_KEYS = {
  */
 function shownDurationMs(replay) {
     return Math.min(replay.durationMs, replay.targetDurationMs);
+}
+
+/**
+ * Proporção do player do YouTube: a do próprio replay; sem medida, 16:9.
+ * @param {ReplaySummary} replay
+ * @returns {string}
+ */
+function frameRatio(replay) {
+    return replay.width > 0 && replay.height > 0 ? `${replay.width} / ${replay.height}` : "16 / 9";
+}
+
+/**
+ * Tamanho no card. Replay só no YouTube não tem arquivo no aparelho: mostra "YouTube" no lugar de "0 B".
+ * @param {ReplaySummary} replay
+ * @returns {string}
+ */
+function cardSizeText(replay) {
+    return replay.hasLocalVideo ? formatBytes(replay.size) : t("youtube.action");
 }
 
 /**
@@ -129,6 +152,16 @@ function announcePlaysRemoved(replays, events) {
 }
 
 /**
+ * Texto de exclusão: com algum replay que tem link do YouTube, avisa que o vídeo lá continua.
+ * @param {string} text
+ * @param {ReplaySummary[]} replays
+ * @returns {string}
+ */
+function withYoutubeNote(text, replays) {
+    return replays.some((replay) => replay.youtubeId) ? `${text} ${t("youtube.deleteNote")}` : text;
+}
+
+/**
  * Estado vazio: ícone, texto e atalho para a câmera.
  * @returns {{ empty: HTMLElement, emptyTitle: HTMLElement, emptyAction: HTMLElement }}
  */
@@ -145,17 +178,24 @@ function createEmptyState() {
 }
 
 /**
- * Diálogo de reprodução: X no topo e ações grandes embaixo. Mostra vídeo ou foto.
+ * Diálogo de reprodução: X no topo e ações grandes embaixo. Mostra vídeo ou foto; sem cópia no aparelho, o YouTube embutido.
  * @returns {{
- *   player: HTMLElement, playerVideo: HTMLVideoElement, playerImage: HTMLImageElement, playerTitle: HTMLElement,
- *   playerTag: HTMLElement,
- *   closeButton: HTMLElement, shareButton: HTMLElement, tagButton: HTMLElement, downloadButton: HTMLElement,
+ *   player: HTMLElement, playerVideo: HTMLVideoElement, playerImage: HTMLImageElement, playerFrame: HTMLIFrameElement,
+ *   playerOffline: HTMLElement, playerTitle: HTMLElement, playerTag: HTMLElement, closeButton: HTMLElement,
+ *   shareButton: HTMLElement, tagButton: HTMLElement, youtubeButton: HTMLElement, downloadButton: HTMLElement,
  *   deleteButton: HTMLElement
  * }}
  */
 function createPlayer() {
     const playerVideo = /** @type {HTMLVideoElement} */ (h("video", { controls: true, playsinline: true, autoplay: true }));
     const playerImage = /** @type {HTMLImageElement} */ (h("img", { class: "player-image", alt: "" }));
+    const playerFrame = /** @type {HTMLIFrameElement} */ (h("iframe", {
+        class: "player-frame is-hidden",
+        title: t("youtube.playerTitle"),
+        allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
+        allowfullscreen: true
+    }));
+    const playerOffline = h("p", { class: "player-offline is-hidden" }, [t("youtube.offline")]);
     const playerTitle = h("span", { class: "player-title" });
     const playerTag = h("span", { class: "player-tag" });
     const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", class: "player-close", tooltip: t("replays.close") });
@@ -165,15 +205,19 @@ function createPlayer() {
     ]);
     const shareButton = playerAction("share", "replays.share", false, "replays.short.share");
     const tagButton = playerAction("tag", "tag.edit", false, "replays.short.tag");
+    const youtubeButton = playerAction("upload", "youtube.action", false, "youtube.action");
     const downloadButton = playerAction("download", "replays.download", false, "replays.short.download");
     const deleteButton = playerAction("delete", "replays.delete", true, "replays.short.delete");
-    const actions = h("div", { class: "player-actions" }, [shareButton, tagButton, downloadButton, deleteButton]);
+    const actions = h("div", { class: "player-actions" }, [shareButton, tagButton, youtubeButton, downloadButton, deleteButton]);
     const player = h("ui5-dialog", { class: "replay-dialog" }, [
         header,
-        h("div", { class: "replay-player" }, [playerVideo, playerImage]),
+        h("div", { class: "replay-player" }, [playerVideo, playerImage, playerFrame, playerOffline]),
         actions
     ]);
-    return { player, playerVideo, playerImage, playerTitle, playerTag, closeButton, shareButton, tagButton, downloadButton, deleteButton };
+    return {
+        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton,
+        shareButton, tagButton, youtubeButton, downloadButton, deleteButton
+    };
 }
 
 /**
@@ -270,16 +314,18 @@ export function createReplaysView(ctx) {
     const grid = h("div", { class: "day-list" });
     const { empty, emptyTitle, emptyAction } = createEmptyState();
     const {
-        player, playerVideo, playerImage, playerTitle, playerTag, closeButton, shareButton, tagButton, downloadButton, deleteButton
+        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton,
+        shareButton, tagButton, youtubeButton, downloadButton, deleteButton
     } = createPlayer();
     const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
     const deleteAllDialog = createConfirmDialog(t("replays.deleteAll.title"), "");
     const tagEditor = createTagEditor(ctx, onTagEditorClose);
+    const youtubeDialog = createYoutubeDialog(ctx, { onChanged: onYoutubeChanged });
     const sharePartsDialog = createSharePartsDialog(ctx, { onZip: saveArchive, onDone: () => { if (selectMode) { exitSelectMode(); } } });
     const liveRegion = h("p", { class: "visually-hidden", "aria-live": "polite" });
     const root = h("section", { class: "view replays-view" }, [
         header, liveRegion, grid, empty, player, deleteDialog.dialog, deleteAllDialog.dialog,
-        tagEditor.element, sharePartsDialog.element
+        tagEditor.element, youtubeDialog.element, sharePartsDialog.element
     ]);
     const narrowScreen = window.matchMedia(NARROW_SCREEN_QUERY);
     const canShareAll = canShareFiles([new File([], "replay.mp4", { type: "video/mp4" })]);
@@ -301,11 +347,19 @@ export function createReplaysView(ctx) {
     }
 
     /**
+     * Alvos com cópia no aparelho: só eles são compartilhados ou baixados (replays só no YouTube ficam de fora).
+     * @returns {ReplaySummary[]}
+     */
+    function localTargets() {
+        return batchTargets().filter((replay) => replay.hasLocalVideo);
+    }
+
+    /**
      * Mais de uma parte: o envio passa pelo diálogo de partes e não carrega tudo na memória de uma vez.
      * @returns {boolean}
      */
     function needsParts() {
-        return planShareParts(batchTargets()).length > 1;
+        return planShareParts(localTargets()).length > 1;
     }
 
     /**
@@ -314,11 +368,11 @@ export function createReplaysView(ctx) {
      * @returns {void}
      */
     function updateBatchButtons() {
-        const noTargets = batchTargets().length === 0;
+        const noLocal = localTargets().length === 0;
         const sharePending = readyFiles === null && !needsParts();
-        batch.shareButton.toggleAttribute("disabled", batchBusy || noTargets || sharePending);
-        batch.downloadButton.toggleAttribute("disabled", batchBusy || noTargets);
-        batch.deleteButton.toggleAttribute("disabled", batchBusy || noTargets);
+        batch.shareButton.toggleAttribute("disabled", batchBusy || noLocal || sharePending);
+        batch.downloadButton.toggleAttribute("disabled", batchBusy || noLocal);
+        batch.deleteButton.toggleAttribute("disabled", batchBusy || batchTargets().length === 0);
     }
 
     /**
@@ -356,7 +410,7 @@ export function createReplaysView(ctx) {
             updateBatchButtons();
             return;
         }
-        const pending = loadReplayFiles(batchTargets());
+        const pending = loadReplayFiles(localTargets());
         pendingFiles = pending;
         pending.then(
             (files) => {
@@ -532,7 +586,7 @@ export function createReplaysView(ctx) {
      */
     function createCardMedia(replay) {
         const selectBadge = h("span", { class: "select-badge" }, [h("ui5-icon", { name: "accept", "aria-hidden": "true" })]);
-        return h("span", { class: "card-media" }, [createThumbnail(replay), ...createOverlays(replay), selectBadge]);
+        return h("span", { class: "card-media" }, [createThumbnail(replay), ...createOverlays(replay), ...youtubeBadges(replay), selectBadge]);
     }
 
     /**
@@ -546,7 +600,7 @@ export function createReplaysView(ctx) {
             h("span", { class: "card-date" }, [formatTime(replay.createdAt)]),
             h("span", { class: "card-tag" }),
             h("span", { class: "card-team" }),
-            h("span", { class: "card-meta" }, [formatBytes(replay.size)])
+            h("span", { class: "card-meta" }, [cardSizeText(replay)])
         ]);
         applyCardPlay(card, replay, playFilter.team === ALL);
         card.dataset.id = replay.id;
@@ -728,26 +782,108 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Carrega o blob e abre o diálogo de reprodução.
+     * Botão YouTube só para vídeo; o ícone mostra se já há link (corrente) ou se falta subir (nuvem).
+     * @param {ReplaySummary} replay
+     * @returns {void}
+     */
+    function updateYoutubeAction(replay) {
+        setVisible(youtubeButton, replay.kind === "video");
+        youtubeButton.querySelector("ui5-icon")?.setAttribute("name", replay.youtubeId ? "chain-link" : "upload");
+    }
+
+    /**
+     * Com cópia no aparelho: vídeo ou foto, com o compartilhar pelo arquivo e o baixar.
+     * @param {ReplaySummary} replay
+     * @param {Blob} blob
+     * @returns {void}
+     */
+    function showLocalMedia(replay, blob) {
+        playerUrl = URL.createObjectURL(blob);
+        showMedia(replay, playerUrl);
+        playerFrame.removeAttribute("src");
+        setVisible(playerFrame, false);
+        setVisible(playerOffline, false);
+        setVisible(downloadButton, true);
+        setVisible(shareButton, canShareFile(toReplayFile(replay, blob)));
+    }
+
+    /**
+     * Sem cópia no aparelho: o YouTube embutido, ou o aviso quando não há internet. Só compartilha o link (sem baixar).
+     * @param {ReplaySummary} replay
+     * @returns {void}
+     */
+    function showYoutubeMedia(replay) {
+        playerFrame.removeAttribute("src");
+        playerFrame.style.aspectRatio = frameRatio(replay);
+        setVisible(playerVideo, false);
+        setVisible(playerImage, false);
+        setVisible(downloadButton, false);
+        setVisible(shareButton, true);
+        applyConnection(replay);
+        window.addEventListener("online", onConnectionChange);
+        window.addEventListener("offline", onConnectionChange);
+    }
+
+    /**
+     * Com internet, o iframe do YouTube; sem internet, o aviso. Ao voltar a conexão, o iframe carrega de novo.
+     * @param {ReplaySummary} replay
+     * @returns {void}
+     */
+    function applyConnection(replay) {
+        const online = navigator.onLine;
+        setVisible(playerFrame, online);
+        setVisible(playerOffline, !online);
+        if (!online) {
+            playerFrame.removeAttribute("src");
+        } else if (replay.youtubeId && !playerFrame.hasAttribute("src")) {
+            playerFrame.setAttribute("src", youtubeEmbedUrl(replay.youtubeId));
+        }
+    }
+
+    /**
+     * Conexão mudou com o player no modo YouTube (online/offline da janela).
+     * @returns {void}
+     */
+    function onConnectionChange() {
+        if (selected && !selectedBlob) {
+            applyConnection(selected);
+        }
+    }
+
+    /**
+     * Escolhe o modo do player: cópia local quando existe, senão o YouTube.
+     * @param {ReplaySummary} replay
+     * @param {Blob | null} blob
+     * @returns {void}
+     */
+    function showPlayerMedia(replay, blob) {
+        updateYoutubeAction(replay);
+        if (blob) {
+            showLocalMedia(replay, blob);
+            return;
+        }
+        showYoutubeMedia(replay);
+    }
+
+    /**
+     * Carrega o blob (se houver) e abre o diálogo de reprodução. Sem cópia, toca pelo YouTube (com link).
      * @param {ReplaySummary} replay
      * @returns {Promise<void>}
      */
     async function openReplay(replay) {
         try {
             const blob = await getReplayBlob(replay.id);
-            if (!blob) {
+            if (!blob && !replay.youtubeId) {
                 ctx.showToast(t("replays.loadError"));
                 returnToRequester();
                 return;
             }
-            revokePlayerUrl();
+            clearMedia();
             selected = replay;
             selectedBlob = blob;
-            playerUrl = URL.createObjectURL(blob);
-            showMedia(replay, playerUrl);
+            showPlayerMedia(replay, blob);
             playerTitle.textContent = formatDateTime(replay.createdAt);
             setText(playerTag, playSummaryText(replay.play));
-            setVisible(shareButton, canShareFile(toFile(replay, blob)));
             player.toggleAttribute("stretch", narrowScreen.matches);
             player.setAttribute("open", "");
         } catch {
@@ -777,15 +913,6 @@ export function createReplaysView(ctx) {
         if (!player.hasAttribute("open")) {
             returnToRequester();
         }
-    }
-
-    /**
-     * @param {ReplaySummary} replay
-     * @param {Blob} blob
-     * @returns {File}
-     */
-    function toFile(replay, blob) {
-        return new File([blob], buildReplayFileName(replay.createdAt, replay.mimeType, replay.play), { type: replay.mimeType });
     }
 
     /**
@@ -879,17 +1006,64 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Libera o player: pausa, limpa as fontes e revoga a URL.
+     * Para a mídia (vídeo, foto ou o YouTube embutido) e revoga a URL do blob; o som para na hora.
      * @returns {void}
      */
-    function releasePlayer() {
+    function clearMedia() {
         playerVideo.pause();
         playerVideo.removeAttribute("src");
         playerVideo.load();
         playerImage.removeAttribute("src");
+        playerFrame.removeAttribute("src");
+        window.removeEventListener("online", onConnectionChange);
+        window.removeEventListener("offline", onConnectionChange);
         revokePlayerUrl();
-        selected = null;
         selectedBlob = null;
+    }
+
+    /**
+     * Libera o player ao fechar: mídia parada e replay esquecido.
+     * @returns {void}
+     */
+    function releasePlayer() {
+        clearMedia();
+        selected = null;
+    }
+
+    /**
+     * Link ou cópia local mudou no diálogo do YouTube: com o player aberto, ajusta o modo e avisa as outras telas.
+     * @param {ReplaySummary} summary
+     * @returns {void}
+     */
+    function onYoutubeChanged(summary) {
+        if (selected?.id === summary.id && player.hasAttribute("open")) {
+            refreshOpenPlayer(summary);
+        }
+        emit(ctx.events, "replay-updated", summary);
+    }
+
+    /**
+     * Cópia local apagada com o player aberto: passa a tocar pelo YouTube. Com cópia, só atualiza o botão.
+     * @param {ReplaySummary} summary
+     * @returns {void}
+     */
+    function refreshOpenPlayer(summary) {
+        selected = summary;
+        if (!summary.hasLocalVideo) {
+            clearMedia();
+            showYoutubeMedia(summary);
+        }
+        updateYoutubeAction(summary);
+    }
+
+    /**
+     * Abre o diálogo "Subir no YouTube" do replay aberto no player.
+     * @returns {void}
+     */
+    function openYoutubeDialog() {
+        if (selected) {
+            youtubeDialog.open(selected, selectedBlob);
+        }
     }
 
     /**
@@ -905,21 +1079,44 @@ export function createReplaysView(ctx) {
     function openSingleDelete() {
         const photo = selected?.kind === "photo";
         deleteDialog.dialog.setAttribute("header-text", photo ? t("replays.deleteConfirm.photoTitle") : t("replays.deleteConfirm.title"));
-        deleteDialog.text.textContent = t("replays.deleteConfirm.text");
+        deleteDialog.text.textContent = withYoutubeNote(t("replays.deleteConfirm.text"), selected ? [selected] : []);
         setPlaysCheckbox(deleteDialog, selected ? [selected] : []);
         deleteDialog.dialog.setAttribute("open", "");
     }
 
     /**
+     * Com cópia no aparelho, compartilha o arquivo; só no YouTube, compartilha o link.
      * @returns {Promise<void>}
      */
     async function share() {
-        if (!selected || !selectedBlob) {
+        if (!selected) {
+            return;
+        }
+        if (!selectedBlob) {
+            await shareYoutubeLink(selected);
             return;
         }
         try {
-            await shareFile(toFile(selected, selectedBlob));
+            await shareFile(toReplayFile(selected, selectedBlob));
         } catch {
+            ctx.showToast(t("replays.shareError"));
+        }
+    }
+
+    /**
+     * Compartilha só o link do YouTube: menu do aparelho, ou cópia quando não há suporte.
+     * @param {ReplaySummary} replay
+     * @returns {Promise<void>}
+     */
+    async function shareYoutubeLink(replay) {
+        if (!replay.youtubeId) {
+            return;
+        }
+        const result = await shareLink(youtubeWatchUrl(replay.youtubeId));
+        if (result === "copied") {
+            ctx.showToast(t("youtube.linkCopied"));
+        }
+        if (result === "failed") {
             ctx.showToast(t("replays.shareError"));
         }
     }
@@ -968,7 +1165,7 @@ export function createReplaysView(ctx) {
             ctx.showToast(t("replays.shareAllError"));
             return;
         }
-        const targets = batchTargets();
+        const targets = localTargets();
         sharePartsDialog.open(targets, planShareParts(targets));
     }
 
@@ -1049,7 +1246,7 @@ export function createReplaysView(ctx) {
      * @returns {Promise<void>}
      */
     async function downloadBatch() {
-        const targets = batchTargets();
+        const targets = localTargets();
         if (selectMode && targets.length === 1) {
             await downloadSingle(targets[0]);
             return;
@@ -1067,7 +1264,7 @@ export function createReplaysView(ctx) {
         const titleKey = selectMode ? "replays.deleteSelected.title" : DELETE_ALL_TITLE_KEYS[filter];
         deleteAllDialog.dialog.setAttribute("header-text", t(titleKey));
         const base = count === 1 ? t("replays.deleteAll.textOne") : t("replays.deleteAll.text", count);
-        deleteAllDialog.text.textContent = base;
+        deleteAllDialog.text.textContent = withYoutubeNote(base, batchTargets());
         setPlaysCheckbox(deleteAllDialog, batchTargets());
         deleteAllDialog.dialog.setAttribute("open", "");
     }
@@ -1100,6 +1297,7 @@ export function createReplaysView(ctx) {
     playerVideo.addEventListener("loadedmetadata", seekToPlaybackStart);
     shareButton.addEventListener("click", () => void share());
     tagButton.addEventListener("click", openTagEditor);
+    youtubeButton.addEventListener("click", openYoutubeDialog);
     downloadButton.addEventListener("click", download);
     deleteButton.addEventListener("click", openSingleDelete);
     closeButton.addEventListener("click", closePlayer);

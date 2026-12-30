@@ -1,5 +1,6 @@
 // @ts-check
 /** @typedef {import("./play-store.js").Play} Play */
+/** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
 
 const DOWNLOAD_REVOKE_DELAY_MS = 60_000;
 const PLAY_SLUG_MAX = 24;
@@ -135,4 +136,50 @@ export function downloadBlob(blob, fileName) {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_REVOKE_DELAY_MS);
+}
+
+/**
+ * Arquivo do replay com o nome de sempre (o mesmo do compartilhar e do download).
+ * @param {ReplaySummary} replay
+ * @param {Blob} blob
+ * @returns {File}
+ */
+export function toReplayFile(replay, blob) {
+    const name = buildReplayFileName(replay.createdAt, replay.mimeType, replay.play);
+    return new File([blob], name, { type: replay.mimeType });
+}
+
+/**
+ * Copia um texto para a área de transferência. Sem suporte ou sem permissão, devolve false.
+ * @param {string} text
+ * @returns {Promise<boolean>}
+ */
+export async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Compartilha o link pelo menu do aparelho; sem suporte, copia. Se o menu falhar (que não seja cancelamento), tenta copiar.
+ * O share é chamado sem await antes (gesto do usuário).
+ * @param {string} url
+ * @returns {Promise<"shared" | "copied" | "cancelled" | "failed">}
+ */
+export async function shareLink(url) {
+    if (typeof navigator.share !== "function") {
+        return (await copyText(url)) ? "copied" : "failed";
+    }
+    try {
+        await navigator.share({ url });
+        return "shared";
+    } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+            return "cancelled";
+        }
+        return (await copyText(url)) ? "copied" : "failed";
+    }
 }

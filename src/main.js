@@ -8,6 +8,7 @@ import { registerSW } from "virtual:pwa-register";
 import "./styles/app.css";
 import "./styles/tags.css";
 import "./styles/replays-day.css";
+import "./styles/youtube.css";
 import "./styles/summary.css";
 import "./styles/bubble.css";
 import { loadSettings } from "./core/settings.js";

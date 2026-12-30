@@ -743,7 +743,7 @@ export function createSummaryView(ctx) {
         if (scope.plays.length > 0) {
             buttons.push(actionButton("download", t("summary.act.csv"), () => downloadCsv(scope)));
         }
-        if (scope.zipReplays.length > 0) {
+        if (scope.zipReplays.some((replay) => replay.hasLocalVideo)) {
             buttons.push(actionButton("download", t("summary.act.zip"), () => void downloadZip(scope)));
         }
         return section(t("summary.share"), h("div", { class: "summary-actions" }, buttons));

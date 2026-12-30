@@ -4,6 +4,7 @@ import { t } from "../i18n/i18n.js";
 import { listPlays, normalizePlay, upsertPlays } from "./play-store.js";
 import { getReplayBlob, importReplay, listReplays } from "./replay-store.js";
 import { normalizeSettings } from "./settings.js";
+import { parseYoutubeId } from "./youtube.js";
 import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
 
 /** @typedef {import("./settings.js").Settings} Settings */
@@ -20,7 +21,8 @@ import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
 
 /**
  * Metadados de um vídeo no backup: `file` e `thumb` são nomes de entrada dentro do ZIP (thumb null sem miniatura).
- * @typedef {Omit<ReplaySummary, "thumbnail" | "play"> & { file: string, thumb: string | null }} BackupReplayMeta
+ * `file` é null quando o vídeo só está no YouTube (sem arquivo de mídia; exige youtubeId).
+ * @typedef {Omit<ReplaySummary, "thumbnail" | "play"> & { file: string | null, thumb: string | null }} BackupReplayMeta
  */
 
 /**
@@ -29,8 +31,9 @@ import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
  */
 
 /**
- * Backup lido e validado, pronto para confirmação e para applyBackup. Vídeos já vêm com o blob e a miniatura.
- * @typedef {{ kind: BackupKind, settings: Settings | null, plays: Play[], replays: { summary: ReplaySummary, blob: Blob, play: Play | null }[] }} BackupContents
+ * Backup lido e validado, pronto para confirmação e para applyBackup. Vídeos já vêm com a miniatura; `blob` é null
+ * quando o replay só está no YouTube.
+ * @typedef {{ kind: BackupKind, settings: Settings | null, plays: Play[], replays: { summary: ReplaySummary, blob: Blob | null, play: Play | null }[] }} BackupContents
  */
 
 export const INVALID_BACKUP = "invalidBackup";
@@ -170,7 +173,27 @@ function readPlays(value) {
 }
 
 /**
- * Metadados de vídeo válidos; campo faltando ou com tipo errado descarta o vídeo.
+ * ID do YouTube gravado no backup; campo ausente ou inválido vira null (backups antigos não têm o campo).
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function toYoutubeId(value) {
+    return typeof value === "string" ? parseYoutubeId(value) : null;
+}
+
+/**
+ * Arquivo de mídia do vídeo: nome dentro do ZIP, ou null quando o vídeo só existe no YouTube.
+ * @param {unknown} file
+ * @param {string | null} youtubeId
+ * @returns {file is string | null}
+ */
+function isMediaEntry(file, youtubeId) {
+    return typeof file === "string" || (file === null && youtubeId !== null);
+}
+
+/**
+ * Metadados de vídeo válidos; campo faltando ou com tipo errado descarta o vídeo. Sem arquivo de mídia, o vídeo
+ * só é válido se tiver youtubeId.
  * @param {unknown} value
  * @returns {BackupReplayMeta | null}
  */
@@ -179,8 +202,9 @@ function toReplayMeta(value) {
         return null;
     }
     const { id, kind, file, mimeType, createdAt, durationMs, targetDurationMs, size, width, height } = value;
-    if (typeof id !== "string" || id === "" || typeof kind !== "string" || !MEDIA_KINDS.includes(kind)
-        || typeof file !== "string" || typeof mimeType !== "string" || !isNumber(createdAt) || !isNumber(durationMs)
+    const youtubeId = kind === "video" ? toYoutubeId(value.youtubeId) : null;
+    if (!isMediaEntry(file, youtubeId) || typeof id !== "string" || id === "" || typeof kind !== "string" || !MEDIA_KINDS.includes(kind)
+        || typeof mimeType !== "string" || !isNumber(createdAt) || !isNumber(durationMs)
         || !isNumber(targetDurationMs) || !isNumber(size) || !isNumber(width) || !isNumber(height)) {
         return null;
     }
@@ -195,24 +219,38 @@ function toReplayMeta(value) {
         width,
         height,
         file,
-        thumb: typeof value.thumb === "string" ? value.thumb : null
+        thumb: typeof value.thumb === "string" ? value.thumb : null,
+        youtubeId,
+        hasLocalVideo: file !== null
     };
 }
 
 /**
- * Resumo do vídeo com a miniatura (do ZIP) e o lance já juntado.
+ * Resumo do vídeo com a miniatura (do ZIP), o blob (null se não veio no backup) e o lance já juntado.
  * @param {BackupReplayMeta} meta
  * @param {Map<string, Blob>} files
+ * @param {Blob | null} blob
  * @param {Play | null} play
  * @returns {ReplaySummary}
  */
-function toSummary(meta, files, play) {
-    const { file, thumb, ...rest } = meta;
-    return { ...rest, thumbnail: thumb ? (files.get(thumb) ?? null) : null, play };
+function toSummary(meta, files, blob, play) {
+    const { file, thumb, hasLocalVideo, ...rest } = meta;
+    return { ...rest, hasLocalVideo: blob !== null, thumbnail: thumb ? (files.get(thumb) ?? null) : null, play };
 }
 
 /**
- * Vídeos do backup que estão no ZIP; sem o arquivo de mídia o vídeo é ignorado.
+ * Blob do vídeo que está no ZIP; null quando o arquivo não veio (vídeo só no YouTube ou arquivo ausente).
+ * @param {BackupReplayMeta} meta
+ * @param {Map<string, Blob>} files
+ * @returns {Blob | null}
+ */
+function mediaBlob(meta, files) {
+    const media = meta.file ? files.get(meta.file) : undefined;
+    return media ? new Blob([media], { type: meta.mimeType }) : null;
+}
+
+/**
+ * Vídeos do backup: com arquivo no ZIP ou só com youtubeId (blob null). Sem os dois, o vídeo é ignorado.
  * @param {unknown} value
  * @param {Map<string, Blob>} files
  * @param {Play[]} plays
@@ -226,14 +264,14 @@ function readReplays(value, files, plays) {
     const replays = [];
     for (const item of value) {
         const meta = toReplayMeta(item);
-        const media = meta ? files.get(meta.file) : undefined;
-        if (!meta || !media) {
+        const blob = meta ? mediaBlob(meta, files) : null;
+        if (!meta || (blob === null && meta.youtubeId === null)) {
             continue;
         }
         const play = plays.find((candidate) => candidate.replayId === meta.id) ?? null;
         replays.push({
-            summary: toSummary(meta, files, play),
-            blob: new Blob([media], { type: meta.mimeType }),
+            summary: toSummary(meta, files, blob, play),
+            blob,
             play
         });
     }
@@ -343,7 +381,7 @@ function describeSettings(settings) {
  * @returns {string}
  */
 function describeVideos(replays) {
-    const bytes = replays.reduce((total, item) => total + item.blob.size, 0);
+    const bytes = replays.reduce((total, item) => total + (item.blob?.size ?? 0), 0);
     return t(
         "backup.videosPart",
         countText(replays.length, "backup.videos.one", "backup.videos.many"),
@@ -426,21 +464,25 @@ function mediaExtension(mimeType) {
 
 /**
  * Metadados do vídeo para o backup.json, sem blob e sem miniatura; os nomes dos arquivos dentro do ZIP.
+ * Sem blob (hasBlob false) o `file` é null.
  * @param {ReplaySummary} summary
+ * @param {boolean} hasBlob
  * @returns {BackupReplayMeta}
  */
-function toBackupMeta(summary) {
+function toBackupMeta(summary, hasBlob) {
     const { thumbnail, play, ...rest } = summary;
     return {
         ...rest,
-        file: `media/${summary.id}.${mediaExtension(summary.mimeType)}`,
+        hasLocalVideo: hasBlob,
+        file: hasBlob ? `media/${summary.id}.${mediaExtension(summary.mimeType)}` : null,
         thumb: thumbnail ? `thumbs/${summary.id}.jpg` : null
     };
 }
 
 /**
  * Backup completo em ZIP (sem compressão): backup.json, media/<id>.<ext> e thumbs/<id>.jpg.
- * Vídeos sem blob gravado são deixados de fora. Propaga Error("archiveTooLarge") se não couber num ZIP.
+ * Vídeo sem blob e sem youtubeId fica de fora; vídeo só no YouTube entra com os metadados, a miniatura e sem arquivo de mídia.
+ * Propaga Error("archiveTooLarge") se não couber num ZIP.
  * @param {ReplaySummary[]} summaries
  * @param {Play[]} plays
  * @param {Settings} settings
@@ -453,12 +495,14 @@ export async function buildFullBackup(summaries, plays, settings) {
     const replays = [];
     for (const summary of summaries) {
         const blob = await getReplayBlob(summary.id);
-        if (blob === null) {
+        if (blob === null && summary.youtubeId === null) {
             continue;
         }
-        const meta = toBackupMeta(summary);
+        const meta = toBackupMeta(summary, blob !== null);
         replays.push(meta);
-        mediaEntries.push({ name: meta.file, blob, lastModified: summary.createdAt });
+        if (blob && meta.file) {
+            mediaEntries.push({ name: meta.file, blob, lastModified: summary.createdAt });
+        }
         if (summary.thumbnail && meta.thumb) {
             mediaEntries.push({ name: meta.thumb, blob: summary.thumbnail, lastModified: summary.createdAt });
         }

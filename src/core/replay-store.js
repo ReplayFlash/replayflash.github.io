@@ -3,6 +3,7 @@ import { STORE_PLAYS, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/consta
 import { openTransaction } from "./db.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
 import { buildPlay, detachPlays, getStoredPlay, normalizePlay } from "./play-store.js";
+import { parseYoutubeId } from "./youtube.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {import("./play-store.js").PlayInput} PlayInput */
@@ -10,7 +11,8 @@ import { buildPlay, detachPlays, getStoredPlay, normalizePlay } from "./play-sto
 
 /**
  * Replay com o lance anotado (play) já juntado; null quando não há anotação.
- * @typedef {{ id: string, kind: "video" | "photo", createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null, play: Play | null }} ReplaySummary
+ * `youtubeId` é o vídeo publicado no YouTube (null se não há); `hasLocalVideo` diz se o blob ainda está no aparelho.
+ * @typedef {{ id: string, kind: "video" | "photo", createdAt: number, durationMs: number, targetDurationMs: number, mimeType: string, size: number, width: number, height: number, thumbnail: Blob | null, play: Play | null, youtubeId: string | null, hasLocalVideo: boolean }} ReplaySummary
  */
 
 /**
@@ -19,8 +21,8 @@ import { buildPlay, detachPlays, getStoredPlay, normalizePlay } from "./play-sto
  */
 
 /**
- * Registro gravado antes dos campos `targetDurationMs`, `kind` e `playId` existirem (ou com a anotação antiga `tag`).
- * @typedef {Omit<ReplayRecord, "targetDurationMs" | "kind" | "playId"> & { targetDurationMs?: number, kind?: "video" | "photo", playId?: string | null, tag?: LegacyTag | null }} StoredReplayRecord
+ * Registro gravado antes dos campos `targetDurationMs`, `kind`, `playId`, `youtubeId` e `hasLocalVideo` existirem (ou com a anotação antiga `tag`).
+ * @typedef {Omit<ReplayRecord, "targetDurationMs" | "kind" | "playId" | "youtubeId" | "hasLocalVideo"> & { targetDurationMs?: number, kind?: "video" | "photo", playId?: string | null, youtubeId?: string | null, hasLocalVideo?: boolean, tag?: LegacyTag | null }} StoredReplayRecord
  */
 
 /**
@@ -37,7 +39,8 @@ import { buildPlay, detachPlays, getStoredPlay, normalizePlay } from "./play-sto
  */
 
 /**
- * Preenche os campos de registros antigos: sem `targetDurationMs` vale a duração gravada; sem `kind` é vídeo.
+ * Preenche os campos de registros antigos: sem `targetDurationMs` vale a duração gravada; sem `kind` é vídeo;
+ * sem `youtubeId` não há link; sem `hasLocalVideo` o vídeo está no aparelho.
  * A anotação antiga `tag` é descartada (já virou lance na migração).
  * @param {StoredReplayRecord} stored
  * @returns {ReplayRecord}
@@ -48,7 +51,9 @@ function normalizeRecord(stored) {
         ...fields,
         kind: stored.kind ?? "video",
         targetDurationMs: stored.targetDurationMs ?? stored.durationMs,
-        playId: stored.playId ?? null
+        playId: stored.playId ?? null,
+        youtubeId: stored.youtubeId ?? null,
+        hasLocalVideo: stored.hasLocalVideo ?? true
     };
 }
 
@@ -92,7 +97,9 @@ export async function saveReplay(input) {
         width: input.width,
         height: input.height,
         thumbnail: input.thumbnail,
-        playId: null
+        playId: null,
+        youtubeId: null,
+        hasLocalVideo: true
     };
     const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS], "readwrite");
     transaction.objectStore(STORE_REPLAYS).put(record);
@@ -131,6 +138,60 @@ export async function setReplayPlay(replayId, input) {
     }
     const nextRecord = { ...record, playId: play?.id ?? null };
     replays.put(nextRecord);
+    await awaitTransaction(transaction);
+    return toSummary(nextRecord, new Map(play ? [[play.id, play]] : []));
+}
+
+/**
+ * Grava (ou remove, com null) o id do vídeo no YouTube e devolve o resumo com o lance.
+ * Lança Error("notFound") se o replay não existir; remover o link de um replay sem cópia local lança Error("onlyOnYoutube");
+ * um id que não é de YouTube válido lança Error("invalidYoutubeId").
+ * @param {string} id
+ * @param {string | null} youtubeId
+ * @returns {Promise<ReplaySummary>}
+ */
+export async function setReplayYoutube(id, youtubeId) {
+    if (youtubeId !== null && parseYoutubeId(youtubeId) !== youtubeId) {
+        throw new Error("invalidYoutubeId");
+    }
+    const transaction = await openTransaction([STORE_REPLAYS, STORE_PLAYS], "readwrite");
+    const replays = transaction.objectStore(STORE_REPLAYS);
+    const stored = /** @type {StoredReplayRecord | undefined} */ (await awaitRequest(replays.get(id)));
+    if (!stored) {
+        throw new Error("notFound");
+    }
+    const record = normalizeRecord(stored);
+    if (youtubeId === null && !record.hasLocalVideo) {
+        throw new Error("onlyOnYoutube");
+    }
+    const nextRecord = { ...record, youtubeId };
+    replays.put(nextRecord);
+    const play = record.playId ? await getStoredPlay(transaction, record.playId) : undefined;
+    await awaitTransaction(transaction);
+    return toSummary(nextRecord, new Map(play ? [[play.id, play]] : []));
+}
+
+/**
+ * Apaga a cópia local do vídeo (blob) de um replay que já tem youtubeId; o replay continua, com miniatura, lance e data.
+ * Lança Error("notFound") se o replay não existir e Error("noYoutube") se ele não tem link do YouTube.
+ * @param {string} id
+ * @returns {Promise<ReplaySummary>}
+ */
+export async function removeLocalVideo(id) {
+    const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS, STORE_PLAYS], "readwrite");
+    const replays = transaction.objectStore(STORE_REPLAYS);
+    const stored = /** @type {StoredReplayRecord | undefined} */ (await awaitRequest(replays.get(id)));
+    if (!stored) {
+        throw new Error("notFound");
+    }
+    const record = normalizeRecord(stored);
+    if (record.youtubeId === null) {
+        throw new Error("noYoutube");
+    }
+    transaction.objectStore(STORE_REPLAY_BLOBS).delete(id);
+    const nextRecord = { ...record, hasLocalVideo: false, size: 0 };
+    replays.put(nextRecord);
+    const play = record.playId ? await getStoredPlay(transaction, record.playId) : undefined;
     await awaitTransaction(transaction);
     return toSummary(nextRecord, new Map(play ? [[play.id, play]] : []));
 }
@@ -232,40 +293,57 @@ export function deleteReplay(id, options = {}) {
 }
 
 /**
- * "imported": vídeo novo, gravado com o seu lance. "linked": o vídeo já existia e recebeu o lance do backup.
- * "skipped": o vídeo já existia e o backup não tem lance para ele (nada muda).
+ * "imported": vídeo novo, gravado com o seu lance. "linked": o vídeo já existia e recebeu o lance e/ou o link do YouTube do backup.
+ * "skipped": o vídeo já existia e o backup não traz nada novo para ele (nada muda).
  * @typedef {"imported" | "linked" | "skipped"} ImportOutcome
  */
 
 /**
- * Lance do backup passa a apontar para o vídeo; o lance antigo do vídeo (outro id) é apagado.
+ * Vídeo que já existe: o lance do backup passa a apontar para ele (o lance antigo, de outro id, é apagado)
+ * e o youtubeId do backup é gravado se o local não tem um. Sem nada novo, não grava nada.
  * @param {IDBTransaction} transaction
  * @param {ReplayRecord} record
- * @param {Play} play
+ * @param {string | null} youtubeId
+ * @param {Play | null} play
  * @returns {ImportOutcome}
  */
-function linkExistingReplay(transaction, record, play) {
-    if (record.playId && record.playId !== play.id) {
-        transaction.objectStore(STORE_PLAYS).delete(record.playId);
+function relinkExistingReplay(transaction, record, youtubeId, play) {
+    const nextYoutubeId = record.youtubeId ?? youtubeId;
+    const youtubeChanged = nextYoutubeId !== record.youtubeId;
+    if (!play && !youtubeChanged) {
+        return "skipped";
     }
-    transaction.objectStore(STORE_PLAYS).put({ ...play, replayId: record.id });
-    transaction.objectStore(STORE_REPLAYS).put({ ...record, playId: play.id });
+    let playId = record.playId;
+    if (play) {
+        if (record.playId && record.playId !== play.id) {
+            transaction.objectStore(STORE_PLAYS).delete(record.playId);
+        }
+        transaction.objectStore(STORE_PLAYS).put({ ...play, replayId: record.id });
+        playId = play.id;
+    }
+    transaction.objectStore(STORE_REPLAYS).put({ ...record, playId, youtubeId: nextYoutubeId });
     return "linked";
 }
 
 /**
- * Vídeo novo: registro, blob e lance (se houver) entram juntos.
+ * Vídeo novo: registro, blob (se houver) e lance (se houver) entram juntos. Sem blob, o replay fica só no YouTube.
  * @param {IDBTransaction} transaction
  * @param {ReplaySummary} summary
- * @param {Blob} blob
+ * @param {Blob | null} blob
  * @param {Play | null} play
  * @returns {ImportOutcome}
  */
 function addImportedReplay(transaction, summary, blob, play) {
-    transaction.objectStore(STORE_REPLAYS).put(toRecord(summary, play?.id ?? null));
-    /** @type {ReplayBlobRecord} */
-    const blobRecord = { id: summary.id, blob };
-    transaction.objectStore(STORE_REPLAY_BLOBS).put(blobRecord);
+    transaction.objectStore(STORE_REPLAYS).put({
+        ...toRecord(summary, play?.id ?? null),
+        hasLocalVideo: blob !== null,
+        size: blob ? summary.size : 0
+    });
+    if (blob) {
+        /** @type {ReplayBlobRecord} */
+        const blobRecord = { id: summary.id, blob };
+        transaction.objectStore(STORE_REPLAY_BLOBS).put(blobRecord);
+    }
     if (play) {
         transaction.objectStore(STORE_PLAYS).put({ ...play, replayId: summary.id });
     }
@@ -273,10 +351,10 @@ function addImportedReplay(transaction, summary, blob, play) {
 }
 
 /**
- * Restaura um vídeo de backup com o id original e o seu lance (se houver). Se o vídeo já existe, não mexe no
- * vídeo: só vincula o lance do backup a ele (quando o backup tem lance).
+ * Restaura um vídeo de backup com o id original, o seu lance (se houver) e o link do YouTube (se houver).
+ * Blob null = replay só no YouTube. Se o replay já existe, não mexe no vídeo: só vincula o lance e/ou o youtubeId do backup.
  * @param {ReplaySummary} summary
- * @param {Blob} blob
+ * @param {Blob | null} blob
  * @param {Play | null} play
  * @returns {Promise<ImportOutcome>}
  */
@@ -286,7 +364,7 @@ export async function importReplay(summary, blob, play) {
     /** @type {ImportOutcome} */
     let outcome;
     if (stored) {
-        outcome = play ? linkExistingReplay(transaction, normalizeRecord(stored), play) : "skipped";
+        outcome = relinkExistingReplay(transaction, normalizeRecord(stored), summary.youtubeId, play);
     } else {
         outcome = addImportedReplay(transaction, summary, blob, play);
     }

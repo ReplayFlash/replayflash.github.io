@@ -1,6 +1,8 @@
 // @ts-check
 
 import "@ui5/webcomponents/dist/Button.js";
+import "@ui5/webcomponents/dist/Icon.js";
+import "@ui5/webcomponents-icons/dist/chain-link.js";
 import "@ui5/webcomponents-icons/dist/document-text.js";
 import { dayKey, formatDayLabel } from "../core/match-report.js";
 import { t } from "../i18n/i18n.js";
@@ -40,6 +42,23 @@ export function dayLabel(day) {
         return t("replays.day.yesterday");
     }
     return formatDayLabel(day);
+}
+
+/**
+ * Selo do card de replay com link do YouTube: ícone de corrente; sem cópia no aparelho, o texto "Só no YouTube".
+ * @param {ReplaySummary} replay
+ * @returns {HTMLElement[]} vazio quando o replay não tem link
+ */
+export function youtubeBadges(replay) {
+    if (!replay.youtubeId) {
+        return [];
+    }
+    const label = replay.hasLocalVideo ? t("youtube.badge") : t("youtube.onlyBadge");
+    const children = [h("ui5-icon", { name: "chain-link", "aria-hidden": "true" })];
+    if (!replay.hasLocalVideo) {
+        children.push(h("span", { class: "card-youtube-text" }, [label]));
+    }
+    return [h("span", { class: "card-youtube", role: "img", "aria-label": label, title: label }, children)];
 }
 
 /**
