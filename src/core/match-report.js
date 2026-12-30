@@ -1,23 +1,31 @@
 // @ts-check
 import { getLanguage, t } from "../i18n/i18n.js";
-import { playRolesText, sportLabel } from "./metric-labels.js";
+import { sportLabel } from "./metric-labels.js";
+import { sameName } from "./settings.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {{ name: string, team: string, count: number }} RankingEntry */
 /** @typedef {{ key: string, title: string, total: number, ranking: RankingEntry[] }} StatCard */
 /** @typedef {{ total: number, cards: StatCard[] }} MatchStats */
-/** @typedef {{ key: string, title: string, total: number, entries: Map<string, RankingEntry> }} CardBuilder */
+/** Pessoa dentro de um card: nome (grafia da primeira ocorrência), quantidade e contagem de cada time. @typedef {{ name: string, count: number, teams: Map<string, number> }} PersonCount */
+/** @typedef {{ key: string, title: string, total: number, entries: Map<string, PersonCount> }} CardBuilder */
 /**
  * Goleiro no ranking: gols sofridos (3ª pessoa de lances "conceded") e defesas (lances "save" dele).
  * faced = sofridos + defesas; savePct = defesas ÷ enfrentados, em porcentagem arredondada (0 sem chutes).
  * @typedef {{ name: string, team: string, conceded: number, saves: number, faced: number, savePct: number }} KeeperStat
  */
 /** @typedef {{ name: string, team: string, conceded: number, saves: number }} KeeperCount */
+/**
+ * Uma contagem que um lance faz num card: a chave do card, o título dele, a pessoa e o time dela.
+ * @typedef {{ key: string, title: string, name: string, team: string }} Contribution
+ */
 
 const ALL_DAYS_KEY = "all";
 const CSV_BOM = "\uFEFF";
 const CSV_SEPARATOR = ";";
 const CSV_LINE_END = "\r\n";
+const MEDALS = ["🥇", "🥈", "🥉"];
+const CONCEDED_SEGMENT = "/third:conceded";
 
 /**
  * @param {number} value
@@ -118,22 +126,57 @@ function displayName(name) {
 }
 
 /**
- * Soma uma pessoa (ou "sem nome") no card; o ranking é separado por time.
+ * Todas as contagens de um lance: o próprio tipo de lance, a 2ª pessoa (se houver) e a 3ª pessoa (se houver).
+ * @param {Play} play
+ * @returns {Contribution[]}
+ */
+function contributionsOf(play) {
+    /** @type {Contribution[]} */
+    const items = [{ key: metricCardKey(play), title: play.metricLabel, name: play.player, team: play.teamName }];
+    if (hasSecondPerson(play)) {
+        items.push({ key: `${metricCardKey(play)}/second`, title: play.secondLabel, name: play.second, team: play.teamName });
+    }
+    if (hasThirdPerson(play)) {
+        items.push({ key: thirdCardKey(play), title: play.thirdLabel, name: play.third, team: play.thirdTeamName });
+    }
+    return items;
+}
+
+/**
+ * Soma uma pessoa no card. A pessoa é agrupada só pelo nome (sem diferenciar maiúsculas e espaços nas pontas);
+ * o time vem depois, pelo mais frequente.
  * @param {Map<string, CardBuilder>} cards
- * @param {string} key
- * @param {string} title
- * @param {string} name
- * @param {string} team
+ * @param {Contribution} item
  * @returns {void}
  */
-function addEntry(cards, key, title, name, team) {
+function addEntry(cards, { key, title, name, team }) {
     const card = cards.get(key) ?? { key, title, total: 0, entries: new Map() };
-    const entryKey = JSON.stringify([team, name]);
-    const entry = card.entries.get(entryKey) ?? { name: displayName(name), team, count: 0 };
-    entry.count += 1;
-    card.entries.set(entryKey, entry);
+    const personKey = name.trim().toLocaleLowerCase();
+    const person = card.entries.get(personKey) ?? { name: displayName(name), count: 0, teams: new Map() };
+    person.count += 1;
+    if (team !== "") {
+        person.teams.set(team, (person.teams.get(team) ?? 0) + 1);
+    }
+    card.entries.set(personKey, person);
     card.total += 1;
     cards.set(key, card);
+}
+
+/**
+ * Time mais frequente da pessoa (no empate, o que apareceu primeiro); "" quando nunca teve time.
+ * @param {Map<string, number>} teams
+ * @returns {string}
+ */
+function mostFrequentTeam(teams) {
+    let best = "";
+    let bestCount = 0;
+    for (const [team, count] of teams) {
+        if (count > bestCount) {
+            best = team;
+            bestCount = count;
+        }
+    }
+    return best;
 }
 
 /**
@@ -141,7 +184,9 @@ function addEntry(cards, key, title, name, team) {
  * @returns {StatCard}
  */
 function toStatCard({ key, title, total, entries }) {
-    const ranking = [...entries.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const ranking = [...entries.values()]
+        .map((person) => ({ name: person.name, team: mostFrequentTeam(person.teams), count: person.count }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     return { key, title, total, ranking };
 }
 
@@ -155,15 +200,57 @@ export function buildStats(plays) {
     /** @type {Map<string, CardBuilder>} */
     const cards = new Map();
     for (const play of plays) {
-        addEntry(cards, metricCardKey(play), play.metricLabel, play.player, play.teamName);
-        if (hasSecondPerson(play)) {
-            addEntry(cards, `${metricCardKey(play)}/second`, play.secondLabel, play.second, play.teamName);
-        }
-        if (hasThirdPerson(play)) {
-            addEntry(cards, thirdCardKey(play), play.thirdLabel, play.third, play.thirdTeamName);
+        for (const item of contributionsOf(play)) {
+            addEntry(cards, item);
         }
     }
     return { total: plays.length, cards: [...cards.values()].map(toStatCard) };
+}
+
+/**
+ * Lances que contam num card (todos os do tipo, da 2ª ou da 3ª pessoa), na ordem recebida.
+ * @param {Play[]} plays
+ * @param {string} cardKey chave do card (StatCard.key)
+ * @returns {Play[]}
+ */
+export function playsOfCard(plays, cardKey) {
+    return plays.filter((play) => contributionsOf(play).some((item) => item.key === cardKey));
+}
+
+/**
+ * Lances de uma pessoa dentro de um card (ex.: os gols do João): mesmo nome, sem diferenciar maiúsculas.
+ * @param {Play[]} plays
+ * @param {string} cardKey chave do card (StatCard.key)
+ * @param {RankingEntry} entry linha do ranking
+ * @returns {Play[]}
+ */
+export function playsOfEntry(plays, cardKey, entry) {
+    return plays.filter((play) => contributionsOf(play).some((item) => (
+        item.key === cardKey && sameName(displayName(item.name), entry.name)
+    )));
+}
+
+/**
+ * Lances de goleiro: gols sofridos (3ª pessoa "conceded") e defesas (lances "save" com jogador).
+ * @param {Play[]} plays
+ * @returns {Play[]}
+ */
+export function playsOfKeepers(plays) {
+    return plays.filter((play) => (play.thirdRole === "conceded" && play.third !== "") || (play.metricId === "save" && play.player !== ""));
+}
+
+/**
+ * Lances de um goleiro: os que ele sofreu gol e as defesas dele (nome sem diferenciar maiúsculas).
+ * @param {Play[]} plays
+ * @param {string} name
+ * @returns {Play[]}
+ */
+export function playsOfKeeper(plays, name) {
+    const lower = name.toLowerCase();
+    return playsOfKeepers(plays).filter((play) => (
+        (play.thirdRole === "conceded" && play.third.toLowerCase() === lower)
+        || (play.metricId === "save" && play.player.toLowerCase() === lower)
+    ));
 }
 
 /**
@@ -216,40 +303,50 @@ function toKeeperStat({ name, team, conceded, saves }) {
 }
 
 /**
- * Horário da linha do lance; com withDate vem a data curta antes da hora, ex.: 29/12 21:47.
- * @param {number} createdAt
- * @param {boolean} withDate
- * @returns {string}
+ * Posição de competição (1, 1, 3, 4...) de uma lista já ordenada por quantidade: empate divide a posição.
+ * @param {number[]} counts
+ * @returns {number[]}
  */
-function playTimeText(createdAt, withDate) {
-    const time = formatTime(createdAt);
-    if (!withDate) {
-        return time;
-    }
-    const date = new Date(createdAt);
-    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${time}`;
+function competitionPositions(counts) {
+    /** @type {number[]} */
+    const positions = [];
+    counts.forEach((count, index) => {
+        positions.push(index > 0 && count === counts[index - 1] ? positions[index - 1] : index + 1);
+    });
+    return positions;
 }
 
 /**
- * @param {Play} play
- * @param {boolean} withDate
+ * Medalha de ouro, prata ou bronze para as posições 1 a 3 (com espaço depois); para as demais, vazio.
+ * @param {number} position
  * @returns {string}
  */
-function buildPlayLine(play, withDate) {
-    const head = t("report.playLine", playTimeText(play.createdAt, withDate), play.metricLabel, displayName(play.player));
-    const roles = playRolesText(play);
-    const note = play.note ? t("report.playNote", play.note) : "";
-    return [head, roles, note].filter((part) => part.length > 0).join(" ");
+function medalFor(position) {
+    return position <= MEDALS.length ? `${MEDALS[position - 1]} ` : "";
 }
 
 /**
+ * Card de "sofreu" (goleiro que sofreu o gol): ser o mais vazado não é prêmio, então não leva medalha.
+ * @param {StatCard} card
+ * @returns {boolean}
+ */
+function isConcededCard(card) {
+    return card.key.includes(CONCEDED_SEGMENT);
+}
+
+/**
+ * Linhas de um card do texto: total no título e depois uma linha por pessoa, com medalha nas três primeiras posições
+ * (exceto nos cards de "sofreu").
  * @param {StatCard} card
  * @returns {string[]}
  */
 function buildCardLines(card) {
+    const positions = competitionPositions(card.ranking.map((entry) => entry.count));
+    const medals = !isConcededCard(card);
     const ranking = card.ranking.map((entry, index) => {
         const name = entry.team ? t("report.withTeam", entry.name, entry.team) : entry.name;
-        return t("report.rankLine", index + 1, name, entry.count);
+        const medal = medals ? medalFor(positions[index]) : "";
+        return medal + t("report.rankLine", positions[index], name, entry.count);
     });
     return [t("report.sectionTotal", card.title, card.total), ...ranking];
 }
@@ -264,15 +361,15 @@ function buildKeeperLine(keeper) {
 }
 
 /**
- * Texto do resumo de um dia para compartilhar (WhatsApp): totais por tipo, goleiros, depois a lista de lances.
- * @param {string} day AAAA-MM-DD
- * @param {Play[]} plays lances do dia
+ * Texto do resumo de um dia para compartilhar (WhatsApp): totais por tipo com medalhas, goleiros e quantos replays
+ * ficaram sem anotação. A lista de lances não entra (polui a mensagem).
+ * @param {string} day AAAA-MM-DD ou "all" (todos os dias)
+ * @param {Play[]} plays lances do período
  * @param {number} untaggedCount replays do dia sem lance
  * @returns {string}
  */
 export function buildDaySummaryText(day, plays, untaggedCount) {
-    const allDays = day === ALL_DAYS_KEY;
-    const title = allDays ? t("summary.allDays") : formatDayLabel(day);
+    const title = day === ALL_DAYS_KEY ? t("summary.allDays") : formatDayLabel(day);
     /** @type {string[][]} */
     const blocks = [[t("report.header", title)]];
     if (plays.length === 0) {
@@ -284,8 +381,6 @@ export function buildDaySummaryText(day, plays, untaggedCount) {
         if (keepers.length > 0) {
             blocks.push([t("report.keepers.title"), ...keepers.map(buildKeeperLine)]);
         }
-        const sorted = [...plays].sort((a, b) => a.createdAt - b.createdAt);
-        blocks.push([t("report.plays"), ...sorted.map((play) => buildPlayLine(play, allDays))]);
     }
     if (untaggedCount > 0) {
         blocks.push([t("report.untagged", untaggedCount)]);

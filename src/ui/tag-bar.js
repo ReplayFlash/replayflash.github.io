@@ -2,13 +2,11 @@
 
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Input.js";
-import {
-    MAX_METRICS_PER_SPORT, MAX_PLAYERS, MAX_TEAMS, METRIC_LABEL_MAX, PLAYER_NAME_MAX, TAG_BAR_TIMEOUT_MS
-} from "../config/constants.js";
+import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, TAG_BAR_TIMEOUT_MS } from "../config/constants.js";
 import { metricLabel, secondQuestion, secondTitle, teamLabel, thirdQuestion, thirdTitle } from "../core/metric-labels.js";
 import { cleanName } from "../core/player-list.js";
 import { setReplayPlay } from "../core/replay-store.js";
-import { activePlayersOf, metricsFor, newId, playingTeams, sameName, teamsFor } from "../core/settings.js";
+import { activePlayersOf, metricsFor, playingTeams, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 
@@ -16,7 +14,6 @@ import { asUiInput, emit, h, setVisible } from "./dom.js";
 /** @typedef {import("../core/play-store.js").PlayInput} PlayInput */
 /** @typedef {import("../core/settings.js").MetricDef} MetricDef */
 /** @typedef {import("../core/settings.js").Settings} Settings */
-/** @typedef {import("../core/settings.js").Sport} Sport */
 /** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ element: HTMLElement, open(summary: ReplaySummary, message?: string): void, close(): void }} TagBar */
@@ -100,41 +97,6 @@ function stepTitle(step, metric) {
 function savedLabel(metric, player) {
     const label = metricLabel(metric);
     return player === "" ? label : `${label} — ${player}`;
-}
-
-/**
- * Time com o nome como jogador ativo; se já existe (sem diferenciar maiúsculas), reaproveita e ativa.
- * @param {Team} team
- * @param {string} name
- * @returns {Team}
- */
-function withPlayer(team, name) {
-    if (!team.players.some((player) => sameName(player.name, name))) {
-        return { ...team, players: [...team.players, { name, active: true }] };
-    }
-    return { ...team, players: team.players.map((player) => (sameName(player.name, name) ? { ...player, active: true } : player)) };
-}
-
-/**
- * Time padrão do esporte, criado quando não há nenhum para receber o jogador.
- * @param {Sport} sport
- * @returns {Team}
- */
-function newDefaultTeam(sport) {
-    return { id: newId("t"), name: "", sport, active: true, players: [] };
-}
-
-/**
- * Cópia do mapa de tipos de lance com a lista nova para o esporte.
- * @param {Settings} settings
- * @param {Sport} sport
- * @param {MetricDef[]} list
- * @returns {Record<Sport, MetricDef[]>}
- */
-function metricsWith(settings, sport, list) {
-    const metrics = { ...settings.metrics };
-    metrics[sport] = list;
-    return metrics;
 }
 
 /**
@@ -707,22 +669,16 @@ export function createTagBar(ctx) {
      */
     function addMetric(name) {
         const settings = ctx.getSettings();
-        const list = metricsFor(settings, settings.sport);
-        const label = Array.from(name).slice(0, METRIC_LABEL_MAX).join("");
-        const existing = list.find((def) => sameName(metricLabel(def), label));
-        if (existing) {
-            chooseMetric(existing);
-            return;
-        }
-        if (list.length >= MAX_METRICS_PER_SPORT) {
+        const { settings: next, metric } = withMetric(settings, settings.sport, name);
+        if (metric === null) {
             ctx.showToast(t("tag.bar.limit"));
             restartTimer();
             return;
         }
-        /** @type {MetricDef} */
-        const def = { id: newId("m"), label, askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "" };
-        ctx.updateSettings({ metrics: metricsWith(settings, settings.sport, [...list, def]) });
-        chooseMetric(def);
+        if (next !== settings) {
+            ctx.updateSettings({ metrics: next.metrics });
+        }
+        chooseMetric(metric);
     }
 
     /**
@@ -733,18 +689,13 @@ export function createTagBar(ctx) {
      */
     function addPlayerToTeam(name, teamId) {
         const settings = ctx.getSettings();
-        const sportTeams = teamsFor(settings, settings.sport);
-        const existing = sportTeams.find((team) => team.id === teamId) ?? sportTeams[0] ?? null;
-        const base = existing ?? newDefaultTeam(settings.sport);
-        const full = base.players.length >= MAX_PLAYERS && !base.players.some((player) => sameName(player.name, name));
-        if (full || (existing === null && settings.teams.length >= MAX_TEAMS)) {
+        const result = withPlayer(settings, settings.sport, teamId, name);
+        if (result.teamId === null) {
             ctx.showToast(t("tag.bar.limit"));
             return null;
         }
-        const next = { ...withPlayer(base, name), active: true };
-        const teams = existing ? settings.teams.map((team) => (team.id === next.id ? next : team)) : [...settings.teams, next];
-        ctx.updateSettings({ teams });
-        return next.id;
+        ctx.updateSettings({ teams: result.settings.teams });
+        return result.teamId;
     }
 
     /**

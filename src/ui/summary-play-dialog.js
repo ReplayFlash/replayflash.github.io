@@ -1,0 +1,218 @@
+// @ts-check
+
+import "@ui5/webcomponents/dist/Button.js";
+import "@ui5/webcomponents/dist/Dialog.js";
+import "@ui5/webcomponents/dist/SegmentedButton.js";
+import "@ui5/webcomponents/dist/SegmentedButtonItem.js";
+import "@ui5/webcomponents-icons/dist/add.js";
+import "@ui5/webcomponents-icons/dist/decline.js";
+import "@ui5/webcomponents-icons/dist/delete.js";
+import "@ui5/webcomponents-icons/dist/edit.js";
+import { dayKey, formatDayLabel } from "../core/match-report.js";
+import { t } from "../i18n/i18n.js";
+import { h } from "./dom.js";
+import { closeDialog, openDialog } from "./settings-controls.js";
+import { playItem } from "./summary-play-item.js";
+
+/** @typedef {import("../core/play-store.js").Play} Play */
+/** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
+/** @typedef {import("./replay-tag-editor.js").PlayPreset} PlayPreset */
+/**
+ * Lista aberta a partir de um card: título, dia do Resumo (ou "all"), como escolher os lances entre todos os
+ * lances já filtrados por esporte e time, e os valores iniciais para "+ Adicionar".
+ * @typedef {{ title: string, day: string, select: (plays: Play[]) => Play[], preset: PlayPreset }} PlayListScope
+ */
+/**
+ * Ações da lista: editar e excluir um lance, abrir o vídeo, e adicionar um lance no dia escolhido na lista.
+ * @typedef {{
+ *   onEdit: (play: Play) => void,
+ *   onDelete: (play: Play) => void,
+ *   onOpenReplay: (id: string) => void,
+ *   onAdd: (preset: PlayPreset, day: string) => void
+ * }} PlayListActions
+ */
+/**
+ * @typedef {{
+ *   element: HTMLElement,
+ *   open: (scope: PlayListScope) => void,
+ *   setData: (plays: Play[], replays: ReplaySummary[]) => void,
+ *   close: () => void
+ * }} PlayList
+ */
+
+const ALL_DAYS = "all";
+const MODE_DAY = "day";
+const MODE_ALL = "all";
+
+/**
+ * Dia mais recente com lances na lista; sem lances, hoje.
+ * @param {Play[]} plays
+ * @returns {string} AAAA-MM-DD
+ */
+function latestDayOf(plays) {
+    const days = plays.map((play) => dayKey(play.createdAt)).sort();
+    return days.length > 0 ? days[days.length - 1] : dayKey(Date.now());
+}
+
+/**
+ * Rótulo do seletor para um dia: Hoje, Ontem ou a data.
+ * @param {string} day AAAA-MM-DD
+ * @returns {string}
+ */
+function dayLabel(day) {
+    const now = new Date();
+    if (day === dayKey(now.getTime())) {
+        return t("replays.day.today");
+    }
+    if (day === dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime())) {
+        return t("replays.day.yesterday");
+    }
+    return formatDayLabel(day);
+}
+
+/**
+ * Lances da lista no modo escolhido, do mais antigo para o mais recente (como a linha do tempo).
+ * @param {PlayListScope} scope
+ * @param {string} mode
+ * @param {Play[]} plays todos os lances
+ * @param {string} day dia do modo "dia selecionado"
+ * @returns {Play[]}
+ */
+function listFor(scope, mode, plays, day) {
+    const selected = scope.select(plays);
+    const inPeriod = mode === MODE_DAY ? selected.filter((play) => dayKey(play.createdAt) === day) : selected;
+    return [...inPeriod].sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/**
+ * Lista de lances de um card ou de uma pessoa, em dialog (tela cheia em telas pequenas). Cada lance tem Editar e
+ * Excluir; "+ Adicionar" cria um lance sem vídeo com os valores do card. Os dados vêm de setData (a tela do resumo
+ * chama a cada atualização).
+ * @param {PlayListActions} actions
+ * @returns {PlayList}
+ */
+export function createPlayListDialog(actions) {
+    /** @type {PlayListScope | null} */
+    let scope = null;
+    let mode = MODE_ALL;
+    let dayTarget = dayKey(Date.now());
+    /** @type {Play[]} */
+    let allPlays = [];
+    /** @type {Set<string>} */
+    let availableIds = new Set();
+
+    const titleText = h("span", { class: "play-list-title" });
+    const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", tooltip: t("replays.close"), "accessible-name": t("replays.close") });
+    const header = h("div", { slot: "header", class: "play-list-header" }, [titleText, closeButton]);
+    const dayItem = h("ui5-segmented-button-item", { "data-mode": MODE_DAY });
+    const allItem = h("ui5-segmented-button-item", { "data-mode": MODE_ALL }, [t("summary.allDays")]);
+    const modeSwitch = h("ui5-segmented-button", { class: "play-list-mode", "accessible-name": t("summary.play.modeDay") }, [dayItem, allItem]);
+    const countText = h("p", { class: "play-list-count" });
+    const list = h("ol", { class: "play-list-items" });
+    const body = h("div", { class: "play-list-body" }, [modeSwitch, countText, list]);
+    const addButton = h("ui5-button", { design: "Emphasized", icon: "add", class: "play-list-add" }, [t("summary.play.add")]);
+    const footer = h("div", { slot: "footer", class: "dialog-footer" }, [addButton]);
+    const dialog = h("ui5-dialog", { class: "match-dialog play-list-dialog" }, [header, body, footer]);
+
+    /**
+     * Botões de Editar e Excluir de um lance.
+     * @param {Play} play
+     * @returns {HTMLElement}
+     */
+    function rowActions(play) {
+        const edit = h("ui5-button", { design: "Transparent", icon: "edit", tooltip: t("summary.play.edit"), "accessible-name": t("summary.play.edit"), class: "play-row-action" });
+        const remove = h("ui5-button", { design: "Transparent", icon: "delete", tooltip: t("summary.play.delete"), "accessible-name": t("summary.play.delete"), class: "play-row-action" });
+        edit.addEventListener("click", () => actions.onEdit(play));
+        remove.addEventListener("click", () => actions.onDelete(play));
+        return h("div", { class: "play-row-actions" }, [edit, remove]);
+    }
+
+    /**
+     * @param {Play} play
+     * @param {boolean} withDate
+     * @returns {HTMLElement}
+     */
+    function playRow(play, withDate) {
+        const item = playItem(play, availableIds, actions.onOpenReplay, withDate);
+        return h("li", { class: "play-list-item" }, [item, rowActions(play)]);
+    }
+
+    /**
+     * Marca o modo escolhido nos botões do segmentado.
+     * @returns {void}
+     */
+    function markMode() {
+        dayItem.toggleAttribute("selected", mode === MODE_DAY);
+        allItem.toggleAttribute("selected", mode === MODE_ALL);
+    }
+
+    /**
+     * Redesenha título, seletor, contagem e lista com os dados atuais; sem dialog aberto não faz nada.
+     * @returns {void}
+     */
+    function render() {
+        if (scope === null || !dialog.hasAttribute("open")) {
+            return;
+        }
+        dayTarget = scope.day === ALL_DAYS ? latestDayOf(scope.select(allPlays)) : scope.day;
+        const plays = listFor(scope, mode, allPlays, dayTarget);
+        titleText.textContent = scope.title;
+        dayItem.textContent = dayLabel(dayTarget);
+        markMode();
+        countText.textContent = t("summary.playsCount", plays.length);
+        const withDate = mode === MODE_ALL;
+        const rows = plays.map((play) => playRow(play, withDate));
+        list.replaceChildren(...(rows.length > 0 ? rows : [h("p", { class: "summary-empty" }, [t("summary.play.empty")])]));
+    }
+
+    /**
+     * Troca o modo (dia selecionado ou todos os dias) pelo segmentado.
+     * @param {Event} event
+     * @returns {void}
+     */
+    function onModeChange(event) {
+        const selected = /** @type {CustomEvent<{ selectedItems: HTMLElement[] }>} */ (event).detail.selectedItems[0];
+        mode = selected?.dataset.mode === MODE_ALL ? MODE_ALL : MODE_DAY;
+        render();
+    }
+
+    /**
+     * Adiciona um lance no dia escolhido na lista (ou em todos os dias, agora).
+     * @returns {void}
+     */
+    function onAdd() {
+        if (scope === null) {
+            return;
+        }
+        actions.onAdd(scope.preset, mode === MODE_DAY ? dayTarget : ALL_DAYS);
+    }
+
+    /**
+     * Abre a lista do card ou da pessoa. O modo começa em "dia selecionado" se o Resumo está num dia, senão em "todos".
+     * @param {PlayListScope} next
+     * @returns {void}
+     */
+    function open(next) {
+        scope = next;
+        mode = next.day === ALL_DAYS ? MODE_ALL : MODE_DAY;
+        openDialog(dialog);
+        render();
+    }
+
+    /**
+     * Dados novos vindos da tela do resumo (lance salvo, excluído ou replay atualizado).
+     * @param {Play[]} plays
+     * @param {ReplaySummary[]} replays
+     * @returns {void}
+     */
+    function setData(plays, replays) {
+        allPlays = plays;
+        availableIds = new Set(replays.map((replay) => replay.id));
+        render();
+    }
+
+    modeSwitch.addEventListener("selection-change", onModeChange);
+    addButton.addEventListener("click", onAdd);
+    closeButton.addEventListener("click", () => closeDialog(dialog));
+    return { element: dialog, open, setData, close: () => closeDialog(dialog) };
+}

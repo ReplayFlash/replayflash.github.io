@@ -312,3 +312,10 @@
     color: var(--rf-text-muted);
     font-size: 0.9rem;
 }
+
+/* Caixa "também apagar a anotação" no diálogo de exclusão: ocupa a largura e quebra o texto dentro da tela. */
+.delete-plays-check {
+    display: flex;
+    max-width: 100%;
+    margin-top: 12px;
+}

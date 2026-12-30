@@ -4,6 +4,7 @@ import {
     MAX_TEAMS, METRIC_LABEL_MAX, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS, TEAM_NAME_MAX, THIRD_ROLES
 } from "../config/constants.js";
 import { cleanName } from "./player-list.js";
+import { metricLabel } from "./metric-labels.js";
 
 /**
  * @typedef {"480p" | "720p" | "1080p" | "2160p"} Resolution
@@ -435,6 +436,77 @@ export function activePlayersOf(team) {
  */
 export function sameName(a, b) {
     return a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+}
+
+/**
+ * Cópia do mapa de tipos de lance com a lista nova para o esporte.
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @param {MetricDef[]} list
+ * @returns {Settings}
+ */
+function withMetricList(settings, sport, list) {
+    return { ...settings, metrics: { ...settings.metrics, [sport]: list } };
+}
+
+/**
+ * Tipo de lance do esporte pelo nome (sem diferenciar maiúsculas, cortado em METRIC_LABEL_MAX). Se já existe,
+ * reaproveita e devolve as mesmas configurações; senão cadastra um tipo novo (pergunta quem fez, sem 2ª/3ª pessoa).
+ * Limite de tipos atingido: metric null e configurações inalteradas.
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @param {string} name
+ * @returns {{ settings: Settings, metric: MetricDef | null }}
+ */
+export function withMetric(settings, sport, name) {
+    const label = Array.from(name).slice(0, METRIC_LABEL_MAX).join("");
+    const list = metricsFor(settings, sport);
+    const existing = list.find((def) => sameName(metricLabel(def), label));
+    if (existing) {
+        return { settings, metric: existing };
+    }
+    if (list.length >= MAX_METRICS_PER_SPORT) {
+        return { settings, metric: null };
+    }
+    /** @type {MetricDef} */
+    const metric = { id: newId("m"), label, askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "" };
+    return { settings: withMetricList(settings, sport, [...list, metric]), metric };
+}
+
+/**
+ * Time com o nome como jogador ativo; se já existe (sem diferenciar maiúsculas), reaproveita e ativa.
+ * @param {Team} team
+ * @param {string} name
+ * @returns {Team}
+ */
+function addActivePlayer(team, name) {
+    if (!team.players.some((player) => sameName(player.name, name))) {
+        return { ...team, players: [...team.players, { name, active: true }] };
+    }
+    return { ...team, players: team.players.map((player) => (sameName(player.name, name) ? { ...player, active: true } : player)) };
+}
+
+/**
+ * Cadastra o nome como jogador ativo do time indicado (que passa a jogar hoje). Sem o time (teamId "" ou não
+ * encontrado), usa o primeiro time do esporte; sem nenhum, cria o time padrão do esporte.
+ * Limite de times ou jogadores atingido: teamId null e configurações inalteradas.
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @param {string} teamId
+ * @param {string} name
+ * @returns {{ settings: Settings, teamId: string | null }}
+ */
+export function withPlayer(settings, sport, teamId, name) {
+    const sportTeams = teamsFor(settings, sport);
+    const existing = sportTeams.find((team) => team.id === teamId) ?? sportTeams[0] ?? null;
+    const base = existing ?? { id: newId("t"), name: "", sport, active: true, players: [] };
+    const full = base.players.length >= MAX_PLAYERS && !base.players.some((player) => sameName(player.name, name));
+    if (full || (existing === null && settings.teams.length >= MAX_TEAMS)) {
+        return { settings, teamId: null };
+    }
+    const next = { ...addActivePlayer(base, name), active: true };
+    const teams = existing ? settings.teams.map((team) => (team.id === next.id ? next : team)) : [...settings.teams, next];
+    return { settings: { ...settings, teams }, teamId: next.id };
 }
 
 /**

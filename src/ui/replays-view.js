@@ -1,6 +1,7 @@
 // @ts-check
 
 import "@ui5/webcomponents/dist/Button.js";
+import "@ui5/webcomponents/dist/CheckBox.js";
 import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents/dist/Icon.js";
 import "@ui5/webcomponents-icons/dist/accept.js";
@@ -20,7 +21,7 @@ import {
 } from "../core/replay-store.js";
 import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration, formatTime } from "./format.js";
-import { h, setVisible } from "./dom.js";
+import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { bindLongPress } from "./long-press.js";
 import { createHeader, playerAction, setBatchLabels } from "./replays-header.js";
 import {
@@ -83,13 +84,14 @@ function totalSize(replays) {
 }
 
 /**
- * Diálogo de confirmação com botão vermelho e cancelar.
+ * Diálogo de confirmação com botão vermelho, cancelar e a caixa "também apagar a anotação" (escondida sem lance).
  * @param {string} headerText
  * @param {string} bodyText
- * @returns {{ dialog: HTMLElement, text: HTMLElement, confirmButton: HTMLElement, cancelButton: HTMLElement }}
+ * @returns {{ dialog: HTMLElement, text: HTMLElement, checkbox: HTMLElement, confirmButton: HTMLElement, cancelButton: HTMLElement }}
  */
 function createConfirmDialog(headerText, bodyText) {
     const text = h("p", { class: "confirm-text" }, [bodyText]);
+    const checkbox = h("ui5-checkbox", { class: "delete-plays-check", text: t("replays.delete.withPlays") });
     const confirmButton = h("ui5-button", { design: "Negative" }, [t("replays.deleteConfirm.confirm")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const dialog = h("ui5-dialog", {
@@ -97,9 +99,33 @@ function createConfirmDialog(headerText, bodyText) {
         "header-text": headerText
     }, [
         text,
+        checkbox,
         h("div", { slot: "footer", class: "dialog-footer" }, [confirmButton, cancelButton])
     ]);
-    return { dialog, text, confirmButton, cancelButton };
+    return { dialog, text, checkbox, confirmButton, cancelButton };
+}
+
+/**
+ * A caixa de anotação aparece só se algum item tem lance, e sempre abre desmarcada.
+ * @param {{ checkbox: HTMLElement }} confirm
+ * @param {ReplaySummary[]} replays
+ * @returns {void}
+ */
+function setPlaysCheckbox(confirm, replays) {
+    asUiInput(confirm.checkbox).checked = false;
+    setVisible(confirm.checkbox, replays.some((replay) => replay.play !== null));
+}
+
+/**
+ * Lances apagados junto com os replays: avisa o Resumo e as outras telas com plays-changed (um evento basta).
+ * @param {ReplaySummary[]} replays itens que tinham lance
+ * @param {EventTarget} events
+ * @returns {void}
+ */
+function announcePlaysRemoved(replays, events) {
+    if (replays.length > 0) {
+        emit(events, "plays-changed", null);
+    }
 }
 
 /**
@@ -179,16 +205,6 @@ function applyCardPlay(card, replay, showTeam) {
         teamLine.textContent = teamName;
         setVisible(teamLine, showTeam && teamName !== "");
     }
-}
-
-/**
- * Confirmação de exclusão: quando algum item tem anotação, avisa que ela continua no Resumo.
- * @param {string} base
- * @param {ReplaySummary[]} replays
- * @returns {string}
- */
-function deleteText(base, replays) {
-    return replays.some((replay) => replay.play !== null) ? `${base} ${t("replays.deleteNotesKept")}` : base;
 }
 
 /**
@@ -889,7 +905,8 @@ export function createReplaysView(ctx) {
     function openSingleDelete() {
         const photo = selected?.kind === "photo";
         deleteDialog.dialog.setAttribute("header-text", photo ? t("replays.deleteConfirm.photoTitle") : t("replays.deleteConfirm.title"));
-        deleteDialog.text.textContent = deleteText(t("replays.deleteConfirm.text"), selected ? [selected] : []);
+        deleteDialog.text.textContent = t("replays.deleteConfirm.text");
+        setPlaysCheckbox(deleteDialog, selected ? [selected] : []);
         deleteDialog.dialog.setAttribute("open", "");
     }
 
@@ -925,13 +942,17 @@ export function createReplaysView(ctx) {
         if (!selected) {
             return;
         }
-        const replayId = selected.id;
-        const photo = selected.kind === "photo";
+        const replay = selected;
+        const photo = replay.kind === "photo";
+        const withPlays = asUiInput(deleteDialog.checkbox).checked;
         deleteDialog.dialog.removeAttribute("open");
         closePlayer();
         try {
-            await deleteReplay(replayId);
+            await deleteReplay(replay.id, { withPlays });
             ctx.showToast(photo ? t("replays.photoDeleted") : t("replays.deleted"));
+            if (withPlays) {
+                announcePlaysRemoved([replay], ctx.events);
+            }
         } catch {
             ctx.showToast(photo ? t("replays.photoDeleteError") : t("replays.deleteError"));
         }
@@ -1046,18 +1067,24 @@ export function createReplaysView(ctx) {
         const titleKey = selectMode ? "replays.deleteSelected.title" : DELETE_ALL_TITLE_KEYS[filter];
         deleteAllDialog.dialog.setAttribute("header-text", t(titleKey));
         const base = count === 1 ? t("replays.deleteAll.textOne") : t("replays.deleteAll.text", count);
-        deleteAllDialog.text.textContent = deleteText(base, batchTargets());
+        deleteAllDialog.text.textContent = base;
+        setPlaysCheckbox(deleteAllDialog, batchTargets());
         deleteAllDialog.dialog.setAttribute("open", "");
     }
 
     /**
-     * Exclui os itens-alvo (selecionados ou lista filtrada).
+     * Exclui os itens-alvo (selecionados ou lista filtrada). Com a caixa marcada, apaga também as anotações.
      * @returns {Promise<void>}
      */
     async function confirmDeleteAll() {
+        const withPlays = asUiInput(deleteAllDialog.checkbox).checked;
+        const withPlaysReplays = allReplays.filter((replay) => pendingDeleteIds.includes(replay.id) && replay.play !== null);
         try {
-            await deleteReplays(pendingDeleteIds);
+            await deleteReplays(pendingDeleteIds, { withPlays });
             ctx.showToast(t("replays.deletedAll"));
+            if (withPlays) {
+                announcePlaysRemoved(withPlaysReplays, ctx.events);
+            }
             if (selectMode) {
                 exitSelectMode();
             }
@@ -1102,6 +1129,7 @@ export function createReplaysView(ctx) {
         }
     });
     ctx.events.addEventListener("replay-saved", () => void refresh());
+    ctx.events.addEventListener("plays-changed", () => void refresh());
     ctx.events.addEventListener("replay-open-request", (event) => {
         const { id, returnHash } = /** @type {CustomEvent<{ id: string, returnHash?: string }>} */ (event).detail;
         void openRequested(id, returnHash);

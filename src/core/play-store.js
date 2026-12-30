@@ -69,7 +69,7 @@ export function normalizePlay(play) {
 /**
  * Lance completo a partir da entrada: mantém id e data do lance existente.
  * @param {PlayInput} input
- * @param {string} replayId
+ * @param {string | null} replayId
  * @param {Play | undefined} existing
  * @returns {Play}
  */
@@ -140,6 +140,22 @@ export async function upsertPlays(plays) {
     }
     await awaitTransaction(transaction);
     return { added, updated };
+}
+
+/**
+ * Cria um lance sem vídeo (sem id) ou atualiza o lance com esse id, mantendo a data dele. O lance sempre sai com
+ * replayId null, mesmo que a entrada traga outro valor: lance com vídeo é gravado via setReplayPlay, que mantém o vínculo.
+ * @param {PlayInput} input
+ * @param {string} [id] lance existente a atualizar
+ * @returns {Promise<Play>}
+ */
+export async function savePlay(input, id) {
+    const transaction = await openTransaction([STORE_PLAYS], "readwrite");
+    const existing = id === undefined ? undefined : await getStoredPlay(transaction, id);
+    const play = buildPlay(input, null, existing);
+    transaction.objectStore(STORE_PLAYS).put(play);
+    await awaitTransaction(transaction);
+    return play;
 }
 
 /**

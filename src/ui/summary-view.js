@@ -2,29 +2,40 @@
 
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Icon.js";
+import "@ui5/webcomponents-icons/dist/add.js";
 import "@ui5/webcomponents-icons/dist/copy.js";
 import "@ui5/webcomponents-icons/dist/download.js";
+import "@ui5/webcomponents-icons/dist/list.js";
 import "@ui5/webcomponents-icons/dist/navigation-left-arrow.js";
 import "@ui5/webcomponents-icons/dist/share.js";
 import "@ui5/webcomponents-icons/dist/video.js";
 import { SPORTS } from "../config/constants.js";
 import { buildReplaysArchive } from "../core/export.js";
-import { buildCsv, buildDaySummaryText, buildKeeperStats, buildStats, dayKey, groupPlaysByDay } from "../core/match-report.js";
-import { playRolesText, sportLabel } from "../core/metric-labels.js";
-import { listPlays } from "../core/play-store.js";
+import {
+    buildCsv, buildDaySummaryText, buildKeeperStats, buildStats, dayKey, groupPlaysByDay,
+    playsOfCard, playsOfEntry, playsOfKeeper, playsOfKeepers
+} from "../core/match-report.js";
+import { sportLabel } from "../core/metric-labels.js";
+import { deletePlay, listPlays } from "../core/play-store.js";
 import { listReplays } from "../core/replay-store.js";
 import { downloadBlob } from "../core/share.js";
 import { metricsFor } from "../core/settings.js";
 import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
 import { t } from "../i18n/i18n.js";
+import { createConfirmDialog } from "./confirm-dialog.js";
 import { emit, h } from "./dom.js";
+import { createPlayListDialog } from "./summary-play-dialog.js";
+import { playItem, teamNameOf } from "./summary-play-item.js";
+import { createTagEditor } from "./replay-tag-editor.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Sport} Sport */
 /** @typedef {import("../core/play-store.js").Play} Play */
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/match-report.js").StatCard} StatCard */
+/** @typedef {import("../core/match-report.js").RankingEntry} RankingEntry */
 /** @typedef {import("../core/match-report.js").KeeperStat} KeeperStat */
+/** @typedef {import("./replay-tag-editor.js").PlayPreset} PlayPreset */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ key: string, label: string }} Option */
 /**
@@ -43,21 +54,18 @@ import { emit, h } from "./dom.js";
  *   untagged: number
  * }} Scope
  */
+/**
+ * Ações de um card: abrir a lista de uma pessoa do ranking, ou a lista com todos os lances do card.
+ * @typedef {{ onEntry: (entry: RankingEntry) => void, onAll: () => void }} CardHandlers
+ */
 
 const ALL = "all";
 const ALL_DAYS = "all";
-const NO_TEAM = "";
 const SECOND_SUFFIX = "/second";
 const THIRD_SEGMENT = "/third:";
 const SPORT_LIST = /** @type {Sport[]} */ ([...SPORTS]);
-
-/**
- * @param {number} value
- * @returns {string}
- */
-function pad(value) {
-    return String(value).padStart(2, "0");
-}
+/** @type {PlayPreset} */
+const EMPTY_PRESET = { sport: null, metricId: "", player: "", second: "", third: "" };
 
 /**
  * Hash da tela do resumo com dia e filtros (mesmo formato de #/summary?day=...); "Todos" não entra na URL.
@@ -73,18 +81,6 @@ function summaryHashOf(state) {
         params.set("team", state.team);
     }
     return `#/summary?${params.toString()}`;
-}
-
-/**
- * Horário do lance; com withDate (modo "Todos os dias") vem junto da data, ex.: 29/12 21:47.
- * @param {number} createdAt
- * @param {boolean} withDate
- * @returns {string}
- */
-function timeOf(createdAt, withDate) {
-    const date = new Date(createdAt);
-    const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-    return withDate ? `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${clock}` : clock;
 }
 
 /**
@@ -112,16 +108,7 @@ function dayChipLabel(day) {
 }
 
 /**
- * Time do lance para os filtros e para a linha do tempo: sem time vira "" (ou "Sem time" no filtro).
- * @param {Play} play
- * @returns {string}
- */
-function teamNameOf(play) {
-    return play.teamId ? play.teamName || t("team.defaultName") : "";
-}
-
-/**
- * Chave do filtro de time: o id do time, ou NO_TEAM ("") para lances sem time.
+ * Chave do filtro de time: o id do time, ou "" para lances sem time.
  * @param {Play} play
  * @returns {string}
  */
@@ -223,6 +210,47 @@ function isThirdCard(card) {
 }
 
 /**
+ * Nome vindo do ranking vira valor inicial do lance; "(sem nome)" não entra.
+ * @param {string} name
+ * @returns {string}
+ */
+function presetName(name) {
+    return name === t("report.noName") ? "" : name;
+}
+
+/**
+ * Valores iniciais de "+ Adicionar" para um card: a pessoa (se houver) entra no papel que o card representa.
+ * @param {StatCard} card
+ * @param {string} name nome da pessoa, "" para o card inteiro
+ * @returns {PlayPreset}
+ */
+function presetFor(card, name) {
+    const [sport, metricId] = card.key.split("/");
+    const preset = { sport: /** @type {Sport} */ (sport), metricId, player: "", second: "", third: "" };
+    if (card.key.endsWith(SECOND_SUFFIX)) {
+        return { ...preset, second: name };
+    }
+    if (isThirdCard(card)) {
+        return { ...preset, third: name };
+    }
+    return { ...preset, player: name };
+}
+
+/**
+ * Data do lance novo: o dia escolhido com a hora atual; em "todos os dias", agora.
+ * @param {string} day AAAA-MM-DD ou "all"
+ * @returns {number}
+ */
+function createdAtFor(day) {
+    const now = new Date();
+    if (day === ALL_DAYS) {
+        return now.getTime();
+    }
+    const [year, month, date] = day.split("-").map(Number);
+    return new Date(year, month - 1, date, now.getHours(), now.getMinutes(), now.getSeconds()).getTime();
+}
+
+/**
  * Chip de seleção; o selecionado fica com aria-pressed.
  * @param {Option} option
  * @param {boolean} selected
@@ -275,55 +303,73 @@ function actionButton(icon, label, onClick) {
 }
 
 /**
- * Uma linha do ranking: posição, nome, time pequeno, contagem e barra proporcional ao total do card.
- * @param {StatCard["ranking"][number]} entry
- * @param {number} index
- * @param {number} total
+ * Botão "Ver todos os lances" no fim de um card.
+ * @param {() => void} onClick
  * @returns {HTMLElement}
  */
-function rankRow(entry, index, total) {
+function viewAllButton(onClick) {
+    const button = h("ui5-button", { design: "Transparent", icon: "list", class: "summary-card-all" }, [t("summary.viewAll")]);
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+/**
+ * Uma linha do ranking, que abre os lances dessa pessoa: posição, nome, time pequeno, contagem e barra proporcional.
+ * @param {RankingEntry} entry
+ * @param {number} index
+ * @param {number} total
+ * @param {(entry: RankingEntry) => void} onPick
+ * @returns {HTMLElement}
+ */
+function rankRow(entry, index, total, onPick) {
     const name = entry.team ? [entry.name, h("span", { class: "summary-rank-team" }, [entry.team])] : [entry.name];
     const fill = h("span", { class: "summary-rank-fill" });
     fill.style.width = `${Math.round((entry.count / total) * 100)}%`;
-    return h("li", { class: "summary-rank" }, [
+    const button = h("button", { type: "button", class: "summary-rank" }, [
         h("span", { class: "summary-rank-pos" }, [String(index + 1)]),
         h("span", { class: "summary-rank-name" }, name),
         h("span", { class: "summary-rank-count" }, [String(entry.count)]),
         h("span", { class: "summary-rank-bar" }, [fill])
     ]);
+    button.addEventListener("click", () => onPick(entry));
+    return h("li", { class: "summary-rank-item" }, [button]);
 }
 
 /**
- * Card de um tipo de lance (ou de uma 2ª pessoa): título · total e ranking.
+ * Card de um tipo de lance (ou de uma 2ª/3ª pessoa): título · total, ranking e "Ver todos os lances".
  * @param {StatCard} card
  * @param {boolean} showSport mostra o esporte em cima do título (quando o resumo mistura esportes)
+ * @param {CardHandlers} handlers
  * @returns {HTMLElement}
  */
-function statCard(card, showSport) {
+function statCard(card, showSport, handlers) {
     /** @type {HTMLElement[]} */
     const head = [];
     if (showSport) {
         head.push(h("span", { class: "summary-card-sport" }, [sportLabel(sportOfCard(card))]));
     }
     head.push(h("h3", { class: "summary-card-title" }, [t("summary.cardTitle", card.title, card.total)]));
-    const rows = card.ranking.map((entry, index) => rankRow(entry, index, card.total));
-    return h("article", { class: "summary-card" }, [...head, h("ol", { class: "summary-ranking" }, rows)]);
+    const rows = card.ranking.map((entry, index) => rankRow(entry, index, card.total, handlers.onEntry));
+    return h("article", { class: "summary-card" }, [...head, h("ol", { class: "summary-ranking" }, rows), viewAllButton(handlers.onAll)]);
 }
 
 /**
- * Uma linha de goleiro: posição, nome, time pequeno embaixo e os três números (sofridos, defesas, % defesa).
+ * Uma linha de goleiro: posição, nome (toque abre os lances dele), time pequeno e os três números.
  * @param {KeeperStat} keeper
  * @param {number} index
+ * @param {(name: string) => void} onKeeper
  * @returns {HTMLElement}
  */
-function keeperRow(keeper, index) {
+function keeperRow(keeper, index, onKeeper) {
     const nameParts = [h("span", { class: "summary-keeper-name" }, [keeper.name])];
     if (keeper.team) {
         nameParts.push(h("span", { class: "summary-keeper-team" }, [keeper.team]));
     }
+    const body = h("button", { type: "button", class: "summary-keeper-body" }, nameParts);
+    body.addEventListener("click", () => onKeeper(keeper.name));
     return h("li", { class: "summary-keeper" }, [
         h("span", { class: "summary-rank-pos" }, [String(index + 1)]),
-        h("span", { class: "summary-keeper-body" }, nameParts),
+        body,
         h("span", { class: "summary-keeper-stat" }, [String(keeper.conceded)]),
         h("span", { class: "summary-keeper-stat" }, [String(keeper.saves)]),
         h("span", { class: "summary-keeper-stat" }, [`${keeper.savePct}%`])
@@ -333,65 +379,24 @@ function keeperRow(keeper, index) {
 /**
  * Card "Goleiros" (largura total): dica, cabeçalho com os rótulos curtos e uma linha por goleiro, mais vazado primeiro.
  * @param {KeeperStat[]} keepers já ordenados
+ * @param {{ onKeeper: (name: string) => void, onAll: () => void }} handlers
  * @returns {HTMLElement}
  */
-function keepersCard(keepers) {
+function keepersCard(keepers, handlers) {
     const labels = [t("report.keepers.conceded"), t("report.keepers.saves"), t("report.keepers.pct")];
     const head = h("div", { class: "summary-keeper summary-keeper-head" }, [
         h("span", {}),
         h("span", {}),
         ...labels.map((label) => h("span", { class: "summary-keeper-stat" }, [label]))
     ]);
+    const rows = keepers.map((keeper, index) => keeperRow(keeper, index, handlers.onKeeper));
     return h("article", { class: "summary-card summary-card-wide" }, [
         h("h3", { class: "summary-card-title" }, [t("report.keepers.title")]),
         h("p", { class: "summary-hint" }, [t("report.keepers.hint")]),
         head,
-        h("ol", { class: "summary-keepers" }, keepers.map(keeperRow))
+        h("ol", { class: "summary-keepers" }, rows),
+        viewAllButton(handlers.onAll)
     ]);
-}
-
-/**
- * Linhas de texto de um lance: tipo, quem fez (com a 2ª pessoa) e time/observação.
- * @param {Play} play
- * @returns {HTMLElement[]}
- */
-function playLines(play) {
-    const who = [play.player || t("report.noName"), playRolesText(play)].filter((part) => part.length > 0).join(" ");
-    const meta = [teamNameOf(play), play.note].filter((part) => part.length > 0).join(" · ");
-    const lines = [
-        h("span", { class: "summary-play-title" }, [play.metricLabel]),
-        h("span", { class: "summary-play-who" }, [who])
-    ];
-    if (meta) {
-        lines.push(h("span", { class: "summary-play-meta" }, [meta]));
-    }
-    return lines;
-}
-
-/**
- * Abre o replay de um lance quando o vídeo ainda existe; senão mostra "vídeo excluído" sem ação.
- * @param {Play} play
- * @param {Set<string>} available ids dos replays que ainda existem
- * @param {(id: string) => void} onOpen
- * @param {boolean} withDate mostra a data junto da hora (modo "Todos os dias")
- * @returns {HTMLElement}
- */
-function playItem(play, available, onOpen, withDate) {
-    const time = h("span", { class: "summary-play-time" }, [timeOf(play.createdAt, withDate)]);
-    const body = h("span", { class: "summary-play-body" }, playLines(play));
-    const replayId = play.replayId;
-    const playClass = withDate ? "summary-play summary-play-dated" : "summary-play";
-    if (replayId !== null && available.has(replayId)) {
-        const button = h("button", { type: "button", class: playClass, "aria-label": t("summary.openReplay") }, [
-            time,
-            body,
-            h("ui5-icon", { name: "video", class: "summary-play-icon" })
-        ]);
-        button.addEventListener("click", () => onOpen(replayId));
-        return button;
-    }
-    const status = h("span", { class: "summary-play-status" }, [t("summary.videoDeleted")]);
-    return h("div", { class: `${playClass} summary-play-gone` }, [time, body, status]);
 }
 
 /**
@@ -404,8 +409,8 @@ function summaryText(scope) {
 }
 
 /**
- * Tela do resumo: escolha de dia e filtros, totais por tipo de lance, linha do tempo do dia e ações de
- * copiar, compartilhar, baixar planilha e ZIP.
+ * Tela do resumo: escolha de dia e filtros, "+ Adicionar lance", totais por tipo de lance (cards clicáveis), linha do
+ * tempo do dia e ações de copiar, compartilhar, baixar planilha e ZIP. Lista do jogador e editor ficam em overlays.
  * @param {AppContext} ctx
  * @returns {{ element: HTMLElement, onShow: (params: URLSearchParams) => void, onHide: () => void }}
  */
@@ -416,6 +421,8 @@ export function createSummaryView(ctx) {
     let plays = [];
     /** @type {ReplaySummary[]} */
     let replays = [];
+    /** @type {Scope | null} */
+    let lastScope = null;
     let selection = { day: "", sport: ALL, team: ALL };
     const body = h("div", { class: "summary-body" });
     const backButton = h("ui5-button", { design: "Transparent", icon: "navigation-left-arrow" }, [t("summary.back")]);
@@ -423,7 +430,25 @@ export function createSummaryView(ctx) {
         window.location.hash = "#/replays";
     });
     const topbar = h("header", { class: "summary-topbar" }, [backButton, h("h1", { class: "view-title" }, [t("summary.title")])]);
-    const element = h("section", { class: "view summary-view" }, [topbar, body]);
+    const editor = createTagEditor(ctx);
+    const playList = createPlayListDialog({
+        onEdit: (play) => editor.openPlay(play),
+        onDelete: askDelete,
+        onOpenReplay: openReplay,
+        onAdd: (preset, day) => editor.openNew(createdAtFor(day), preset)
+    });
+    const confirm = createConfirmDialog();
+    const overlays = h("div", { class: "summary-overlays" }, [editor.element, playList.element, confirm.element]);
+    const element = h("section", { class: "view summary-view" }, [topbar, body, overlays]);
+
+    /**
+     * Abre o replay na aba Replays (mesmo pedido de sempre: volta para esta tela ao fechar o player).
+     * @param {string} id
+     * @returns {void}
+     */
+    function openReplay(id) {
+        emit(ctx.events, "replay-open-request", { id, returnHash: window.location.hash });
+    }
 
     /**
      * Copia o texto; sem clipboard disponível (contexto sem HTTPS, por exemplo) só avisa.
@@ -511,6 +536,94 @@ export function createSummaryView(ctx) {
     }
 
     /**
+     * Abre a lista de lances com os filtros de esporte e time do resumo atual.
+     * @param {string} title
+     * @param {(plays: Play[]) => Play[]} select
+     * @param {PlayPreset} preset
+     * @returns {void}
+     */
+    function openPlayList(title, select, preset) {
+        const sport = lastScope?.sport ?? ALL;
+        const team = lastScope?.team ?? ALL;
+        const day = lastScope?.day ?? ALL_DAYS;
+        const scoped = (/** @type {Play[]} */ all) => select(all.filter((play) => matchesFilters(play, sport, team)));
+        playList.open({ title, day, select: scoped, preset });
+    }
+
+    /**
+     * @param {StatCard} card
+     * @returns {CardHandlers}
+     */
+    function cardHandlers(card) {
+        return {
+            onEntry: (entry) => openPlayList(
+                t("summary.playerPlaysTitle", entry.name, card.title),
+                (all) => playsOfEntry(all, card.key, entry),
+                presetFor(card, presetName(entry.name))
+            ),
+            onAll: () => openPlayList(t("summary.allPlaysTitle", card.title), (all) => playsOfCard(all, card.key), presetFor(card, ""))
+        };
+    }
+
+    /**
+     * @param {string} name goleiro
+     * @returns {void}
+     */
+    function openKeeper(name) {
+        openPlayList(t("summary.playerPlaysTitle", name, t("report.keepers.title")), (all) => playsOfKeeper(all, name), EMPTY_PRESET);
+    }
+
+    /**
+     * @returns {void}
+     */
+    function openAllKeepers() {
+        openPlayList(t("summary.allPlaysTitle", t("report.keepers.title")), playsOfKeepers, EMPTY_PRESET);
+    }
+
+    /**
+     * Pede confirmação e apaga só o lance (o vídeo continua na aba Replays, sem anotação).
+     * @param {Play} play
+     * @returns {void}
+     */
+    function askDelete(play) {
+        confirm.open({
+            title: t("summary.play.deleteTitle"),
+            text: t("summary.play.deleteText"),
+            confirmText: t("summary.play.deleteConfirm"),
+            negative: true,
+            onConfirm: () => void removePlay(play)
+        });
+    }
+
+    /**
+     * Apaga o lance; se ele tinha vídeo, avisa a aba Replays para o card refletir (replay-updated).
+     * @param {Play} play
+     * @returns {Promise<void>}
+     */
+    async function removePlay(play) {
+        try {
+            await deletePlay(play.id);
+            emit(ctx.events, "plays-changed", null);
+            ctx.showToast(t("summary.play.deleted"));
+        } catch {
+            ctx.showToast(t("summary.play.deleteError"));
+        }
+    }
+
+    /**
+     * Botão "+ Adicionar lance": lance sem vídeo no dia escolhido (ou agora, em todos os dias).
+     * @param {string} day
+     * @param {string} sport "all" quando o filtro de esporte está em todos
+     * @returns {HTMLElement}
+     */
+    function addRow(day, sport) {
+        const button = h("ui5-button", { design: "Emphasized", icon: "add", class: "summary-add" }, [t("summary.addPlay")]);
+        const preset = { ...EMPTY_PRESET, sport: sport === ALL ? null : /** @type {Sport} */ (sport) };
+        button.addEventListener("click", () => editor.openNew(createdAtFor(day), preset));
+        return h("div", { class: "summary-add-row" }, [button]);
+    }
+
+    /**
      * @param {Scope} scope
      * @returns {HTMLElement[]}
      */
@@ -540,10 +653,10 @@ export function createSummaryView(ctx) {
         const showSport = scope.sport === ALL && scope.sports.length > 1;
         const cards = [...buildStats(scope.plays).cards]
             .sort((a, b) => cardRank(a, order) - cardRank(b, order))
-            .map((card) => statCard(card, showSport && !isThirdCard(card)));
+            .map((card) => statCard(card, showSport && !isThirdCard(card), cardHandlers(card)));
         const keepers = buildKeeperStats(scope.plays);
         if (keepers.length > 0) {
-            cards.push(keepersCard(keepers));
+            cards.push(keepersCard(keepers, { onKeeper: openKeeper, onAll: openAllKeepers }));
         }
         return section(t("summary.totals"), h("div", { class: "summary-cards" }, cards));
     }
@@ -555,7 +668,6 @@ export function createSummaryView(ctx) {
     function timelineSection(scope) {
         const available = new Set(replays.map((replay) => replay.id));
         const sorted = [...scope.plays].sort((a, b) => a.createdAt - b.createdAt);
-        const openReplay = (/** @type {string} */ id) => emit(ctx.events, "replay-open-request", { id, returnHash: window.location.hash });
         const withDate = scope.day === ALL_DAYS;
         const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay, withDate)]));
         return section(t("summary.timeline"), h("ol", { class: "summary-plays" }, items));
@@ -618,12 +730,18 @@ export function createSummaryView(ctx) {
      */
     function render() {
         if (plays.length === 0) {
-            body.replaceChildren(h("p", { class: "summary-empty" }, [t("summary.empty")]));
+            lastScope = null;
+            body.replaceChildren(addRow(ALL_DAYS, ALL), h("p", { class: "summary-empty" }, [t("summary.empty")]));
             return;
         }
         const scope = buildScope();
+        lastScope = scope;
         const actions = actionsSection(scope);
-        const nodes = [h("div", { class: "summary-filters" }, filterRows(scope)), ...dayContent(scope)];
+        const nodes = [
+            h("div", { class: "summary-filters" }, filterRows(scope)),
+            addRow(scope.day, scope.sport),
+            ...dayContent(scope)
+        ];
         if (actions) {
             nodes.push(actions);
         }
@@ -636,12 +754,13 @@ export function createSummaryView(ctx) {
      */
     function pick(patch) {
         selection = { ...selection, ...patch };
-        history.replaceState(null, "", summaryHashOf(selection));
         render();
+        history.replaceState(null, "", summaryHashOf({ ...selection, day: lastScope?.day ?? ALL_DAYS }));
     }
 
     /**
-     * Carrega lances e replays e redesenha; respostas antigas são descartadas.
+     * Carrega lances e replays e redesenha (inclusive a lista do jogador, se estiver aberta); respostas antigas
+     * são descartadas.
      * @returns {Promise<void>}
      */
     async function refresh() {
@@ -652,6 +771,7 @@ export function createSummaryView(ctx) {
                 plays = nextPlays;
                 replays = nextReplays;
                 render();
+                playList.setData(plays, replays);
             }
         } catch {
             ctx.showToast(t("replays.loadError"));
@@ -674,6 +794,8 @@ export function createSummaryView(ctx) {
      */
     function onHide() {
         visible = false;
+        playList.close();
+        editor.close();
     }
 
     /**
@@ -687,6 +809,7 @@ export function createSummaryView(ctx) {
     }
     ctx.events.addEventListener("replay-saved", onDataChanged);
     ctx.events.addEventListener("replay-updated", onDataChanged);
+    ctx.events.addEventListener("plays-changed", onDataChanged);
     ctx.events.addEventListener("settings-changed", onDataChanged);
 
     return { element, onShow, onHide };

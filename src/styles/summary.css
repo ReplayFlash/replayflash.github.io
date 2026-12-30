@@ -142,10 +142,32 @@
 }
 
 .summary-rank {
+    box-sizing: border-box;
     display: grid;
     grid-template-columns: 24px minmax(0, 1fr) auto;
     align-items: center;
     gap: 2px 8px;
+    width: 100%;
+    min-height: 40px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.summary-rank:focus-visible,
+.summary-keeper-body:focus-visible {
+    outline: 2px solid var(--rf-yellow);
+    outline-offset: 2px;
+}
+
+.summary-rank-item {
+    margin: 0;
+    padding: 0;
 }
 
 .summary-rank-pos {
@@ -330,6 +352,14 @@ button.summary-play {
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 40px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
 }
 
 .summary-keeper-name {
@@ -349,4 +379,121 @@ button.summary-play {
 
 .summary-keeper:not(.summary-keeper-head) .summary-keeper-stat {
     font-weight: 700;
+}
+
+/* Editor, lista do jogador e confirmação ficam fora do fluxo: não somam espaço na tela do resumo. */
+
+.summary-overlays {
+    display: contents;
+}
+
+/* "+ Adicionar lance" logo abaixo dos filtros; em telas estreitas ocupa a largura toda. */
+
+.summary-add-row {
+    display: flex;
+}
+
+.summary-add {
+    width: 100%;
+    min-height: 44px;
+}
+
+@media (min-width: 600px) {
+    .summary-add {
+        width: auto;
+    }
+}
+
+.summary-card-all {
+    width: 100%;
+    min-height: 40px;
+    margin-top: 8px;
+}
+
+/* Lista de lances do jogador (dialog): título com X, seletor de período, contagem e a lista. */
+
+.play-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.play-list-title {
+    min-width: 0;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.play-list-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.play-list-mode {
+    width: 100%;
+}
+
+.play-list-count {
+    margin: 0;
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+}
+
+.play-list-items {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.play-list-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.play-list-item .summary-play {
+    min-width: 0;
+}
+
+.play-row-actions {
+    display: flex;
+    gap: 2px;
+}
+
+.play-row-action {
+    min-width: 40px;
+    min-height: 40px;
+}
+
+.play-list-add {
+    width: 100%;
+    min-height: 44px;
+}
+
+/* Lista do jogador em telas estreitas: horário à esquerda; o texto ocupa a largura e "Sem vídeo" ou o ícone de
+   vídeo descem para uma linha própria, sem espremer o nome do lance. */
+
+.play-list-item .summary-play {
+    grid-template-columns: 56px minmax(0, 1fr);
+    row-gap: 4px;
+}
+
+.play-list-item .summary-play-icon,
+.play-list-item .summary-play-status {
+    grid-column: 2;
+    justify-self: start;
+}
+
+.play-list-item .summary-play-status {
+    max-width: none;
+    text-align: left;
 }

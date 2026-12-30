@@ -262,3 +262,9 @@
 .tag-bar-hint {
     flex: none;
 }
+
+/* Campo de nome do tipo de lance novo: ocupa a largura do formulário, como os outros campos. */
+.tag-editor-new-metric {
+    display: block;
+    width: 100%;
+}

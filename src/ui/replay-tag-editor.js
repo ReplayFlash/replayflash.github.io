@@ -8,7 +8,10 @@ import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/TextArea.js";
 import { metricLabel, playRolesText, secondQuestion, secondTitle, teamLabel, thirdQuestion, thirdTitle } from "../core/metric-labels.js";
-import { metricsFor, playingTeams, sameName, teamsFor } from "../core/settings.js";
+import { metricsFor, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
+import { deletePlay, savePlay } from "../core/play-store.js";
+import { cleanName } from "../core/player-list.js";
+import { METRIC_LABEL_MAX } from "../config/constants.js";
 import { setReplayPlay } from "../core/replay-store.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
@@ -22,6 +25,16 @@ import { createConfirmDialog } from "./confirm-dialog.js";
 /** @typedef {import("../core/settings.js").Sport} Sport */
 /** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
+/**
+ * Valores iniciais de um lance novo (sem vídeo), vindos da tela do jogador ou do card. sport null = esporte das
+ * configurações. Campos vazios ficam vazios; a 2ª e a 3ª pessoa só valem quando o tipo de lance tem essa função.
+ * @typedef {{ sport: Sport | null, metricId: string, player: string, second: string, third: string }} PlayPreset
+ */
+/**
+ * Alvo do editor: lance de um replay (replayId) ou lance sem vídeo (replayId null); play é null em lance novo.
+ * createdAt é a data que o lance terá ao gravar.
+ * @typedef {{ replayId: string | null, play: Play | null, createdAt: number }} EditTarget
+ */
 
 /**
  * Texto curto do lance: "Gol — Ailson (assist. James · goleiro Lucas)". Vazio quando o replay não tem lance.
@@ -154,7 +167,11 @@ function teamChoices(settings, sport, play) {
  * @returns {void}
  */
 function renderOptions(select, options, current) {
-    select.replaceChildren(...options.map((option) => h("ui5-option", { value: option.value, selected: option.value === current }, [option.label])));
+    const items = options.map((option) => h("ui5-option", { value: option.value }, [option.label]));
+    select.replaceChildren(...items);
+    options.forEach((option, index) => {
+        /** @type {HTMLElement & { selected: boolean }} */ (items[index]).selected = option.value === current;
+    });
     asUiInput(select).value = current;
 }
 
@@ -170,17 +187,80 @@ function fillCombo(combo, names, value) {
     asUiInput(combo).value = value;
 }
 
+const NEW_METRIC = "__new__";
+
 /**
- * Diálogo de edição do lance do replay: lance, time, jogador, 2ª pessoa e observação.
- * Salvar grava pelo setReplayPlay e emite "replay-updated" com o resumo novo; "Remover lance" tira só o lance.
- * onClose roda sempre que o diálogo fecha (salvar, cancelar ou fechamento pela tela).
+ * Pessoa já cadastrada em algum time do esporte (sem diferenciar maiúsculas).
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isRegistered(settings, sport, name) {
+    return teamWithPlayer(teamsFor(settings, sport), name) !== null;
+}
+
+/**
+ * Cadastra no time do lance os nomes que ainda não estão em nenhum time: jogador e 2ª pessoa vão para o time escolhido;
+ * a 3ª pessoa só entra no time dela (o do goleiro) quando ele já é conhecido. Sem time, nada é cadastrado.
+ * @param {Settings} settings
+ * @param {PlayInput} input
+ * @returns {Settings | null} configurações novas; null quando o limite de times ou jogadores foi atingido
+ */
+function withNewPeople(settings, input) {
+    /** @type {[string, string][]} */
+    const pairs = [[input.teamId, input.player], [input.teamId, input.second], [input.thirdTeamId, input.third]];
+    let next = settings;
+    for (const [teamId, name] of pairs) {
+        const knownTeam = teamsFor(next, input.sport).some((team) => team.id === teamId);
+        if (!knownTeam || name === "" || isRegistered(next, input.sport, name)) {
+            continue;
+        }
+        const result = withPlayer(next, input.sport, teamId, name);
+        if (result.teamId === null) {
+            return null;
+        }
+        next = result.settings;
+    }
+    return next;
+}
+
+/**
+ * Grava o alvo: lance de replay usa setReplayPlay (devolve o resumo do replay); lance sem vídeo usa savePlay ou
+ * deletePlay. input null remove o lance.
+ * @param {EditTarget} target
+ * @param {PlayInput | null} input
+ * @returns {Promise<ReplaySummary | null>} resumo do replay quando o lance tinha vídeo, senão null
+ */
+async function writeTarget(target, input) {
+    if (target.replayId !== null) {
+        return setReplayPlay(target.replayId, input);
+    }
+    if (input !== null) {
+        await savePlay(input, target.play?.id);
+    } else if (target.play) {
+        await deletePlay(target.play.id);
+    }
+    return null;
+}
+
+/**
+ * Diálogo de edição do lance: lance, time, jogador, 2ª e 3ª pessoa e observação. Serve para o lance de um replay
+ * (createTagEditor.open) e para lance sem vídeo (openPlay e openNew). Salvar e remover avisam "replay-updated" quando
+ * o lance tinha vídeo; onClose roda sempre que o diálogo fecha (salvar, cancelar ou fechamento pela tela).
  * @param {AppContext} ctx
  * @param {() => void} [onClose]
- * @returns {{ element: HTMLElement, open: (replay: ReplaySummary) => void, close: () => void }}
+ * @returns {{
+ *   element: HTMLElement,
+ *   open: (replay: ReplaySummary) => void,
+ *   openPlay: (play: Play) => void,
+ *   openNew: (createdAt: number, preset: PlayPreset) => void,
+ *   close: () => void
+ * }}
  */
 export function createTagEditor(ctx, onClose) {
-    /** @type {ReplaySummary | null} */
-    let current = null;
+    /** @type {EditTarget | null} */
+    let target = null;
     /** @type {Sport} */
     let sport = "generic";
     /** @type {MetricDef[]} */
@@ -194,6 +274,8 @@ export function createTagEditor(ctx, onClose) {
     const playerInput = h("ui5-combobox", { "accessible-name": t("tag.player") });
     const secondInput = h("ui5-combobox", { "accessible-name": t("tag.bar.playerName") });
     const metricField = field(t("tag.editor.metric"), metricSelect);
+    const metricNameInput = h("ui5-input", { class: "tag-editor-new-metric", maxlength: METRIC_LABEL_MAX, "accessible-name": t("tag.editor.newMetric") });
+    const metricNameField = field(t("tag.editor.newMetric"), metricNameInput);
     const teamField = field(t("tag.editor.team"), teamSelect);
     const playerField = field(t("tag.player"), playerInput);
     const secondField = field("", secondInput);
@@ -204,7 +286,7 @@ export function createTagEditor(ctx, onClose) {
     const removeButton = h("ui5-button", { design: "Transparent" }, [t("tag.remove")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const body = h("div", { class: "tag-editor-body" }, [
-        metricField.element, teamField.element, playerField.element, secondField.element, thirdField.element,
+        metricField.element, metricNameField.element, teamField.element, playerField.element, secondField.element, thirdField.element,
         field(t("tag.note"), noteInput).element
     ]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [saveButton, removeButton, cancelButton]);
@@ -242,7 +324,16 @@ export function createTagEditor(ctx, onClose) {
         thirdField.label.textContent = thirdQuestionText;
         thirdInput.setAttribute("accessible-name", thirdQuestionText);
         setVisible(thirdField.element, thirdQuestionText !== "");
-        saveButton.toggleAttribute("disabled", def === null);
+        const creating = isNewMetric();
+        setVisible(metricNameField.element, creating);
+        saveButton.toggleAttribute("disabled", def === null && !creating);
+    }
+
+    /**
+     * @returns {boolean} true quando o lance escolhido é "+ Novo lance" (nome digitado)
+     */
+    function isNewMetric() {
+        return textOf(metricSelect) === NEW_METRIC;
     }
 
     /**
@@ -261,18 +352,18 @@ export function createTagEditor(ctx, onClose) {
      * Monta a entrada do lance a partir do que está no editor. A 3ª pessoa só vale quando o tipo de lance tem uma;
      * o time dela é o time que tem esse jogador (vazio quando não está em nenhum).
      * @param {MetricDef} def
-     * @param {ReplaySummary} replay
+     * @param {EditTarget} current
      * @returns {PlayInput}
      */
-    function buildInput(def, replay) {
+    function buildInput(def, current) {
         const team = selectedTeam();
         const hasSecond = def.second !== "none";
         const hasThird = def.third !== "none";
         const third = hasThird ? textOf(thirdInput) : "";
-        const thirdTeam = thirdTeamOf(teams, replay.play, third);
+        const thirdTeam = thirdTeamOf(teams, current.play, third);
         return {
-            replayId: replay.id,
-            createdAt: replay.play?.createdAt ?? replay.createdAt,
+            replayId: current.replayId,
+            createdAt: current.createdAt,
             sport,
             metricId: def.id,
             metricLabel: metricLabel(def),
@@ -309,25 +400,61 @@ export function createTagEditor(ctx, onClose) {
             text: t("replays.deleteConfirm.text"),
             confirmText: t("tag.remove"),
             negative: true,
-            onConfirm: () => void persist(null)
+            onConfirm: () => void persist(null, ctx.getSettings())
         });
     }
 
     /**
-     * Grava (ou remove, com null) o lance e avisa as outras partes por "replay-updated".
+     * Lance do editor: o escolhido, ou um novo cadastrado nas configurações do esporte (igual à barra).
+     * @returns {{ def: MetricDef, settings: Settings } | null} null sem lance, com nome vazio ou sem espaço para tipo novo
+     */
+    function resolveMetric() {
+        const settings = ctx.getSettings();
+        if (!isNewMetric()) {
+            const def = selectedDef();
+            return def ? { def, settings } : null;
+        }
+        const name = cleanName(textOf(metricNameInput));
+        if (name === "") {
+            return null;
+        }
+        const result = withMetric(settings, sport, name);
+        if (result.metric === null) {
+            ctx.showToast(t("tag.bar.limit"));
+            return null;
+        }
+        return { def: result.metric, settings: result.settings };
+    }
+
+    /**
+     * Grava (ou remove, com null) o alvo atual e avisa "replay-updated" quando o lance tinha vídeo. Antes de gravar,
+     * salva no esporte o tipo novo e as pessoas que ainda não estão em time nenhum.
      * @param {PlayInput | null} input
+     * @param {Settings} settings configurações já com o tipo novo (se houver)
      * @returns {Promise<void>}
      */
-    async function persist(input) {
-        if (current === null || busy) {
+    async function persist(input, settings) {
+        if (target === null || busy) {
             return;
         }
-        const id = current.id;
+        const current = target;
         busy = true;
         try {
-            const summary = await setReplayPlay(id, input);
+            const next = input === null ? settings : withNewPeople(settings, input);
+            if (next === null) {
+                ctx.showToast(t("tag.bar.limit"));
+                return;
+            }
+            const summary = await writeTarget(current, input);
+            if (next !== ctx.getSettings()) {
+                ctx.updateSettings({ metrics: next.metrics, teams: next.teams });
+            }
             close();
-            emit(ctx.events, "replay-updated", summary);
+            if (summary) {
+                emit(ctx.events, "replay-updated", summary);
+            } else {
+                emit(ctx.events, "plays-changed", null);
+            }
         } catch {
             ctx.showToast(t("tag.saveError"));
         } finally {
@@ -336,40 +463,60 @@ export function createTagEditor(ctx, onClose) {
     }
 
     /**
-     * Salvar: exige um tipo de lance escolhido.
+     * Salvar: exige um tipo de lance escolhido (ou um nome novo).
      * @returns {void}
      */
     function onSave() {
-        const def = selectedDef();
-        if (current === null || def === null) {
+        if (target === null) {
             return;
         }
-        void persist(buildInput(def, current));
+        const choice = resolveMetric();
+        if (choice !== null) {
+            void persist(buildInput(choice.def, target), choice.settings);
+        }
     }
 
     /**
-     * Preenche os campos com o lance atual (ou com o padrão de um replay sem lance).
-     * @param {ReplaySummary} replay
+     * Preenche os campos com o lance atual ou, sem lance, com os valores iniciais (preset) do lance novo.
+     * @param {Play | null} play
+     * @param {PlayPreset | null} preset
      * @returns {void}
      */
-    function fillFields(replay) {
-        const { play } = replay;
+    function fillFields(play, preset) {
         const settings = ctx.getSettings();
-        sport = play?.sport ?? settings.sport;
+        sport = play?.sport ?? preset?.sport ?? settings.sport;
         defs = metricChoices(settings, sport, play);
         teams = teamChoices(settings, sport, play);
+        const metricId = play?.metricId ?? preset?.metricId ?? "";
         const metricOptions = defs.map((def) => ({ value: def.id, label: metricLabel(def) }));
-        const placeholder = play === null ? [{ value: "", label: t("tag.editor.pickMetric") }] : [];
-        renderOptions(metricSelect, [...placeholder, ...metricOptions], play?.metricId ?? "");
-        const teamId = play ? play.teamId : (playingTeams(settings)[0]?.id ?? "");
+        const placeholder = metricId === "" ? [{ value: "", label: t("tag.editor.pickMetric") }] : [];
+        const newOption = [{ value: NEW_METRIC, label: t("tag.bar.otherMetric") }];
+        renderOptions(metricSelect, [...placeholder, ...metricOptions, ...newOption], metricId);
+        asUiInput(metricNameInput).value = "";
+        const teamId = play ? play.teamId : (teams.find((team) => team.active)?.id ?? "");
         const teamOptions = teams.map((team) => ({ value: team.id, label: teamLabel(team) }));
         renderOptions(teamSelect, [{ value: "", label: t("tag.editor.noTeam") }, ...teamOptions], teamId);
         asUiInput(noteInput).value = play?.note ?? "";
         refreshPlayerNames();
-        asUiInput(playerInput).value = play?.player ?? "";
-        asUiInput(secondInput).value = play?.second ?? "";
-        asUiInput(thirdInput).value = play?.third ?? "";
+        asUiInput(playerInput).value = play?.player ?? preset?.player ?? "";
+        asUiInput(secondInput).value = play?.second ?? preset?.second ?? "";
+        asUiInput(thirdInput).value = play?.third ?? preset?.third ?? "";
         setVisible(removeButton, play !== null);
+    }
+
+    /**
+     * Abre o editor com o alvo dado.
+     * @param {EditTarget} next
+     * @param {PlayPreset | null} preset
+     * @param {string} headerText
+     * @returns {void}
+     */
+    function show(next, preset, headerText) {
+        target = next;
+        fillFields(next.play, preset);
+        refreshFields();
+        dialog.setAttribute("header-text", headerText);
+        dialog.setAttribute("open", "");
     }
 
     /**
@@ -378,10 +525,27 @@ export function createTagEditor(ctx, onClose) {
      * @returns {void}
      */
     function open(replay) {
-        current = replay;
-        fillFields(replay);
-        refreshFields();
-        dialog.setAttribute("open", "");
+        const play = replay.play;
+        show({ replayId: replay.id, play, createdAt: play?.createdAt ?? replay.createdAt }, null, t("tag.edit"));
+    }
+
+    /**
+     * Abre o editor com um lance existente (com ou sem vídeo).
+     * @param {Play} play
+     * @returns {void}
+     */
+    function openPlay(play) {
+        show({ replayId: play.replayId, play, createdAt: play.createdAt }, null, t("tag.edit"));
+    }
+
+    /**
+     * Abre o editor para um lance novo sem vídeo, com a data dada e os valores iniciais.
+     * @param {number} createdAt
+     * @param {PlayPreset} preset
+     * @returns {void}
+     */
+    function openNew(createdAt, preset) {
+        show({ replayId: null, play: null, createdAt }, preset, t("summary.addPlayTitle"));
     }
 
     metricSelect.addEventListener("change", refreshFields);
@@ -390,11 +554,9 @@ export function createTagEditor(ctx, onClose) {
     removeButton.addEventListener("click", askRemove);
     cancelButton.addEventListener("click", close);
     dialog.addEventListener("close", () => {
-        if (!dialog.hasAttribute("open")) {
-            current = null;
-            onClose?.();
-        }
+        target = null;
+        onClose?.();
     });
 
-    return { element: host, open, close };
+    return { element: host, open, openPlay, openNew, close };
 }

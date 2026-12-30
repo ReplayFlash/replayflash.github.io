@@ -186,12 +186,33 @@ export async function getReplayBlob(id) {
 }
 
 /**
- * Apaga os replays informados e seus vídeos numa única transação. Os lances ficam no histórico, sem vídeo.
+ * Apaga os lances ligados aos replays informados (pelo índice replayId), na transação informada.
+ * @param {IDBTransaction} transaction
  * @param {string[]} ids
  * @returns {Promise<void>}
  */
-export async function deleteReplays(ids) {
+async function deleteLinkedPlays(transaction, ids) {
+    const plays = transaction.objectStore(STORE_PLAYS);
+    for (const id of ids) {
+        const linked = /** @type {Play[]} */ (await awaitRequest(plays.index("replayId").getAll(id)));
+        for (const play of linked) {
+            plays.delete(play.id);
+        }
+    }
+}
+
+/**
+ * Apaga os replays informados e seus vídeos numa única transação. Por padrão, os lances ficam no histórico, sem vídeo.
+ * Com withPlays, os lances ligados a esses replays também são apagados (somem do Resumo).
+ * @param {string[]} ids
+ * @param {{ withPlays?: boolean }} [options]
+ * @returns {Promise<void>}
+ */
+export async function deleteReplays(ids, options = {}) {
     const transaction = await openTransaction([STORE_REPLAYS, STORE_REPLAY_BLOBS, STORE_PLAYS], "readwrite");
+    if (options.withPlays) {
+        await deleteLinkedPlays(transaction, ids);
+    }
     for (const id of ids) {
         transaction.objectStore(STORE_REPLAYS).delete(id);
         transaction.objectStore(STORE_REPLAY_BLOBS).delete(id);
@@ -201,11 +222,13 @@ export async function deleteReplays(ids) {
 }
 
 /**
+ * Apaga um replay e seu vídeo. Com withPlays, apaga também o lance ligado a ele (ver deleteReplays).
  * @param {string} id
+ * @param {{ withPlays?: boolean }} [options]
  * @returns {Promise<void>}
  */
-export function deleteReplay(id) {
-    return deleteReplays([id]);
+export function deleteReplay(id, options = {}) {
+    return deleteReplays([id], options);
 }
 
 /**
