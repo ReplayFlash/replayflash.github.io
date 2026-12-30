@@ -279,3 +279,74 @@ button.summary-play {
     text-align: left;
     font-size: 0.9rem;
 }
+
+/* "Todos os dias": a data vai junto da hora, em duas linhas dentro da mesma coluna. */
+
+.summary-play-dated {
+    grid-template-columns: 62px minmax(0, 1fr) auto;
+}
+
+.summary-play-dated .summary-play-time {
+    font-size: 0.8rem;
+    line-height: 1.25;
+}
+
+/* Goleiros: card em largura total; cada goleiro numa linha, com três números compactos à direita. */
+
+.summary-card-wide {
+    grid-column: 1 / -1;
+}
+
+.summary-hint {
+    margin: 4px 0 0;
+    color: var(--rf-text-muted);
+    font-size: 0.8rem;
+}
+
+.summary-keepers {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.summary-keeper {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) repeat(3, 46px);
+    align-items: center;
+    gap: 4px 6px;
+}
+
+.summary-keeper-head {
+    margin-top: 10px;
+    color: var(--rf-text-muted);
+    font-size: 0.65rem;
+    line-height: 1.2;
+}
+
+.summary-keeper-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.summary-keeper-name {
+    overflow-wrap: anywhere;
+}
+
+.summary-keeper-team {
+    color: var(--rf-text-muted);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.summary-keeper-stat {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-keeper:not(.summary-keeper-head) .summary-keeper-stat {
+    font-weight: 700;
+}

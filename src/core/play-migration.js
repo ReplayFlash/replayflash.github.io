@@ -51,13 +51,18 @@ function playFromLegacyTag(record, preferred) {
         createdAt: record.createdAt,
         sport: sportForMetric(metricId, preferred),
         metricId,
-        metricLabel: metricLabel({ id: metricId, label: "", askWho: true, second: "none", secondLabel: "" }),
+        metricLabel: metricLabel({ id: metricId, label: "", askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "" }),
         teamId: "",
         teamName: "",
         player: tag.player,
         secondRole: hasAssist ? "assist" : "none",
         secondLabel: hasAssist ? secondTitle("assist", "") : "",
         second: tag.assist,
+        thirdRole: "none",
+        thirdLabel: "",
+        third: "",
+        thirdTeamId: "",
+        thirdTeamName: "",
         note: tag.note
     };
 }

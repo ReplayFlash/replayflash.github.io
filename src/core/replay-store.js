@@ -2,7 +2,7 @@
 import { STORE_PLAYS, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/constants.js";
 import { openTransaction } from "./db.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
-import { buildPlay, detachPlays, getStoredPlay } from "./play-store.js";
+import { buildPlay, detachPlays, getStoredPlay, normalizePlay } from "./play-store.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {import("./play-store.js").PlayInput} PlayInput */
@@ -152,9 +152,9 @@ export async function listReplays() {
     const transaction = await openTransaction([STORE_REPLAYS, STORE_PLAYS], "readonly");
     const index = transaction.objectStore(STORE_REPLAYS).index("createdAt");
     const stored = /** @type {StoredReplayRecord[]} */ (await awaitRequest(index.getAll()));
-    const plays = /** @type {Play[]} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).getAll()));
+    const plays = /** @type {Partial<Play>[]} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).getAll()));
     await awaitTransaction(transaction);
-    const playsById = new Map(plays.map((play) => [play.id, play]));
+    const playsById = new Map(plays.map(normalizePlay).map((play) => [play.id, play]));
     return stored
         .map((record) => toSummary(normalizeRecord(record), playsById))
         .sort((a, b) => b.createdAt - a.createdAt);

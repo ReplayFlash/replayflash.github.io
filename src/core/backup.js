@@ -1,7 +1,7 @@
 // @ts-check
-import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, SECOND_ROLES, SPORTS, TEAM_NAME_MAX } from "../config/constants.js";
+import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, SECOND_ROLES, SPORTS, TEAM_NAME_MAX, THIRD_ROLES } from "../config/constants.js";
 import { t } from "../i18n/i18n.js";
-import { listPlays, upsertPlays } from "./play-store.js";
+import { listPlays, normalizePlay, upsertPlays } from "./play-store.js";
 import { getReplayBlob, importReplay, listReplays } from "./replay-store.js";
 import { normalizeSettings } from "./settings.js";
 import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
@@ -9,6 +9,7 @@ import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
 /** @typedef {import("./settings.js").Settings} Settings */
 /** @typedef {import("./settings.js").Sport} Sport */
 /** @typedef {import("./settings.js").SecondRole} SecondRole */
+/** @typedef {import("./settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("./zip.js").ZipEntry} ZipEntry */
@@ -104,7 +105,17 @@ function toSecondRole(value) {
 }
 
 /**
- * Lance com os campos validados; sem id, data, esporte ou tipo de lance válidos ele é descartado.
+ * @param {unknown} value
+ * @returns {ThirdRole}
+ */
+function toThirdRole(value) {
+    const role = THIRD_ROLES.find((candidate) => candidate === value);
+    return role ?? "none";
+}
+
+/**
+ * Lance com os campos validados e normalizados como na store (lances antigos sem 3ª pessoa ganham "none");
+ * sem id, data, esporte ou tipo de lance válidos ele é descartado.
  * @param {unknown} value
  * @returns {Play | null}
  */
@@ -116,7 +127,7 @@ function toPlay(value) {
     if (typeof id !== "string" || id === "" || !isNumber(createdAt) || !isSport(sport) || typeof metricId !== "string") {
         return null;
     }
-    return {
+    return normalizePlay({
         id,
         replayId: typeof value.replayId === "string" ? value.replayId : null,
         createdAt,
@@ -129,8 +140,13 @@ function toPlay(value) {
         secondRole: toSecondRole(value.secondRole),
         secondLabel: textOf(value.secondLabel, METRIC_LABEL_MAX),
         second: textOf(value.second, PLAYER_NAME_MAX),
+        thirdRole: toThirdRole(value.thirdRole),
+        thirdLabel: textOf(value.thirdLabel, METRIC_LABEL_MAX),
+        third: textOf(value.third, PLAYER_NAME_MAX),
+        thirdTeamId: textOf(value.thirdTeamId, ID_MAX),
+        thirdTeamName: textOf(value.thirdTeamName, TEAM_NAME_MAX),
         note: textOf(value.note, NOTE_MAX)
-    };
+    });
 }
 
 /**

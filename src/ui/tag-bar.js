@@ -5,10 +5,10 @@ import "@ui5/webcomponents/dist/Input.js";
 import {
     MAX_METRICS_PER_SPORT, MAX_PLAYERS, MAX_TEAMS, METRIC_LABEL_MAX, PLAYER_NAME_MAX, TAG_BAR_TIMEOUT_MS
 } from "../config/constants.js";
-import { metricLabel, secondQuestion, secondTitle, teamLabel } from "../core/metric-labels.js";
+import { metricLabel, secondQuestion, secondTitle, teamLabel, thirdQuestion, thirdTitle } from "../core/metric-labels.js";
 import { cleanName } from "../core/player-list.js";
 import { setReplayPlay } from "../core/replay-store.js";
-import { activePlayersOf, metricsFor, newId, playingTeams, teamsFor } from "../core/settings.js";
+import { activePlayersOf, metricsFor, newId, playingTeams, sameName, teamsFor } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 
@@ -20,10 +20,11 @@ import { asUiInput, emit, h, setVisible } from "./dom.js";
 /** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ element: HTMLElement, open(summary: ReplaySummary, message?: string): void, close(): void }} TagBar */
-/** Passos da barra: tipo de lance, quem fez e a 2ª pessoa do lance. @typedef {"metric" | "who" | "second"} Step */
+/** Passos da barra: tipo de lance, quem fez, a 2ª pessoa e a 3ª pessoa (quem sofreu). @typedef {"metric" | "who" | "second" | "third"} Step */
 /**
- * Estado da barra: replay em anotação (null quando fechada), passo, tipo e jogador escolhidos e o time da sessão.
- * @typedef {{ summary: ReplaySummary | null, step: Step, metric: MetricDef | null, player: string, teamId: string, saving: boolean }} TagBarState
+ * Estado da barra: replay em anotação (null quando fechada), passo, tipo e respostas já escolhidas, times de quem fez
+ * e da 3ª pessoa, e se está salvando.
+ * @typedef {{ summary: ReplaySummary | null, step: Step, metric: MetricDef | null, player: string, second: string, teamId: string, thirdTeamId: string, saving: boolean }} TagBarState
  */
 
 const VIEWPORT_MARGIN_PX = 8;
@@ -66,7 +67,7 @@ function createTextButton(label, onClick) {
 }
 
 /**
- * Título do passo: o tipo de lance; depois "Quem fez?" (gol ou cesta quando for essa a ação); na 2ª pessoa, a pergunta do tipo.
+ * Título do passo: o tipo de lance; depois "Quem fez?" (gol ou cesta quando for essa a ação); na 2ª e 3ª pessoa, a pergunta do tipo.
  * @param {Step} step
  * @param {MetricDef | null} metric
  * @returns {string}
@@ -77,6 +78,9 @@ function stepTitle(step, metric) {
     }
     if (step === "second") {
         return secondQuestion(metric);
+    }
+    if (step === "third") {
+        return thirdQuestion(metric);
     }
     if (metric.id === "goal") {
         return t("tag.bar.title.goal");
@@ -96,16 +100,6 @@ function stepTitle(step, metric) {
 function savedLabel(metric, player) {
     const label = metricLabel(metric);
     return player === "" ? label : `${label} — ${player}`;
-}
-
-/**
- * Nomes iguais sem diferenciar maiúsculas.
- * @param {string} a
- * @param {string} b
- * @returns {boolean}
- */
-function sameName(a, b) {
-    return a.toLowerCase() === b.toLowerCase();
 }
 
 /**
@@ -144,15 +138,56 @@ function metricsWith(settings, sport, list) {
 }
 
 /**
- * Barra de anotação sobreposta ao palco. Passos: tipo de lance, quem fez (time e jogador) e, quando o tipo
- * pergunta, a 2ª pessoa. "Outro…", "Outro nome" cadastram na hora (tipo, jogador no time). Não foca nenhum
- * campo sozinha, para não abrir o teclado no celular; só o campo "Outro" foca, a pedido do toque.
+ * Time do esporte atual pelo id, ou null.
+ * @param {Settings} settings
+ * @param {string} teamId
+ * @returns {Team | null}
+ */
+function findSportTeam(settings, teamId) {
+    return teamsFor(settings, settings.sport).find((team) => team.id === teamId) ?? null;
+}
+
+/**
+ * Jogadores ativos do time pelo id; vazio quando o time não existe.
+ * @param {Settings} settings
+ * @param {string} teamId
+ * @returns {string[]}
+ */
+function namesOfTeam(settings, teamId) {
+    const team = findSportTeam(settings, teamId);
+    return team ? activePlayersOf(team) : [];
+}
+
+/**
+ * Tira o nome do autor da lista (sem diferenciar maiúsculas).
+ * @param {string[]} names
+ * @param {string} name
+ * @returns {string[]}
+ */
+function othersThan(names, name) {
+    return names.filter((item) => !sameName(item, name));
+}
+
+/**
+ * Time padrão da 3ª pessoa: o primeiro que joga e não é o do autor (o adversário); "" quando não há outro time jogando.
+ * @param {Team[]} playing
+ * @param {string} authorTeamId
+ * @returns {string}
+ */
+function opponentTeamId(playing, authorTeamId) {
+    return playing.find((team) => team.id !== authorTeamId)?.id ?? "";
+}
+
+/**
+ * Barra de anotação sobreposta ao palco. Passos: tipo de lance, quem fez (time e jogador), a 2ª pessoa quando o tipo
+ * pergunta e a 3ª pessoa (ex.: goleiro que sofreu o gol). "Outro…", "Outro nome" cadastram na hora (tipo, jogador no
+ * time). Não foca nenhum campo sozinha, para não abrir o teclado no celular; só o campo "Outro" foca, a pedido do toque.
  * @param {AppContext} ctx
  * @returns {TagBar}
  */
 export function createTagBar(ctx) {
     /** @type {TagBarState} */
-    const state = { summary: null, step: "metric", metric: null, player: "", teamId: "", saving: false };
+    const state = { summary: null, step: "metric", metric: null, player: "", second: "", teamId: "", thirdTeamId: "", saving: false };
     /** @type {number | undefined} */
     let timer;
     /** @type {number | undefined} */
@@ -354,17 +389,28 @@ export function createTagBar(ctx) {
     }
 
     /**
+     * Zera as respostas do lance em anotação (jogador, 2ª pessoa e time da 3ª pessoa).
+     * @returns {void}
+     */
+    function resetAnswers() {
+        state.player = "";
+        state.second = "";
+        state.thirdTeamId = "";
+    }
+
+    /**
      * Monta a entrada do lance com os nomes resolvidos no momento (o histórico não muda se renomear depois).
      * @param {ReplaySummary} summary
      * @param {MetricDef} metric
-     * @param {string} player
-     * @param {string} second
+     * @param {{ player: string, second: string, third: string }} answers
      * @returns {PlayInput}
      */
-    function buildInput(summary, metric, player, second) {
+    function buildInput(summary, metric, answers) {
         const settings = ctx.getSettings();
         const team = activeTeam(settings);
+        const thirdTeam = answers.third === "" ? null : findSportTeam(settings, state.thirdTeamId);
         const hasSecond = metric.second !== "none";
+        const hasThird = metric.third !== "none";
         return {
             replayId: summary.id,
             createdAt: summary.createdAt,
@@ -373,10 +419,15 @@ export function createTagBar(ctx) {
             metricLabel: metricLabel(metric),
             teamId: team?.id ?? "",
             teamName: team ? teamLabel(team) : "",
-            player,
+            player: answers.player,
             secondRole: metric.second,
             secondLabel: hasSecond ? secondTitle(metric.second, metric.secondLabel) : "",
-            second: hasSecond ? second : "",
+            second: hasSecond ? answers.second : "",
+            thirdRole: metric.third,
+            thirdLabel: hasThird ? thirdTitle(metric.third, metric.thirdLabel) : "",
+            third: hasThird ? answers.third : "",
+            thirdTeamId: thirdTeam?.id ?? "",
+            thirdTeamName: thirdTeam ? teamLabel(thirdTeam) : "",
             note: ""
         };
     }
@@ -385,9 +436,10 @@ export function createTagBar(ctx) {
      * Grava a anotação no replay e fecha a barra. Erro: avisa e mantém a barra aberta para tentar de novo.
      * @param {string} player vazio quando o lance não tem jogador
      * @param {string} second vazio quando não há 2ª pessoa
+     * @param {string} third vazio quando não há 3ª pessoa
      * @returns {Promise<void>}
      */
-    async function save(player, second) {
+    async function save(player, second, third) {
         const summary = state.summary;
         const metric = state.metric;
         if (summary === null || metric === null || state.saving) {
@@ -395,7 +447,7 @@ export function createTagBar(ctx) {
         }
         state.saving = true;
         try {
-            const updated = await setReplayPlay(summary.id, buildInput(summary, metric, player, second));
+            const updated = await setReplayPlay(summary.id, buildInput(summary, metric, { player, second, third }));
             emit(ctx.events, "replay-updated", updated);
             ctx.showToast(t("tag.saved", savedLabel(metric, player)));
             if (state.summary === summary) {
@@ -420,7 +472,7 @@ export function createTagBar(ctx) {
         setFooter(null, null);
         state.step = "metric";
         state.metric = null;
-        state.player = "";
+        resetAnswers();
         setStep();
         const settings = ctx.getSettings();
         const chips = metricsFor(settings, settings.sport).map((def) => createChip(metricLabel(def), () => chooseMetric(def)));
@@ -434,20 +486,31 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Chips dos times que jogam hoje (só quando há 2 ou mais); o time em uso fica marcado.
-     * @param {Settings} settings
+     * Chips dos times que jogam hoje (só quando há 2 ou mais); o time selecionado fica marcado.
+     * @param {Team[]} playing
+     * @param {string} selectedId
+     * @param {(teamId: string) => void} onPick
      * @returns {void}
      */
-    function renderTeamChips(settings) {
-        const playing = playingTeams(settings);
-        const current = activeTeam(settings);
+    function renderTeamChips(playing, selectedId, onPick) {
         const chips = playing.map((team) => {
-            const chip = createChip(teamLabel(team), () => selectTeam(team.id));
-            chip.setAttribute("aria-pressed", String(team.id === current?.id));
+            const chip = createChip(teamLabel(team), () => onPick(team.id));
+            chip.setAttribute("aria-pressed", String(team.id === selectedId));
             return chip;
         });
         teamRow.replaceChildren(...chips);
         setVisible(teamRow, playing.length >= 2);
+    }
+
+    /**
+     * Chips de pessoas (jogadores ativos) com "+ Outro nome" no fim.
+     * @param {string[]} names
+     * @param {(name: string) => void} pick
+     * @returns {void}
+     */
+    function renderPersonRow(names, pick) {
+        whoRow.replaceChildren(...names.map((name) => createChip(name, () => pick(name))), createAddChip(t("tag.bar.otherName"), showOtherForm));
+        setVisible(whoRow, true);
     }
 
     /**
@@ -462,17 +525,33 @@ export function createTagBar(ctx) {
         setVisible(status, false);
         setVisible(metricRow, false);
         const settings = ctx.getSettings();
-        renderTeamChips(settings);
-        const team = activeTeam(settings);
-        const names = team ? activePlayersOf(team) : [];
-        whoRow.replaceChildren(...names.map((name) => createChip(name, () => choosePlayer(name))), createAddChip(t("tag.bar.otherName"), showOtherForm));
-        setVisible(whoRow, true);
+        const current = activeTeam(settings);
+        renderTeamChips(playingTeams(settings), current?.id ?? "", selectTeam);
+        const names = namesOfTeam(settings, current?.id ?? "");
+        renderPersonRow(names, choosePlayer);
         setVisible(hint, names.length === 0);
         setFooter(
             { label: t("tag.bar.back"), onClick: showMetricStep },
-            { label: t("tag.bar.noPlayer"), onClick: () => void save("", "") }
+            { label: t("tag.bar.noPlayer"), onClick: chooseNoPlayer }
         );
         refreshScrollHint();
+    }
+
+    /**
+     * "Sem jogador" em "Quem fez?": o tipo com 3ª pessoa segue para o passo do goleiro (sem autor, sem 2ª pessoa);
+     * senão salva só o tipo.
+     * @returns {void}
+     */
+    function chooseNoPlayer() {
+        restartTimer();
+        if (state.metric !== null && state.metric.third !== "none") {
+            state.player = "";
+            state.second = "";
+            state.thirdTeamId = "";
+            showThirdStep();
+            return;
+        }
+        void save("", "", "");
     }
 
     /**
@@ -481,8 +560,7 @@ export function createTagBar(ctx) {
      */
     function showSecondStep() {
         hideOtherForm();
-        const metric = state.metric;
-        if (metric === null) {
+        if (state.metric === null) {
             return;
         }
         state.step = "second";
@@ -491,14 +569,46 @@ export function createTagBar(ctx) {
         setVisible(metricRow, false);
         setVisible(teamRow, false);
         setVisible(hint, false);
-        const team = activeTeam(ctx.getSettings());
-        const others = team ? activePlayersOf(team).filter((name) => !sameName(name, state.player)) : [];
-        const chips = others.map((name) => createChip(name, () => void save(state.player, name)));
-        whoRow.replaceChildren(...chips, createAddChip(t("tag.bar.otherName"), showOtherForm));
-        setVisible(whoRow, true);
+        const settings = ctx.getSettings();
+        const current = activeTeam(settings);
+        renderPersonRow(othersThan(namesOfTeam(settings, current?.id ?? ""), state.player), pickSecond);
         setFooter(
             { label: t("tag.bar.back"), onClick: showWhoStep },
-            { label: t("tag.bar.nobody"), onClick: () => void save(state.player, "") }
+            { label: t("tag.bar.nobody"), onClick: () => pickSecond("") }
+        );
+        refreshScrollHint();
+    }
+
+    /**
+     * Quarto passo (só quando o tipo tem 3ª pessoa, ex.: goleiro): time (o adversário por padrão), jogadores ativos
+     * desse time menos quem fez, "Outro nome" e "Ninguém". "Voltar" vai ao passo da 2ª pessoa, ou a "Quem fez?".
+     * @returns {void}
+     */
+    function showThirdStep() {
+        hideOtherForm();
+        const metric = state.metric;
+        if (metric === null) {
+            return;
+        }
+        state.step = "third";
+        setStep();
+        setVisible(status, false);
+        setVisible(metricRow, false);
+        setVisible(hint, false);
+        const settings = ctx.getSettings();
+        const playing = playingTeams(settings);
+        const authorTeamId = activeTeam(settings)?.id ?? "";
+        if (!playing.some((team) => team.id === state.thirdTeamId)) {
+            state.thirdTeamId = opponentTeamId(playing, authorTeamId);
+        }
+        renderTeamChips(playing, state.thirdTeamId, selectThirdTeam);
+        const all = namesOfTeam(settings, state.thirdTeamId);
+        renderPersonRow(othersThan(all, state.player), pickThird);
+        setVisible(hint, all.length === 0);
+        const back = metric.second !== "none" && state.player !== "" ? showSecondStep : showWhoStep;
+        setFooter(
+            { label: t("tag.bar.back"), onClick: back },
+            { label: t("tag.bar.nobody"), onClick: () => void save(state.player, state.second, "") }
         );
         refreshScrollHint();
     }
@@ -512,7 +622,7 @@ export function createTagBar(ctx) {
         state.metric = metric;
         restartTimer();
         if (!metric.askWho) {
-            void save("", "");
+            void save("", "", "");
             return;
         }
         showWhoStep();
@@ -530,18 +640,64 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Escolheu quem fez: vai para a 2ª pessoa quando o tipo pergunta; senão salva.
+     * Escolheu o time da 3ª pessoa e segue com os jogadores dele.
+     * @param {string} teamId
+     * @returns {void}
+     */
+    function selectThirdTeam(teamId) {
+        state.thirdTeamId = teamId;
+        restartTimer();
+        showThirdStep();
+    }
+
+    /**
+     * Escolheu quem fez: segue para a 2ª pessoa quando o tipo pergunta; senão para a 3ª ou salva.
      * @param {string} name
      * @returns {void}
      */
     function choosePlayer(name) {
         state.player = name;
+        state.second = "";
+        state.thirdTeamId = "";
         restartTimer();
-        if (state.metric === null || state.metric.second === "none") {
-            void save(name, "");
+        if (state.metric !== null && state.metric.second !== "none") {
+            showSecondStep();
             return;
         }
-        showSecondStep();
+        continueAfterSecond();
+    }
+
+    /**
+     * Escolheu a 2ª pessoa ("" para "Ninguém"): segue para a 3ª pessoa quando o tipo pergunta; senão salva.
+     * @param {string} name
+     * @returns {void}
+     */
+    function pickSecond(name) {
+        state.second = name;
+        restartTimer();
+        continueAfterSecond();
+    }
+
+    /**
+     * Depois da 2ª pessoa: a 3ª pessoa quando o tipo pergunta; senão salva com o que já foi escolhido.
+     * @returns {void}
+     */
+    function continueAfterSecond() {
+        if (state.metric !== null && state.metric.third !== "none") {
+            showThirdStep();
+            return;
+        }
+        void save(state.player, state.second, "");
+    }
+
+    /**
+     * Escolheu a 3ª pessoa ("" para "Ninguém"): salva o lance completo.
+     * @param {string} name
+     * @returns {void}
+     */
+    function pickThird(name) {
+        restartTimer();
+        void save(state.player, state.second, name);
     }
 
     /**
@@ -564,35 +720,105 @@ export function createTagBar(ctx) {
             return;
         }
         /** @type {MetricDef} */
-        const def = { id: newId("m"), label, askWho: true, second: "none", secondLabel: "" };
+        const def = { id: newId("m"), label, askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "" };
         ctx.updateSettings({ metrics: metricsWith(settings, settings.sport, [...list, def]) });
         chooseMetric(def);
     }
 
     /**
-     * Cadastra o nome no time em uso: o escolhido, senão o primeiro do esporte (que passa a jogar hoje), senão cria o time padrão.
+     * Cadastra o nome no time indicado: o time, senão o primeiro do esporte (que passa a jogar hoje), senão cria o time padrão.
      * @param {string} name
-     * @returns {boolean} false quando o limite de times ou jogadores foi atingido (com aviso)
+     * @param {string} teamId time escolhido na tela ("" quando não há nenhum jogando)
+     * @returns {string | null} id do time que recebeu o nome; null quando o limite de times ou jogadores foi atingido (com aviso)
      */
-    function addPlayerToTeam(name) {
+    function addPlayerToTeam(name, teamId) {
         const settings = ctx.getSettings();
-        const existing = activeTeam(settings) ?? teamsFor(settings, settings.sport)[0] ?? null;
+        const sportTeams = teamsFor(settings, settings.sport);
+        const existing = sportTeams.find((team) => team.id === teamId) ?? sportTeams[0] ?? null;
         const base = existing ?? newDefaultTeam(settings.sport);
         const full = base.players.length >= MAX_PLAYERS && !base.players.some((player) => sameName(player.name, name));
         if (full || (existing === null && settings.teams.length >= MAX_TEAMS)) {
             ctx.showToast(t("tag.bar.limit"));
-            return false;
+            return null;
         }
         const next = { ...withPlayer(base, name), active: true };
         const teams = existing ? settings.teams.map((team) => (team.id === next.id ? next : team)) : [...settings.teams, next];
         ctx.updateSettings({ teams });
-        state.teamId = next.id;
-        return true;
+        return next.id;
+    }
+
+    /**
+     * Time que recebe o nome digitado no passo atual: o da 3ª pessoa no quarto passo; senão o de quem fez.
+     * @returns {string}
+     */
+    function targetTeamId() {
+        if (state.step === "third") {
+            return state.thirdTeamId;
+        }
+        return activeTeam(ctx.getSettings())?.id ?? "";
+    }
+
+    /**
+     * Guarda o time que recebeu o nome digitado (o da 3ª pessoa no quarto passo; senão o de quem fez).
+     * @param {string} teamId
+     * @returns {void}
+     */
+    function rememberTeam(teamId) {
+        if (state.step === "third") {
+            state.thirdTeamId = teamId;
+            return;
+        }
+        state.teamId = teamId;
+    }
+
+    /**
+     * Segue com o nome escolhido no passo atual (quem fez, 2ª pessoa ou 3ª pessoa).
+     * @param {string} name
+     * @returns {void}
+     */
+    function pickName(name) {
+        if (state.step === "who") {
+            choosePlayer(name);
+            return;
+        }
+        if (state.step === "second") {
+            pickSecond(name);
+            return;
+        }
+        pickThird(name);
+    }
+
+    /**
+     * Nome que não pode ser usado no passo atual: quem fez (no passo da 2ª e da 3ª pessoa) e, na 3ª pessoa, a 2ª pessoa.
+     * @param {string} name
+     * @returns {boolean}
+     */
+    function isTakenName(name) {
+        if (state.step === "metric") {
+            return false;
+        }
+        if (sameName(name, state.player)) {
+            return true;
+        }
+        return state.step === "third" && state.second !== "" && sameName(name, state.second);
+    }
+
+    /**
+     * Cadastra o nome digitado no time da etapa. Na 3ª pessoa sem time (só há um time jogando, ou nenhum) só registra
+     * no lance, sem cadastrar em time nenhum.
+     * @param {string} name
+     * @returns {string | null} id do time (ou "" sem time); null quando o limite foi atingido
+     */
+    function registerName(name) {
+        if (state.step === "third" && state.thirdTeamId === "") {
+            return "";
+        }
+        return addPlayerToTeam(name, targetTeamId());
     }
 
     /**
      * Confirma o nome digitado (botão OK ou Enter). Nome vazio não faz nada.
-     * Tipo: cadastra o lance. Jogador ou 2ª pessoa: cadastra no time e segue.
+     * Tipo: cadastra o lance. Jogador, 2ª ou 3ª pessoa: cadastra no time e segue. Quem fez não pode ser a 2ª ou 3ª pessoa.
      * @returns {void}
      */
     function confirmOther() {
@@ -601,25 +827,22 @@ export function createTagBar(ctx) {
         if (name === "") {
             return;
         }
-        if (state.step === "second" && sameName(name, state.player)) {
-            input.value = "";
+        input.value = "";
+        if (isTakenName(name)) {
             return;
         }
-        input.value = "";
         hideOtherForm();
         if (state.step === "metric") {
             addMetric(name);
             return;
         }
-        if (!addPlayerToTeam(name)) {
+        const teamId = registerName(name);
+        if (teamId === null) {
             restartTimer();
             return;
         }
-        if (state.step === "who") {
-            choosePlayer(name);
-            return;
-        }
-        void save(state.player, name);
+        rememberTeam(teamId);
+        pickName(name);
     }
 
     /**
@@ -633,7 +856,8 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * "Pular" do cabeçalho: no tipo de lance fecha sem anotar; em "Quem fez?" salva só o tipo; na 2ª pessoa salva tipo e jogador.
+     * "Pular" do cabeçalho: no tipo de lance fecha sem anotar; em "Quem fez?" salva só o tipo; na 2ª pessoa salva
+     * tipo e jogador; na 3ª pessoa salva tipo, jogador e 2ª pessoa, sem a 3ª.
      * @returns {void}
      */
     function skipStep() {
@@ -641,7 +865,11 @@ export function createTagBar(ctx) {
             close();
             return;
         }
-        void save(state.step === "second" ? state.player : "", "");
+        if (state.step === "who") {
+            void save("", "", "");
+            return;
+        }
+        void save(state.player, state.step === "third" ? state.second : "", "");
     }
 
     /**

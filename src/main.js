@@ -13,6 +13,7 @@ import "./styles/bubble.css";
 import { loadSettings } from "./core/settings.js";
 import { getLanguage, t } from "./i18n/i18n.js";
 import { mountApp } from "./ui/app-shell.js";
+import { installSafeAreaPopovers } from "./ui/safe-popovers.js";
 import { applyTheme } from "./ui/theme.js";
 import { createUpdateManager } from "./ui/update-manager.js";
 
@@ -26,6 +27,8 @@ document.title = t("app.title");
 
 const updates = createUpdateManager();
 updates.setUpdater(registerSW({ immediate: true, onNeedRefresh: () => updates.onNeedRefresh() }));
+
+installSafeAreaPopovers();
 
 const root = document.getElementById("app");
 if (root) {

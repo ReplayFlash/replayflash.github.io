@@ -1,5 +1,6 @@
 // @ts-check
 import { DIGITAL_ZOOM_MAX, NATIVE_ZOOM_CAP, ZOOM_STEP } from "../config/constants.js";
+import { continuousAdjustments } from "./camera.js";
 
 /** @typedef {{ mode: "native" | "digital", min: number, max: number, step: number }} ZoomRange */
 /** @typedef {{ range: ZoomRange, getValue(): number, setZoom(value: number): Promise<number>, getDigitalFactor(): number }} ZoomController */
@@ -59,11 +60,15 @@ function normalize(value, range) {
 }
 
 /**
+ * Zoom junto com o foco/exposição contínuos. applyConstraints substitui o conjunto inteiro, então as constraints atuais
+ * do track (resolução, fps, dispositivo) são reenviadas; o `advanced` antigo é trocado pelo novo.
+ * @param {MediaStreamTrack} track
  * @param {number} zoom
+ * @param {MediaTrackConstraintSet} adjustments
  * @returns {MediaTrackConstraints}
  */
-function zoomConstraints(zoom) {
-    return { advanced: [/** @type {MediaTrackConstraintSet} */ (/** @type {unknown} */ ({ zoom }))] };
+function zoomConstraints(track, zoom, adjustments) {
+    return { ...track.getConstraints(), advanced: [/** @type {MediaTrackConstraintSet} */ (/** @type {unknown} */ ({ ...adjustments, zoom }))] };
 }
 
 /**
@@ -73,6 +78,7 @@ function zoomConstraints(zoom) {
  * @returns {ZoomController}
  */
 function createNativeController(track, range) {
+    const adjustments = continuousAdjustments(track);
     let applied = normalize(readZoomSetting(track) ?? range.min, range);
     let requested = applied;
     /** @type {Promise<number> | null} */
@@ -85,7 +91,7 @@ function createNativeController(track, range) {
         let target;
         do {
             target = requested;
-            await track.applyConstraints(zoomConstraints(target));
+            await track.applyConstraints(zoomConstraints(track, target, adjustments));
             applied = normalize(readZoomSetting(track) ?? target, range);
         } while (target !== requested);
         return applied;

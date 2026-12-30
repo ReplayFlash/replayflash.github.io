@@ -7,8 +7,8 @@ import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/TextArea.js";
-import { metricLabel, secondQuestion, secondShort, secondTitle, teamLabel } from "../core/metric-labels.js";
-import { metricsFor, playingTeams, teamsFor } from "../core/settings.js";
+import { metricLabel, playRolesText, secondQuestion, secondTitle, teamLabel, thirdQuestion, thirdTitle } from "../core/metric-labels.js";
+import { metricsFor, playingTeams, sameName, teamsFor } from "../core/settings.js";
 import { setReplayPlay } from "../core/replay-store.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
@@ -24,7 +24,7 @@ import { createConfirmDialog } from "./confirm-dialog.js";
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 
 /**
- * Texto curto do lance: "Gol — Ailson (assist. James)". Vazio quando o replay não tem lance.
+ * Texto curto do lance: "Gol — Ailson (assist. James · goleiro Lucas)". Vazio quando o replay não tem lance.
  * @param {Play | null} play
  * @returns {string}
  */
@@ -33,8 +33,8 @@ export function playSummaryText(play) {
         return "";
     }
     const main = [play.metricLabel, play.player].filter((part) => part.length > 0).join(" — ");
-    const second = play.second ? ` (${secondShort(play.secondRole, play.secondLabel)} ${play.second})` : "";
-    return `${main}${second}`;
+    const roles = playRolesText(play);
+    return roles === "" ? main : `${main} ${roles}`;
 }
 
 /**
@@ -46,6 +46,51 @@ export function playSummaryText(play) {
 function field(labelText, control) {
     const label = h("span", { class: "tag-editor-label", "aria-hidden": "true" }, [labelText]);
     return { element: h("div", { class: "tag-editor-field" }, [label, control]), label };
+}
+
+/**
+ * Nomes de todos os times do esporte (sem repetir, sem diferenciar maiúsculas) para a 3ª pessoa.
+ * @param {Team[]} teams
+ * @returns {string[]}
+ */
+function allPlayerNames(teams) {
+    /** @type {string[]} */
+    const names = [];
+    for (const team of teams) {
+        for (const name of playerNames(team)) {
+            if (!names.some((item) => sameName(item, name))) {
+                names.push(name);
+            }
+        }
+    }
+    return names;
+}
+
+/**
+ * Time que tem o jogador com esse nome (sem diferenciar maiúsculas); null quando o nome não está em time nenhum.
+ * @param {Team[]} teams
+ * @param {string} name
+ * @returns {Team | null}
+ */
+function teamWithPlayer(teams, name) {
+    return teams.find((team) => team.players.some((player) => sameName(player.name, name))) ?? null;
+}
+
+/**
+ * Time da 3ª pessoa: o time que contém o nome; se nenhum contém e o nome não mudou em relação ao lance salvo,
+ * mantém o time que ele já tinha. Sem nome, ou nome novo fora de qualquer time, fica vazio.
+ * @param {Team[]} teams
+ * @param {Play | null} previous lance salvo antes desta edição
+ * @param {string} third nome da 3ª pessoa escolhido agora ("" quando não há)
+ * @returns {{ id: string, name: string }}
+ */
+function thirdTeamOf(teams, previous, third) {
+    const team = third === "" ? null : teamWithPlayer(teams, third);
+    if (team) {
+        return { id: team.id, name: teamLabel(team) };
+    }
+    const kept = previous !== null && third !== "" && sameName(previous.third, third);
+    return kept ? { id: previous.thirdTeamId, name: previous.thirdTeamName } : { id: "", name: "" };
 }
 
 /**
@@ -78,7 +123,10 @@ function playerNames(team) {
 function metricChoices(settings, sport, play) {
     const defs = [...metricsFor(settings, sport)];
     if (play && !defs.some((def) => def.id === play.metricId)) {
-        defs.push({ id: play.metricId, label: play.metricLabel, askWho: true, second: play.secondRole, secondLabel: play.secondLabel });
+        defs.push({
+            id: play.metricId, label: play.metricLabel, askWho: true, second: play.secondRole, secondLabel: play.secondLabel,
+            third: play.thirdRole, thirdLabel: play.thirdLabel
+        });
     }
     return defs;
 }
@@ -149,12 +197,15 @@ export function createTagEditor(ctx, onClose) {
     const teamField = field(t("tag.editor.team"), teamSelect);
     const playerField = field(t("tag.player"), playerInput);
     const secondField = field("", secondInput);
+    const thirdInput = h("ui5-combobox", { "accessible-name": t("tag.bar.playerName") });
+    const thirdField = field("", thirdInput);
     const noteInput = h("ui5-textarea", { "accessible-name": t("tag.note"), rows: 3 });
     const saveButton = h("ui5-button", { design: "Emphasized" }, [t("tag.save")]);
     const removeButton = h("ui5-button", { design: "Transparent" }, [t("tag.remove")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const body = h("div", { class: "tag-editor-body" }, [
-        metricField.element, teamField.element, playerField.element, secondField.element, field(t("tag.note"), noteInput).element
+        metricField.element, teamField.element, playerField.element, secondField.element, thirdField.element,
+        field(t("tag.note"), noteInput).element
     ]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [saveButton, removeButton, cancelButton]);
     const dialog = h("ui5-dialog", { class: "tag-editor", "header-text": t("tag.edit") }, [body, footer]);
@@ -178,7 +229,7 @@ export function createTagEditor(ctx, onClose) {
     }
 
     /**
-     * Pergunta da 2ª pessoa só quando o tipo de lance tem uma; sem tipo escolhido, o salvar fica desabilitado.
+     * Pergunta da 2ª e da 3ª pessoa só quando o tipo de lance tem uma; sem tipo escolhido, o salvar fica desabilitado.
      * @returns {void}
      */
     function refreshFields() {
@@ -187,21 +238,28 @@ export function createTagEditor(ctx, onClose) {
         secondField.label.textContent = question;
         secondInput.setAttribute("accessible-name", question);
         setVisible(secondField.element, question !== "");
+        const thirdQuestionText = def ? thirdQuestion(def) : "";
+        thirdField.label.textContent = thirdQuestionText;
+        thirdInput.setAttribute("accessible-name", thirdQuestionText);
+        setVisible(thirdField.element, thirdQuestionText !== "");
         saveButton.toggleAttribute("disabled", def === null);
     }
 
     /**
-     * Sugestões de jogador e 2ª pessoa seguem o time escolhido; o texto digitado é mantido.
+     * Sugestões de jogador e 2ª pessoa seguem o time escolhido; a 3ª pessoa usa os jogadores de todos os times do esporte.
+     * O texto digitado é mantido.
      * @returns {void}
      */
     function refreshPlayerNames() {
         const names = playerNames(selectedTeam() ?? undefined);
         fillCombo(playerInput, names, textOf(playerInput));
         fillCombo(secondInput, names, textOf(secondInput));
+        fillCombo(thirdInput, allPlayerNames(teams), textOf(thirdInput));
     }
 
     /**
-     * Monta a entrada do lance a partir do que está no editor.
+     * Monta a entrada do lance a partir do que está no editor. A 3ª pessoa só vale quando o tipo de lance tem uma;
+     * o time dela é o time que tem esse jogador (vazio quando não está em nenhum).
      * @param {MetricDef} def
      * @param {ReplaySummary} replay
      * @returns {PlayInput}
@@ -209,6 +267,9 @@ export function createTagEditor(ctx, onClose) {
     function buildInput(def, replay) {
         const team = selectedTeam();
         const hasSecond = def.second !== "none";
+        const hasThird = def.third !== "none";
+        const third = hasThird ? textOf(thirdInput) : "";
+        const thirdTeam = thirdTeamOf(teams, replay.play, third);
         return {
             replayId: replay.id,
             createdAt: replay.play?.createdAt ?? replay.createdAt,
@@ -221,6 +282,11 @@ export function createTagEditor(ctx, onClose) {
             secondRole: def.second,
             secondLabel: hasSecond ? secondTitle(def.second, def.secondLabel) : "",
             second: hasSecond ? textOf(secondInput) : "",
+            thirdRole: def.third,
+            thirdLabel: hasThird ? thirdTitle(def.third, def.thirdLabel) : "",
+            third,
+            thirdTeamId: thirdTeam.id,
+            thirdTeamName: thirdTeam.name,
             note: textOf(noteInput)
         };
     }
@@ -302,6 +368,7 @@ export function createTagEditor(ctx, onClose) {
         refreshPlayerNames();
         asUiInput(playerInput).value = play?.player ?? "";
         asUiInput(secondInput).value = play?.second ?? "";
+        asUiInput(thirdInput).value = play?.third ?? "";
         setVisible(removeButton, play !== null);
     }
 

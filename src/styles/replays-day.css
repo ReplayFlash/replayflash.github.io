@@ -193,6 +193,44 @@
     flex: 1 1 auto;
 }
 
+/* Ações em lote em telas estreitas: mesmo layout do player (ícone em cima, rótulo curto embaixo). */
+
+@media (max-width: 480px) {
+    .batch-actions .player-action {
+        flex-direction: column;
+        gap: 4px;
+        height: 60px;
+        padding: 0 4px;
+        font-size: 12px;
+    }
+}
+
+/* Rodapé com três ou mais botões em telas estreitas: empilhado, principal primeiro e Cancelar por último. */
+
+@media (max-width: 480px) {
+    ui5-dialog:has(> .dialog-footer:has(> :nth-child(3)))::part(footer) {
+        height: auto;
+        min-height: 0;
+        padding-top: 8px;
+        padding-bottom: 8px;
+    }
+
+    .dialog-footer:has(> :nth-child(3)) {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        width: 100%;
+        height: auto;
+        box-sizing: border-box;
+    }
+
+    .dialog-footer:has(> :nth-child(3)) > * {
+        flex: none;
+        width: 100%;
+        min-height: 44px;
+    }
+}
+
 /* Cabeçalho do dia em telas estreitas: título e "Resumo" na mesma linha, contagem embaixo do título. */
 
 @media (max-width: 480px) {

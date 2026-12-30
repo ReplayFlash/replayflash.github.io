@@ -3,6 +3,7 @@
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").MetricDef} MetricDef */
 /** @typedef {import("../core/settings.js").SecondRole} SecondRole */
+/** @typedef {import("../core/settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("../core/settings.js").Sport} Sport */
 /** @typedef {{ codec: string, muxCodec: "aac" | "opus" }} AudioCodecOption */
 
@@ -35,9 +36,9 @@ export const DIGITAL_ZOOM_MAX = 4;
 export const ZOOM_STEP = 0.1;
 export const NATIVE_ZOOM_CAP = 10;
 export const RESOLUTIONS = Object.freeze({
-    "480p": { width: 854, height: 480, bitrate: 1_500_000 },
-    "720p": { width: 1280, height: 720, bitrate: 4_000_000 },
-    "1080p": { width: 1920, height: 1080, bitrate: 8_000_000 },
+    "480p": { width: 854, height: 480, bitrate: 2_500_000 },
+    "720p": { width: 1280, height: 720, bitrate: 6_000_000 },
+    "1080p": { width: 1920, height: 1080, bitrate: 12_000_000 },
     "2160p": { width: 3840, height: 2160, bitrate: 20_000_000 }
 });
 export const FRAME_RATES = Object.freeze([30, 60]);
@@ -57,19 +58,22 @@ export const AUDIO_CODECS = Object.freeze([
 export const SPORTS = Object.freeze(["generic", "football", "volleyball", "basketball"]);
 /** @type {readonly SecondRole[]} */
 export const SECOND_ROLES = Object.freeze(["none", "assist", "pass", "setter", "fouled", "custom"]);
+/** @type {readonly ThirdRole[]} */
+export const THIRD_ROLES = Object.freeze(["none", "conceded", "custom"]);
 /**
  * @param {string} id
  * @param {SecondRole} [second]
+ * @param {ThirdRole} [third]
  * @returns {MetricDef}
  */
-function defaultMetric(id, second = "none") {
-    return Object.freeze({ id, label: "", askWho: true, second, secondLabel: "" });
+function defaultMetric(id, second = "none", third = "none") {
+    return Object.freeze({ id, label: "", askWho: true, second, secondLabel: "", third, thirdLabel: "" });
 }
 /** @type {Readonly<Record<Sport, readonly MetricDef[]>>} */
 export const DEFAULT_METRICS = Object.freeze({
     generic: Object.freeze([defaultMetric("highlight"), defaultMetric("other")]),
     football: Object.freeze([
-        defaultMetric("goal", "assist"), defaultMetric("save"), defaultMetric("chance", "pass"),
+        defaultMetric("goal", "assist", "conceded"), defaultMetric("save"), defaultMetric("chance", "pass"),
         defaultMetric("foul", "fouled"), defaultMetric("other")
     ]),
     volleyball: Object.freeze([

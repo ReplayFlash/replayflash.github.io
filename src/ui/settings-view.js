@@ -5,11 +5,11 @@ import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/StepInput.js";
 import "@ui5/webcomponents-icons/dist/add.js";
 import "@ui5/webcomponents-icons/dist/lab.js";
-import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_TEAMS, PROBE_TIMEOUT_MS, RESOLUTIONS, SPORTS } from "../config/constants.js";
+import { DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_TEAMS, PROBE_TIMEOUT_MS, SPORTS } from "../config/constants.js";
 import { isWebCodecsSupported } from "../core/buffer/index.js";
 import { listMediaDevices } from "../core/camera.js";
 import { sportLabel, teamLabel } from "../core/metric-labels.js";
-import { maxBeforeSeconds, metricsFor, newId, teamsFor } from "../core/settings.js";
+import { availableResolutions, maxBeforeSeconds, metricsFor, newId, teamsFor } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
 import { createBackupSection } from "./backup-section.js";
@@ -201,7 +201,7 @@ function createCaptureControls(ctx) {
         afterInput: createStepInput(t("settings.after"), LIMITS.afterSeconds, (value) => ctx.updateSettings({ afterSeconds: value })),
         resolutionSelect: createSelect(
             t("settings.resolution"),
-            Object.keys(RESOLUTIONS).map((key) => ({ value: key, text: t(`settings.resolution.${key}`) })),
+            availableResolutions().map((key) => ({ value: key, text: t(`settings.resolution.${key}`) })),
             (value) => chooseResolution(ctx, value)
         ),
         frameRateSelect: createSelect(

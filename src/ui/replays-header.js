@@ -28,6 +28,7 @@ const FILTER_OPTIONS = [
  * @param {string} icon
  * @param {string} labelKey
  * @param {boolean} [danger]
+ * @param {string} [shortKey] chave do rótulo curto (telas até 480px)
  * @returns {HTMLElement}
  */
 export function playerAction(icon, labelKey, danger = false, shortKey = "") {
@@ -67,9 +68,9 @@ function setActionLabel(button, labelKey) {
  * @returns {{ row: HTMLElement, shareButton: HTMLElement, downloadButton: HTMLElement, deleteButton: HTMLElement }}
  */
 export function createBatchActions() {
-    const shareButton = playerAction("share", "replays.shareAll");
-    const downloadButton = playerAction("download", "replays.downloadAll");
-    const deleteButton = playerAction("delete", "replays.deleteAll", true);
+    const shareButton = playerAction("share", "replays.shareAll", false, "replays.short.share");
+    const downloadButton = playerAction("download", "replays.downloadAll", false, "replays.short.download");
+    const deleteButton = playerAction("delete", "replays.deleteAll", true, "replays.short.delete");
     const row = h("div", { class: "batch-actions" }, [shareButton, downloadButton, deleteButton]);
     return { row, shareButton, downloadButton, deleteButton };
 }

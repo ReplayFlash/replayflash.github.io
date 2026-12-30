@@ -1,15 +1,19 @@
 // @ts-check
-import { STORE_PLAYS, STORE_REPLAYS } from "../config/constants.js";
+import { SECOND_ROLES, SPORTS, STORE_PLAYS, STORE_REPLAYS, THIRD_ROLES } from "../config/constants.js";
 import { openTransaction } from "./db.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
 
 /** @typedef {import("./settings.js").SecondRole} SecondRole */
+/** @typedef {import("./settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("./settings.js").Sport} Sport */
 
+const SPORT_KEYS = /** @type {readonly Sport[]} */ (SPORTS);
+
 /**
- * Lance anotado: quem fez, o que fez e a 2ª pessoa. Os nomes ficam gravados no momento da anotação,
- * então o histórico não muda se o tipo ou o time forem renomeados depois.
+ * Lance anotado: quem fez, o que fez, a 2ª pessoa e a 3ª pessoa (ex.: goleiro que sofreu o gol). Os nomes ficam
+ * gravados no momento da anotação, então o histórico não muda se o tipo ou o time forem renomeados depois.
  * replayId é null quando o vídeo foi apagado (o lance continua no histórico).
+ * thirdTeamId/thirdTeamName dizem de qual time é a 3ª pessoa (ex.: o goleiro adversário).
  * @typedef {{
  *  id: string, replayId: string | null, createdAt: number, sport: Sport,
  *  metricId: string, metricLabel: string,
@@ -17,6 +21,9 @@ import { awaitRequest, awaitTransaction } from "./idb.js";
  *  player: string,
  *  secondRole: SecondRole, secondLabel: string,
  *  second: string,
+ *  thirdRole: ThirdRole, thirdLabel: string,
+ *  third: string,
+ *  thirdTeamId: string, thirdTeamName: string,
  *  note: string
  * }} Play
  */
@@ -27,20 +34,35 @@ import { awaitRequest, awaitTransaction } from "./idb.js";
  */
 
 /**
- * Apara os textos; sem 2ª pessoa, secondLabel e second ficam vazios.
- * @param {Play} play
+ * Apara os textos e completa campos ausentes (lances antigos, sem 2ª ou 3ª pessoa): papel inválido ou ausente
+ * vira "none"; sem 2ª ou 3ª pessoa, os nomes desse papel ficam vazios.
+ * @param {Partial<Play>} play
  * @returns {Play}
  */
-function normalizePlay(play) {
-    const hasSecond = play.secondRole !== "none";
+export function normalizePlay(play) {
+    const secondRole = SECOND_ROLES.find((role) => role === play.secondRole) ?? "none";
+    const thirdRole = THIRD_ROLES.find((role) => role === play.thirdRole) ?? "none";
+    const hasSecond = secondRole !== "none";
+    const hasThird = thirdRole !== "none";
     return {
-        ...play,
-        metricLabel: play.metricLabel.trim(),
-        teamName: play.teamName.trim(),
-        player: play.player.trim(),
-        secondLabel: hasSecond ? play.secondLabel.trim() : "",
-        second: hasSecond ? play.second.trim() : "",
-        note: play.note.trim()
+        id: play.id ?? "",
+        replayId: play.replayId ?? null,
+        createdAt: play.createdAt ?? 0,
+        sport: SPORT_KEYS.find((sport) => sport === play.sport) ?? "generic",
+        metricId: play.metricId ?? "",
+        metricLabel: (play.metricLabel ?? "").trim(),
+        teamId: play.teamId ?? "",
+        teamName: (play.teamName ?? "").trim(),
+        player: (play.player ?? "").trim(),
+        secondRole,
+        secondLabel: hasSecond ? (play.secondLabel ?? "").trim() : "",
+        second: hasSecond ? (play.second ?? "").trim() : "",
+        thirdRole,
+        thirdLabel: hasThird ? (play.thirdLabel ?? "").trim() : "",
+        third: hasThird ? (play.third ?? "").trim() : "",
+        thirdTeamId: hasThird ? (play.thirdTeamId ?? "") : "",
+        thirdTeamName: hasThird ? (play.thirdTeamName ?? "").trim() : "",
+        note: (play.note ?? "").trim()
     };
 }
 
@@ -66,7 +88,8 @@ export function buildPlay(input, replayId, existing) {
  * @returns {Promise<Play | undefined>}
  */
 export async function getStoredPlay(transaction, id) {
-    return /** @type {Play | undefined} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).get(id)));
+    const stored = /** @type {Partial<Play> | undefined} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).get(id)));
+    return stored === undefined ? undefined : normalizePlay(stored);
 }
 
 /**
@@ -86,14 +109,14 @@ export async function detachPlays(transaction, replayIds) {
 }
 
 /**
- * Todos os lances, do mais antigo para o mais recente.
+ * Todos os lances, do mais antigo para o mais recente. Lances antigos ganham os campos novos (ver normalizePlay).
  * @returns {Promise<Play[]>}
  */
 export async function listPlays() {
     const transaction = await openTransaction([STORE_PLAYS], "readonly");
-    const plays = /** @type {Play[]} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).index("createdAt").getAll()));
+    const stored = /** @type {Partial<Play>[]} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).index("createdAt").getAll()));
     await awaitTransaction(transaction);
-    return plays;
+    return stored.map(normalizePlay);
 }
 
 /**
@@ -117,4 +140,23 @@ export async function upsertPlays(plays) {
     }
     await awaitTransaction(transaction);
     return { added, updated };
+}
+
+/**
+ * Apaga um lance do histórico e tira o vínculo do vídeo (o replay continua, sem lance).
+ * @param {string} id
+ * @returns {Promise<void>}
+ */
+export async function deletePlay(id) {
+    const transaction = await openTransaction([STORE_PLAYS, STORE_REPLAYS], "readwrite");
+    const play = await getStoredPlay(transaction, id);
+    transaction.objectStore(STORE_PLAYS).delete(id);
+    if (play?.replayId) {
+        const replays = transaction.objectStore(STORE_REPLAYS);
+        const record = /** @type {{ playId?: string | null } | undefined} */ (await awaitRequest(replays.get(play.replayId)));
+        if (record && record.playId === id) {
+            replays.put({ ...record, playId: null });
+        }
+    }
+    await awaitTransaction(transaction);
 }

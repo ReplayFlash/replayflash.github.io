@@ -200,6 +200,51 @@ function deviceCandidates({ videoDeviceId, audioDeviceId }) {
     return candidates;
 }
 
+const CONTINUOUS_ADJUSTMENTS = Object.freeze(["focusMode", "exposureMode", "whiteBalanceMode"]);
+
+/**
+ * Só os modos "continuous" de foco, exposição e balanço de branco que o aparelho lista; vazio se não houver nenhum.
+ * Falha ao ler as capacidades vira vazio (ajuste opcional).
+ * @param {MediaStreamTrack | undefined} track
+ * @returns {MediaTrackConstraintSet}
+ */
+export function continuousAdjustments(track) {
+    /** @type {Record<string, string>} */
+    const adjustments = {};
+    try {
+        const capabilities = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (track?.getCapabilities?.() ?? {}));
+        for (const name of CONTINUOUS_ADJUSTMENTS) {
+            const modes = capabilities[name];
+            if (Array.isArray(modes) && modes.includes("continuous")) {
+                adjustments[name] = "continuous";
+            }
+        }
+    } catch {
+        return {};
+    }
+    return /** @type {MediaTrackConstraintSet} */ (/** @type {unknown} */ (adjustments));
+}
+
+/**
+ * Pede foco contínuo (sem ele o lance em movimento sai turvo). Repete as constraints atuais, porque applyConstraints
+ * substitui o conjunto inteiro (sem isso, a resolução pedida se perderia). Falha é ignorada: vale o ajuste padrão.
+ * @param {MediaStream} stream
+ * @returns {Promise<void>}
+ */
+async function preferContinuousAdjustments(stream) {
+    try {
+        const track = stream.getVideoTracks()[0];
+        const adjustments = continuousAdjustments(track);
+        if (!track || Object.keys(adjustments).length === 0) {
+            return;
+        }
+        const current = track.getConstraints();
+        await track.applyConstraints({ ...current, advanced: [...(current.advanced ?? []), adjustments] });
+    } catch {
+        return;
+    }
+}
+
 /**
  * Abre a câmera; com `audioEnabled` tenta também o microfone e, se ele for negado ou indisponível, usa só o vídeo.
  * Se um dispositivo escolhido não existir mais, tenta de novo sem ele antes de falhar.
@@ -218,7 +263,9 @@ export async function openCamera(options) {
     let lastError = null;
     for (const candidate of deviceCandidates(choice)) {
         try {
-            return await openStream({ ...options, ...candidate });
+            const stream = await openStream({ ...options, ...candidate });
+            await preferContinuousAdjustments(stream);
+            return stream;
         } catch (error) {
             if (!isMissingDeviceError(error)) {
                 throw toCameraError(error);

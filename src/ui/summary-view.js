@@ -9,8 +9,8 @@ import "@ui5/webcomponents-icons/dist/share.js";
 import "@ui5/webcomponents-icons/dist/video.js";
 import { SPORTS } from "../config/constants.js";
 import { buildReplaysArchive } from "../core/export.js";
-import { buildCsv, buildDaySummaryText, buildStats, dayKey, groupPlaysByDay } from "../core/match-report.js";
-import { secondShort, sportLabel } from "../core/metric-labels.js";
+import { buildCsv, buildDaySummaryText, buildKeeperStats, buildStats, dayKey, groupPlaysByDay } from "../core/match-report.js";
+import { playRolesText, sportLabel } from "../core/metric-labels.js";
 import { listPlays } from "../core/play-store.js";
 import { listReplays } from "../core/replay-store.js";
 import { downloadBlob } from "../core/share.js";
@@ -24,6 +24,7 @@ import { emit, h } from "./dom.js";
 /** @typedef {import("../core/play-store.js").Play} Play */
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/match-report.js").StatCard} StatCard */
+/** @typedef {import("../core/match-report.js").KeeperStat} KeeperStat */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ key: string, label: string }} Option */
 /**
@@ -44,8 +45,10 @@ import { emit, h } from "./dom.js";
  */
 
 const ALL = "all";
+const ALL_DAYS = "all";
 const NO_TEAM = "";
 const SECOND_SUFFIX = "/second";
+const THIRD_SEGMENT = "/third:";
 const SPORT_LIST = /** @type {Sport[]} */ ([...SPORTS]);
 
 /**
@@ -57,12 +60,31 @@ function pad(value) {
 }
 
 /**
- * @param {number} createdAt
- * @returns {string} HH:MM
+ * Hash da tela do resumo com dia e filtros (mesmo formato de #/summary?day=...); "Todos" não entra na URL.
+ * @param {{ day: string, sport: string, team: string }} state
+ * @returns {string}
  */
-function clockOf(createdAt) {
+function summaryHashOf(state) {
+    const params = new URLSearchParams({ day: state.day });
+    if (state.sport !== ALL) {
+        params.set("sport", state.sport);
+    }
+    if (state.team !== ALL) {
+        params.set("team", state.team);
+    }
+    return `#/summary?${params.toString()}`;
+}
+
+/**
+ * Horário do lance; com withDate (modo "Todos os dias") vem junto da data, ex.: 29/12 21:47.
+ * @param {number} createdAt
+ * @param {boolean} withDate
+ * @returns {string}
+ */
+function timeOf(createdAt, withDate) {
     const date = new Date(createdAt);
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    return withDate ? `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${clock}` : clock;
 }
 
 /**
@@ -166,18 +188,38 @@ function metricOrder(settings) {
  * @returns {number}
  */
 function cardRank(card, order) {
-    const isSecond = card.key.endsWith(SECOND_SUFFIX);
-    const base = isSecond ? card.key.slice(0, -SECOND_SUFFIX.length) : card.key;
-    return (order.get(base) ?? order.size) + (isSecond ? 0.5 : 0);
+    const metricKey = card.key.split("/").slice(0, 2).join("/");
+    return (order.get(metricKey) ?? order.size) + cardOffset(card);
 }
 
 /**
- * Esporte de um card, lido da chave "esporte/id[/second]".
+ * Logo depois do card do tipo de lance: 2ª pessoa primeiro, depois 3ª pessoa.
+ * @param {StatCard} card
+ * @returns {number}
+ */
+function cardOffset(card) {
+    if (card.key.endsWith(SECOND_SUFFIX)) {
+        return 0.5;
+    }
+    return isThirdCard(card) ? 0.75 : 0;
+}
+
+/**
+ * Esporte de um card, lido da chave "esporte/id[/second|third:...]".
  * @param {StatCard} card
  * @returns {Sport}
  */
 function sportOfCard(card) {
     return /** @type {Sport} */ (card.key.split("/")[0]);
+}
+
+/**
+ * Card da 3ª pessoa (goleiro, por exemplo): chave "esporte/id/third:papel".
+ * @param {StatCard} card
+ * @returns {boolean}
+ */
+function isThirdCard(card) {
+    return card.key.includes(THIRD_SEGMENT);
 }
 
 /**
@@ -269,14 +311,52 @@ function statCard(card, showSport) {
 }
 
 /**
+ * Uma linha de goleiro: posição, nome, time pequeno embaixo e os três números (sofridos, defesas, % defesa).
+ * @param {KeeperStat} keeper
+ * @param {number} index
+ * @returns {HTMLElement}
+ */
+function keeperRow(keeper, index) {
+    const nameParts = [h("span", { class: "summary-keeper-name" }, [keeper.name])];
+    if (keeper.team) {
+        nameParts.push(h("span", { class: "summary-keeper-team" }, [keeper.team]));
+    }
+    return h("li", { class: "summary-keeper" }, [
+        h("span", { class: "summary-rank-pos" }, [String(index + 1)]),
+        h("span", { class: "summary-keeper-body" }, nameParts),
+        h("span", { class: "summary-keeper-stat" }, [String(keeper.conceded)]),
+        h("span", { class: "summary-keeper-stat" }, [String(keeper.saves)]),
+        h("span", { class: "summary-keeper-stat" }, [`${keeper.savePct}%`])
+    ]);
+}
+
+/**
+ * Card "Goleiros" (largura total): dica, cabeçalho com os rótulos curtos e uma linha por goleiro, mais vazado primeiro.
+ * @param {KeeperStat[]} keepers já ordenados
+ * @returns {HTMLElement}
+ */
+function keepersCard(keepers) {
+    const labels = [t("report.keepers.conceded"), t("report.keepers.saves"), t("report.keepers.pct")];
+    const head = h("div", { class: "summary-keeper summary-keeper-head" }, [
+        h("span", {}),
+        h("span", {}),
+        ...labels.map((label) => h("span", { class: "summary-keeper-stat" }, [label]))
+    ]);
+    return h("article", { class: "summary-card summary-card-wide" }, [
+        h("h3", { class: "summary-card-title" }, [t("report.keepers.title")]),
+        h("p", { class: "summary-hint" }, [t("report.keepers.hint")]),
+        head,
+        h("ol", { class: "summary-keepers" }, keepers.map(keeperRow))
+    ]);
+}
+
+/**
  * Linhas de texto de um lance: tipo, quem fez (com a 2ª pessoa) e time/observação.
  * @param {Play} play
  * @returns {HTMLElement[]}
  */
 function playLines(play) {
-    const hasSecond = play.secondRole !== "none" && play.second !== "";
-    const second = hasSecond ? t("report.playSecond", secondShort(play.secondRole, play.secondLabel), play.second) : "";
-    const who = [play.player || t("report.noName"), second].filter((part) => part.length > 0).join(" ");
+    const who = [play.player || t("report.noName"), playRolesText(play)].filter((part) => part.length > 0).join(" ");
     const meta = [teamNameOf(play), play.note].filter((part) => part.length > 0).join(" · ");
     const lines = [
         h("span", { class: "summary-play-title" }, [play.metricLabel]),
@@ -293,14 +373,16 @@ function playLines(play) {
  * @param {Play} play
  * @param {Set<string>} available ids dos replays que ainda existem
  * @param {(id: string) => void} onOpen
+ * @param {boolean} withDate mostra a data junto da hora (modo "Todos os dias")
  * @returns {HTMLElement}
  */
-function playItem(play, available, onOpen) {
-    const time = h("span", { class: "summary-play-time" }, [clockOf(play.createdAt)]);
+function playItem(play, available, onOpen, withDate) {
+    const time = h("span", { class: "summary-play-time" }, [timeOf(play.createdAt, withDate)]);
     const body = h("span", { class: "summary-play-body" }, playLines(play));
     const replayId = play.replayId;
+    const playClass = withDate ? "summary-play summary-play-dated" : "summary-play";
     if (replayId !== null && available.has(replayId)) {
-        const button = h("button", { type: "button", class: "summary-play", "aria-label": t("summary.openReplay") }, [
+        const button = h("button", { type: "button", class: playClass, "aria-label": t("summary.openReplay") }, [
             time,
             body,
             h("ui5-icon", { name: "video", class: "summary-play-icon" })
@@ -309,7 +391,7 @@ function playItem(play, available, onOpen) {
         return button;
     }
     const status = h("span", { class: "summary-play-status" }, [t("summary.videoDeleted")]);
-    return h("div", { class: "summary-play summary-play-gone" }, [time, body, status]);
+    return h("div", { class: `${playClass} summary-play-gone` }, [time, body, status]);
 }
 
 /**
@@ -401,16 +483,17 @@ export function createSummaryView(ctx) {
     function buildScope() {
         const byDay = groupPlaysByDay(plays);
         const dayKeys = [...byDay.keys()];
-        const day = selection.day || dayKeys[0] || dayKey(Date.now());
-        if (!dayKeys.includes(day)) {
+        const day = selection.day === ALL_DAYS ? ALL_DAYS : selection.day || dayKeys[0] || dayKey(Date.now());
+        const allDays = day === ALL_DAYS;
+        if (!allDays && !dayKeys.includes(day)) {
             dayKeys.unshift(day);
         }
-        const dayPlays = byDay.get(day) ?? [];
+        const dayPlays = allDays ? plays : (byDay.get(day) ?? []);
         const sports = sportsIn(dayPlays);
         const sport = sports.some((candidate) => candidate === selection.sport) ? selection.sport : ALL;
         const teams = teamOptionsOf(dayPlays.filter((play) => sport === ALL || play.sport === sport));
         const team = teams.some((option) => option.key === selection.team) ? selection.team : ALL;
-        const dayReplays = replays.filter((replay) => dayKey(replay.createdAt) === day);
+        const dayReplays = allDays ? replays : replays.filter((replay) => dayKey(replay.createdAt) === day);
         const unfiltered = sport === ALL && team === ALL;
         return {
             day,
@@ -422,7 +505,7 @@ export function createSummaryView(ctx) {
             dayPlays,
             plays: dayPlays.filter((play) => matchesFilters(play, sport, team)),
             dayReplays,
-            zipReplays: dayReplays.filter((replay) => (replay.play ? matchesFilters(replay.play, sport, team) : unfiltered)),
+            zipReplays: allDays ? [] : dayReplays.filter((replay) => (replay.play ? matchesFilters(replay.play, sport, team) : unfiltered)),
             untagged: unfiltered ? dayReplays.filter((replay) => replay.play === null).length : 0
         };
     }
@@ -434,7 +517,7 @@ export function createSummaryView(ctx) {
     function filterRows(scope) {
         /** @type {HTMLElement[]} */
         const rows = [];
-        const dayOptions = scope.dayKeys.map((key) => ({ key, label: dayChipLabel(key) }));
+        const dayOptions = [{ key: ALL_DAYS, label: t("summary.allDays") }, ...scope.dayKeys.map((key) => ({ key, label: dayChipLabel(key) }))];
         rows.push(chipRow(t("summary.day"), dayOptions, scope.day, (day) => pick({ day })));
         if (scope.sports.length > 1) {
             const options = [{ key: ALL, label: t("summary.all") }, ...scope.sports.map((sport) => ({ key: sport, label: sportLabel(sport) }))];
@@ -457,7 +540,11 @@ export function createSummaryView(ctx) {
         const showSport = scope.sport === ALL && scope.sports.length > 1;
         const cards = [...buildStats(scope.plays).cards]
             .sort((a, b) => cardRank(a, order) - cardRank(b, order))
-            .map((card) => statCard(card, showSport));
+            .map((card) => statCard(card, showSport && !isThirdCard(card)));
+        const keepers = buildKeeperStats(scope.plays);
+        if (keepers.length > 0) {
+            cards.push(keepersCard(keepers));
+        }
         return section(t("summary.totals"), h("div", { class: "summary-cards" }, cards));
     }
 
@@ -469,8 +556,22 @@ export function createSummaryView(ctx) {
         const available = new Set(replays.map((replay) => replay.id));
         const sorted = [...scope.plays].sort((a, b) => a.createdAt - b.createdAt);
         const openReplay = (/** @type {string} */ id) => emit(ctx.events, "replay-open-request", { id, returnHash: window.location.hash });
-        const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay)]));
+        const withDate = scope.day === ALL_DAYS;
+        const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay, withDate)]));
         return section(t("summary.timeline"), h("ol", { class: "summary-plays" }, items));
+    }
+
+    /**
+     * Copiar e compartilhar o texto do resumo (do dia ou de todos os dias).
+     * @param {Scope} scope
+     * @returns {HTMLElement[]}
+     */
+    function textButtons(scope) {
+        const buttons = [actionButton("copy", t("summary.act.copy"), () => void copyText(scope))];
+        if (typeof navigator.share === "function") {
+            buttons.push(actionButton("share", t("summary.act.share"), () => shareText(scope)));
+        }
+        return buttons;
     }
 
     /**
@@ -481,10 +582,7 @@ export function createSummaryView(ctx) {
         if (scope.plays.length === 0 && scope.dayReplays.length === 0) {
             return null;
         }
-        const buttons = [actionButton("copy", t("summary.act.copy"), () => void copyText(scope))];
-        if (typeof navigator.share === "function") {
-            buttons.push(actionButton("share", t("summary.act.share"), () => shareText(scope)));
-        }
+        const buttons = textButtons(scope);
         if (scope.plays.length > 0) {
             buttons.push(actionButton("download", t("summary.act.csv"), () => downloadCsv(scope)));
         }
@@ -538,6 +636,7 @@ export function createSummaryView(ctx) {
      */
     function pick(patch) {
         selection = { ...selection, ...patch };
+        history.replaceState(null, "", summaryHashOf(selection));
         render();
     }
 

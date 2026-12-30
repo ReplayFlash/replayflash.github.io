@@ -9,8 +9,8 @@ import "@ui5/webcomponents-icons/dist/delete.js";
 import "@ui5/webcomponents-icons/dist/edit.js";
 import "@ui5/webcomponents-icons/dist/navigation-down-arrow.js";
 import "@ui5/webcomponents-icons/dist/navigation-up-arrow.js";
-import { DEFAULT_METRICS, MAX_METRICS_PER_SPORT, METRIC_LABEL_MAX, SECOND_ROLES } from "../config/constants.js";
-import { metricLabel, secondTitle, sportLabel } from "../core/metric-labels.js";
+import { DEFAULT_METRICS, MAX_METRICS_PER_SPORT, METRIC_LABEL_MAX, SECOND_ROLES, THIRD_ROLES } from "../config/constants.js";
+import { metricLabel, secondTitle, sportLabel, thirdTitle } from "../core/metric-labels.js";
 import { metricsFor, newId } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
@@ -20,19 +20,22 @@ import { closeDialog, createSelect, fieldBlock, openDialog, settingRow } from ".
 /** @typedef {import("../core/settings.js").SecondRole} SecondRole */
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Sport} Sport */
+/** @typedef {import("../core/settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {import("./confirm-dialog.js").ConfirmDialog} ConfirmDialog */
 /** @typedef {{ sport: Sport, metric: MetricDef | null }} FormTarget */
-/** @typedef {{ name: string, askWho: boolean, second: SecondRole, secondLabel: string }} FormValues */
-
 /**
- * Segunda pessoa válida; valor desconhecido vira "none".
- * @param {string} value
- * @returns {SecondRole}
+ * @typedef {{ name: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} FormValues
  */
-function pickSecondRole(value) {
-    return SECOND_ROLES.find((role) => role === value) ?? "none";
-}
+/**
+ * Campo de papel (2ª ou 3ª pessoa): rótulo, opções do papel e rótulo do campo de nome (usado só com "custom").
+ * @template {string} R
+ * @typedef {{ label: string, help: string, roles: readonly R[], optionKey: string, nameLabel: string, placeholder: string }} RoleFieldConfig
+ */
+/**
+ * @template {string} R
+ * @typedef {{ elements: HTMLElement[], set: (role: R, name: string) => void, read: () => { role: R, name: string } }} RolePicker
+ */
 
 /**
  * Texto curto do tipo de lance, ex.: "Pergunta quem fez · Assistências".
@@ -43,6 +46,9 @@ function describeMetric(metric) {
     const parts = [metric.askWho ? t("metrics.describe.askWho") : t("metrics.describe.noWho")];
     if (metric.second !== "none") {
         parts.push(secondTitle(metric.second, metric.secondLabel));
+    }
+    if (metric.third !== "none") {
+        parts.push(thirdTitle(metric.third, metric.thirdLabel));
     }
     return parts.join(" · ");
 }
@@ -94,7 +100,9 @@ function buildMetric(metric, values) {
         label: metric !== null && keepsDefault ? metric.label : values.name,
         askWho: values.askWho,
         second: values.second,
-        secondLabel: values.second === "custom" ? values.secondLabel : ""
+        secondLabel: values.second === "custom" ? values.secondLabel : "",
+        third: values.third,
+        thirdLabel: values.third === "custom" ? values.thirdLabel : ""
     };
 }
 
@@ -113,31 +121,59 @@ function iconButton(icon, name, disabled, onClick) {
 }
 
 /**
- * Formulário de um tipo de lance: nome, perguntar quem fez, segunda pessoa e excluir.
+ * Papel de uma pessoa do lance (2ª ou 3ª): select e, só com "custom", o campo do nome.
+ * @template {string} R
+ * @param {RoleFieldConfig<R>} config
+ * @returns {RolePicker<R>}
+ */
+function createRolePicker(config) {
+    /** @type {R} */
+    let role = config.roles[0];
+    const nameInput = h("ui5-input", { maxlength: METRIC_LABEL_MAX, placeholder: config.placeholder, "accessible-name": config.nameLabel });
+    const nameBlock = fieldBlock(config.nameLabel, nameInput);
+    const select = createSelect(config.label, config.roles.map((value) => ({ value, text: t(`${config.optionKey}.${value}`) })), (value) => {
+        role = config.roles.find((candidate) => candidate === value) ?? config.roles[0];
+        setVisible(nameBlock, role === "custom");
+    });
+    return {
+        elements: [fieldBlock(config.label, select, config.help), nameBlock],
+        set(next, name) {
+            role = next;
+            select.setAttribute("value", next);
+            asUiInput(nameInput).value = name;
+            setVisible(nameBlock, next === "custom");
+        },
+        read: () => ({ role, name: String(asUiInput(nameInput).value).trim() })
+    };
+}
+
+/**
+ * Formulário de um tipo de lance: nome, perguntar quem fez, 2ª e 3ª pessoa e excluir.
  * @param {AppContext} ctx
  * @returns {{ element: HTMLElement, open: (target: FormTarget) => void }}
  */
 function createMetricForm(ctx) {
     /** @type {FormTarget} */
     let target = { sport: "generic", metric: null };
-    /** @type {SecondRole} */
-    let secondValue = "none";
     const nameInput = h("ui5-input", { maxlength: METRIC_LABEL_MAX, placeholder: t("metrics.form.namePlaceholder"), "accessible-name": t("metrics.form.name") });
     const askSwitch = h("ui5-switch", { "accessible-name": t("metrics.form.askWho") });
-    const customInput = h("ui5-input", { maxlength: METRIC_LABEL_MAX, placeholder: t("metrics.form.customPlaceholder"), "accessible-name": t("metrics.form.customName") });
-    const customBlock = fieldBlock(t("metrics.form.customName"), customInput);
-    const secondSelect = createSelect(t("metrics.form.second"), SECOND_ROLES.map((role) => ({ value: role, text: t(`tag.secondRole.${role}`) })), (value) => {
-        secondValue = pickSecondRole(value);
-        setVisible(customBlock, secondValue === "custom");
+    const second = createRolePicker({
+        label: t("metrics.form.second"),
+        help: t("metrics.form.secondHelp"),
+        roles: SECOND_ROLES,
+        optionKey: "tag.secondRole",
+        nameLabel: t("metrics.form.customName"),
+        placeholder: t("metrics.form.customPlaceholder")
     });
+    const third = createRolePicker({ label: t("metrics.third"), help: "", roles: THIRD_ROLES, optionKey: "tag.thirdRole", nameLabel: t("metrics.thirdLabel"), placeholder: "" });
     const deleteButton = h("ui5-button", { design: "Negative", icon: "delete" }, [t("metrics.form.delete")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const saveButton = h("ui5-button", { design: "Emphasized" }, [t("dialog.save")]);
     const body = h("div", { class: "match-dialog-body" }, [
         fieldBlock(t("metrics.form.name"), nameInput),
         settingRow(t("metrics.form.askWho"), [askSwitch], t("metrics.form.askWhoHelp")),
-        fieldBlock(t("metrics.form.second"), secondSelect, t("metrics.form.secondHelp")),
-        customBlock,
+        ...second.elements,
+        ...third.elements,
         h("div", { class: "danger-zone" }, [deleteButton])
     ]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [cancelButton, saveButton]);
@@ -147,11 +183,15 @@ function createMetricForm(ctx) {
      * @returns {FormValues}
      */
     function readForm() {
+        const secondPick = second.read();
+        const thirdPick = third.read();
         return {
             name: String(asUiInput(nameInput).value).trim(),
             askWho: asUiInput(askSwitch).checked,
-            second: secondValue,
-            secondLabel: String(asUiInput(customInput).value).trim()
+            second: secondPick.role,
+            secondLabel: secondPick.name,
+            third: thirdPick.role,
+            thirdLabel: thirdPick.name
         };
     }
 
@@ -163,10 +203,8 @@ function createMetricForm(ctx) {
         const { metric } = next;
         asUiInput(nameInput).value = metric === null ? "" : metricLabel(metric);
         asUiInput(askSwitch).checked = metric === null || metric.askWho;
-        secondValue = metric?.second ?? "none";
-        secondSelect.setAttribute("value", secondValue);
-        asUiInput(customInput).value = metric?.secondLabel ?? "";
-        setVisible(customBlock, secondValue === "custom");
+        second.set(metric?.second ?? "none", metric?.secondLabel ?? "");
+        third.set(metric?.third ?? "none", metric?.thirdLabel ?? "");
         setVisible(deleteButton, metric !== null);
         deleteButton.toggleAttribute("disabled", metricsFor(ctx.getSettings(), next.sport).length <= 1);
     }

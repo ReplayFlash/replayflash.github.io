@@ -1,7 +1,7 @@
 // @ts-check
 import {
     DEFAULT_METRICS, DEFAULT_SETTINGS, FRAME_RATES, LIMITS, MAX_BEFORE_SECONDS_4K, MAX_METRICS_PER_SPORT, MAX_PLAYERS,
-    MAX_TEAMS, METRIC_LABEL_MAX, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS, TEAM_NAME_MAX
+    MAX_TEAMS, METRIC_LABEL_MAX, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS, TEAM_NAME_MAX, THIRD_ROLES
 } from "../config/constants.js";
 import { cleanName } from "./player-list.js";
 
@@ -19,8 +19,14 @@ import { cleanName } from "./player-list.js";
  */
 
 /**
- * Tipo de lance. label "" usa o nome padrão traduzido pelo id; secondLabel só vale quando second é "custom".
- * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string }} MetricDef
+ * Terceira pessoa do lance (ex.: goleiro que sofreu o gol): "none" não pergunta; "custom" usa thirdLabel.
+ * @typedef {"none" | "conceded" | "custom"} ThirdRole
+ */
+
+/**
+ * Tipo de lance. label "" usa o nome padrão traduzido pelo id; secondLabel só vale quando second é "custom";
+ * thirdLabel só vale quando third é "custom".
+ * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} MetricDef
  */
 
 /**
@@ -258,10 +264,26 @@ function defaultMetricList(sport) {
 }
 
 /**
+ * Terceira pessoa. Só o "Gol" do futebol sem o campo (salvo antes dele existir) recebe "conceded"; qualquer
+ * outro caso ausente ou inválido vira "none".
+ * @param {Record<string, unknown>} source
+ * @param {string} id
+ * @param {Sport} sport
+ * @returns {ThirdRole}
+ */
+function normalizeThird(source, id, sport) {
+    if (source.third === undefined && sport === "football" && id === "goal") {
+        return "conceded";
+    }
+    return pickAllowed(source.third, THIRD_ROLES, "none");
+}
+
+/**
  * @param {unknown} value
+ * @param {Sport} sport
  * @returns {MetricDef | null}
  */
-function normalizeMetric(value) {
+function normalizeMetric(value, sport) {
     if (typeof value !== "object" || value === null) {
         return null;
     }
@@ -271,12 +293,15 @@ function normalizeMetric(value) {
         return null;
     }
     const second = pickAllowed(source.second, SECOND_ROLES, "none");
+    const third = normalizeThird(source, id, sport);
     return {
         id,
         label: cleanText(source.label, METRIC_LABEL_MAX),
         askWho: asBoolean(source.askWho, true),
         second,
-        secondLabel: second === "custom" ? cleanText(source.secondLabel, METRIC_LABEL_MAX) : ""
+        secondLabel: second === "custom" ? cleanText(source.secondLabel, METRIC_LABEL_MAX) : "",
+        third,
+        thirdLabel: third === "custom" ? cleanText(source.thirdLabel, METRIC_LABEL_MAX) : ""
     };
 }
 
@@ -295,7 +320,7 @@ function normalizeMetricList(value, sport) {
     /** @type {MetricDef[]} */
     const metrics = [];
     for (const item of value) {
-        const metric = normalizeMetric(item);
+        const metric = normalizeMetric(item, sport);
         if (metric === null || seen.has(metric.id)) {
             continue;
         }
@@ -332,11 +357,12 @@ export function maxBeforeSeconds(resolution) {
 
 /**
  * @param {unknown} raw
+ * @param {NavigatorLike} [nav] aparelho usado para decidir as resoluções permitidas
  * @returns {Settings}
  */
-export function normalizeSettings(raw) {
+export function normalizeSettings(raw, nav = globalThis.navigator) {
     const source = typeof raw === "object" && raw !== null ? /** @type {Record<string, unknown>} */ (raw) : {};
-    const resolution = pickAllowed(source.resolution, RESOLUTION_KEYS, DEFAULTS.resolution);
+    const resolution = allowedResolution(source.resolution, nav);
     const beforeRange = { min: LIMITS.beforeSeconds.min, max: maxBeforeSeconds(resolution) };
     const sport = pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport);
     return {
@@ -402,6 +428,16 @@ export function activePlayersOf(team) {
 }
 
 /**
+ * Compara dois nomes ignorando espaços nas pontas e maiúsculas/minúsculas.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function sameName(a, b) {
+    return a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+}
+
+/**
  * A barra de anotação aparece só com esporte escolhido ou jogadores ativos (no genérico sem jogadores, nada muda).
  * @param {Settings} settings
  * @returns {boolean}
@@ -443,6 +479,36 @@ function isAndroid(nav) {
         return platform === "Android";
     }
     return /Android/.test(nav.userAgent ?? "");
+}
+
+/**
+ * iPhone, iPod e iPad (iPadOS também se identifica como Mac com toque). Nesses aparelhos o navegador não codifica 4K em tempo real.
+ * @param {NavigatorLike} nav
+ * @returns {boolean}
+ */
+export function isAppleMobileDevice(nav) {
+    const appleAgent = /iPad|iPhone|iPod/.test(nav.userAgent ?? "");
+    return appleAgent || (nav.platform === "MacIntel" && (nav.maxTouchPoints ?? 0) > 1);
+}
+
+/**
+ * Resoluções oferecidas no aparelho: iPhone/iPad não oferecem 2160p.
+ * @param {NavigatorLike} [nav]
+ * @returns {Resolution[]}
+ */
+export function availableResolutions(nav = globalThis.navigator) {
+    return isAppleMobileDevice(nav) ? RESOLUTION_KEYS.filter((key) => key !== "2160p") : [...RESOLUTION_KEYS];
+}
+
+/**
+ * Resolução salva se o aparelho a oferece; senão (ex.: 4K vindo de backup ou de antes do ajuste) vale 1080p.
+ * @param {unknown} value
+ * @param {NavigatorLike} nav
+ * @returns {Resolution}
+ */
+function allowedResolution(value, nav) {
+    const picked = pickAllowed(value, RESOLUTION_KEYS, DEFAULTS.resolution);
+    return availableResolutions(nav).includes(picked) ? picked : "1080p";
 }
 
 /**
