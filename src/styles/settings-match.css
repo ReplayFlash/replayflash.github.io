@@ -5,19 +5,79 @@
     display: contents;
 }
 
-.match-dialog {
-    width: min(94vw, 480px);
-    max-width: 94vw;
+/*
+ * Diálogos centralizados com altura do conteúdo, sem tela cheia. Limitados pela área segura (notch, Dynamic Island,
+ * barra do iPhone). Os mesmos valores valem para os diálogos de confirmação e de compartilhamento.
+ */
+.match-dialog,
+.confirm-dialog,
+.share-parts-dialog,
+.tag-editor {
+    --dialog-safe-top: var(--rf-safe-inset-top, env(safe-area-inset-top, 0px));
+    --dialog-safe-right: var(--rf-safe-inset-right, env(safe-area-inset-right, 0px));
+    --dialog-safe-bottom: var(--rf-safe-inset-bottom, env(safe-area-inset-bottom, 0px));
+    --dialog-safe-left: var(--rf-safe-inset-left, env(safe-area-inset-left, 0px));
+    /* Margem simétrica: cada lado fica com pelo menos o inset + 8px (o UI5 centraliza, então os dois lados são iguais). */
+    --dialog-margin-x: max(12px, calc(var(--dialog-safe-left) + 8px), calc(var(--dialog-safe-right) + 8px));
+    --dialog-margin-y: max(12px, calc(var(--dialog-safe-top) + 8px), calc(var(--dialog-safe-bottom) + 8px));
+    max-width: calc(100vw - 2 * var(--dialog-margin-x));
+    max-height: calc(100vh - 2 * var(--dialog-margin-y));
+    max-height: calc(100dvh - 2 * var(--dialog-margin-y));
 }
 
-.match-dialog:not([stretch]) {
-    max-height: calc(100dvh - 2rem);
+.match-dialog,
+.confirm-dialog,
+.share-parts-dialog {
+    width: min(480px, calc(100vw - 2 * var(--dialog-margin-x)));
 }
 
-/* Conteúdo rolável: rodapé (Fechar/Salvar) continua visível. */
-.match-dialog::part(content) {
+/* Editor de lance mantém a largura máxima dele (90% da tela); só ganha a margem de área segura. */
+.tag-editor {
+    max-width: min(90vw, calc(100vw - 2 * var(--dialog-margin-x)));
+}
+
+/* Conteúdo rolável: cabeçalho e rodapé ficam fixos, só o meio rola. */
+.match-dialog::part(content),
+.confirm-dialog::part(content),
+.share-parts-dialog::part(content),
+.tag-editor::part(content) {
+    min-height: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+}
+
+/* Respiro embaixo do rodapé, para o botão não encostar na borda do diálogo. */
+.match-dialog .dialog-footer,
+.confirm-dialog .dialog-footer,
+.share-parts-dialog .dialog-footer,
+.tag-editor .dialog-footer {
+    padding-bottom: max(8px, var(--dialog-safe-bottom));
+}
+
+/* Horizontal (pouca altura, ex.: iPhone deitado): cabeçalho e rodapé mais compactos; botões seguem com 44px. */
+@media (max-height: 430px) {
+    .match-dialog::part(header),
+    .confirm-dialog::part(header),
+    .tag-editor::part(header),
+    .share-parts-dialog::part(header) {
+        padding-top: 4px;
+        padding-bottom: 4px;
+    }
+
+    .match-dialog .dialog-footer,
+    .confirm-dialog .dialog-footer,
+    .tag-editor .dialog-footer,
+    .share-parts-dialog .dialog-footer {
+        padding-top: 4px;
+        padding-bottom: max(4px, var(--dialog-safe-bottom));
+    }
+
+    .match-dialog .dialog-footer ui5-button,
+    .confirm-dialog .dialog-footer ui5-button,
+    .tag-editor .dialog-footer ui5-button,
+    .share-parts-dialog .dialog-footer ui5-button {
+        min-height: 44px;
+    }
 }
 
 .match-dialog-body {

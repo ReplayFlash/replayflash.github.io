@@ -268,3 +268,56 @@
     display: block;
     width: 100%;
 }
+
+/* Editor de lance: todo campo ocupa a largura e tem 16px (o iOS dá zoom em campo menor). Seletores com .tag-editor
+   ganham de replays-day.css, que carrega depois. */
+
+.tag-editor ui5-input,
+.tag-editor ui5-select {
+    width: 100%;
+    --sapFontSize: 16px;
+}
+
+/* Data do lance: input nativo (calendário do aparelho), com as cores dos outros campos. */
+
+.tag-editor .tag-editor-date {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid var(--sapField_BorderColor);
+    border-radius: 8px;
+    background: var(--sapField_Background);
+    color: var(--sapTextColor);
+    font: inherit;
+    font-size: 16px;
+    color-scheme: dark;
+}
+
+html[data-theme="light"] .tag-editor .tag-editor-date {
+    color-scheme: light;
+}
+
+/* Ajuda embaixo do campo de pessoa; com erro, texto em vermelho. */
+
+.tag-editor-help {
+    margin: 0;
+    color: var(--rf-text-muted);
+    font-size: 0.85rem;
+    line-height: 1.3;
+}
+
+.tag-editor-help.is-negative {
+    color: var(--sapNegativeTextColor, #ff6b6b);
+}
+
+/* Paisagem baixa (568x320, 932x430 e similares): campos mais juntos para o conteúdo rolar menos. */
+
+@media (orientation: landscape) and (max-height: 500px) {
+    .tag-editor .tag-editor-body {
+        gap: 8px;
+        padding: 4px 0;
+    }
+}

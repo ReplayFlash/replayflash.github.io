@@ -12,7 +12,7 @@ import "@ui5/webcomponents-icons/dist/video.js";
 import { SPORTS } from "../config/constants.js";
 import { buildReplaysArchive } from "../core/export.js";
 import {
-    buildCsv, buildDaySummaryText, buildKeeperStats, buildStats, dayKey, groupPlaysByDay,
+    buildCsv, buildDaySummaryText, buildKeeperStats, buildStats, dayKey, groupPlaysByDay, withDay,
     playsOfCard, playsOfEntry, playsOfKeeper, playsOfKeepers
 } from "../core/match-report.js";
 import { sportLabel } from "../core/metric-labels.js";
@@ -37,6 +37,12 @@ import { createTagEditor } from "./replay-tag-editor.js";
 /** @typedef {import("../core/match-report.js").KeeperStat} KeeperStat */
 /** @typedef {import("./replay-tag-editor.js").PlayPreset} PlayPreset */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
+/** @typedef {import("./summary-play-dialog.js").PlayListScope} PlayListScope */
+/** @typedef {import("./summary-play-dialog.js").PlayListState} PlayListState */
+/**
+ * Lista deixada aberta para trás quando o usuário abre um vídeo a partir dela.
+ * @typedef {{ scope: PlayListScope, state: PlayListState }} SavedList
+ */
 /** @typedef {{ key: string, label: string }} Option */
 /**
  * Estado já resolvido para desenhar a tela: dia, filtros válidos e listas derivadas.
@@ -61,6 +67,7 @@ import { createTagEditor } from "./replay-tag-editor.js";
 
 const ALL = "all";
 const ALL_DAYS = "all";
+const LIST_PARAM = "list";
 const SECOND_SUFFIX = "/second";
 const THIRD_SEGMENT = "/third:";
 const SPORT_LIST = /** @type {Sport[]} */ ([...SPORTS]);
@@ -242,12 +249,8 @@ function presetFor(card, name) {
  * @returns {number}
  */
 function createdAtFor(day) {
-    const now = new Date();
-    if (day === ALL_DAYS) {
-        return now.getTime();
-    }
-    const [year, month, date] = day.split("-").map(Number);
-    return new Date(year, month - 1, date, now.getHours(), now.getMinutes(), now.getSeconds()).getTime();
+    const now = Date.now();
+    return day === ALL_DAYS ? now : withDay(now, day);
 }
 
 /**
@@ -424,6 +427,12 @@ export function createSummaryView(ctx) {
     /** @type {Scope | null} */
     let lastScope = null;
     let selection = { day: "", sport: ALL, team: ALL };
+    /** Escopo da lista aberta agora. @type {PlayListScope | null} */
+    let openList = null;
+    /** Lista guardada ao abrir um vídeo. @type {SavedList | null} */
+    let savedList = null;
+    /** Lista a reabrir assim que os dados carregarem. @type {SavedList | null} */
+    let pendingList = null;
     const body = h("div", { class: "summary-body" });
     const backButton = h("ui5-button", { design: "Transparent", icon: "navigation-left-arrow" }, [t("summary.back")]);
     backButton.addEventListener("click", () => {
@@ -434,7 +443,7 @@ export function createSummaryView(ctx) {
     const playList = createPlayListDialog({
         onEdit: (play) => editor.openPlay(play),
         onDelete: askDelete,
-        onOpenReplay: openReplay,
+        onOpenReplay: openFromList,
         onAdd: (preset, day) => editor.openNew(createdAtFor(day), preset)
     });
     const confirm = createConfirmDialog();
@@ -448,6 +457,41 @@ export function createSummaryView(ctx) {
      */
     function openReplay(id) {
         emit(ctx.events, "replay-open-request", { id, returnHash: window.location.hash });
+    }
+
+    /**
+     * Abre o vídeo a partir da lista: guarda escopo e estado da lista para reabri-la ao voltar do player.
+     * @param {string} id
+     * @returns {void}
+     */
+    function openFromList(id) {
+        if (openList !== null) {
+            savedList = { scope: openList, state: playList.state() };
+        }
+        emit(ctx.events, "replay-open-request", { id, returnHash: listReturnHash() });
+    }
+
+    /**
+     * Hash desta tela com list=1 (ex.: "#/summary?day=...&list=1"), para o resumo reabrir a lista ao voltar.
+     * @returns {string}
+     */
+    function listReturnHash() {
+        const [path = "", query = ""] = window.location.hash.split("?");
+        const params = new URLSearchParams(query);
+        params.set(LIST_PARAM, "1");
+        return `${path}?${params.toString()}`;
+    }
+
+    /**
+     * Tira list=1 da hash sem disparar hashchange, para que um refresh não reabra a lista.
+     * @returns {void}
+     */
+    function stripListParam() {
+        const [path = "", query = ""] = window.location.hash.split("?");
+        const params = new URLSearchParams(query);
+        params.delete(LIST_PARAM);
+        const search = params.toString();
+        history.replaceState(null, "", search ? `${path}?${search}` : path);
     }
 
     /**
@@ -547,7 +591,8 @@ export function createSummaryView(ctx) {
         const team = lastScope?.team ?? ALL;
         const day = lastScope?.day ?? ALL_DAYS;
         const scoped = (/** @type {Play[]} */ all) => select(all.filter((play) => matchesFilters(play, sport, team)));
-        playList.open({ title, day, select: scoped, preset });
+        openList = { title, day, select: scoped, preset };
+        playList.open(openList);
     }
 
     /**
@@ -772,6 +817,7 @@ export function createSummaryView(ctx) {
                 replays = nextReplays;
                 render();
                 playList.setData(plays, replays);
+                restorePendingList();
             }
         } catch {
             ctx.showToast(t("replays.loadError"));
@@ -779,12 +825,31 @@ export function createSummaryView(ctx) {
     }
 
     /**
-     * @param {URLSearchParams} params day, sport e team da hash (ex.: #/summary?day=2026-12-29)
+     * Reabre a lista guardada ao abrir o vídeo, com os lances atuais; consome a lista guardada.
+     * @returns {void}
+     */
+    function restorePendingList() {
+        if (pendingList === null) {
+            return;
+        }
+        const { scope, state } = pendingList;
+        pendingList = null;
+        openList = scope;
+        playList.open(scope, state);
+    }
+
+    /**
+     * @param {URLSearchParams} params day, sport e team da hash (ex.: #/summary?day=2026-12-29); list=1 volta da lista de um vídeo
      * @returns {void}
      */
     function onShow(params) {
         visible = true;
         selection = { day: params.get("day") ?? "", sport: params.get("sport") ?? ALL, team: params.get("team") ?? ALL };
+        if (params.get(LIST_PARAM) === "1") {
+            pendingList = savedList;
+            savedList = null;
+            stripListParam();
+        }
         render();
         void refresh();
     }
@@ -794,6 +859,8 @@ export function createSummaryView(ctx) {
      */
     function onHide() {
         visible = false;
+        pendingList = null;
+        openList = null;
         playList.close();
         editor.close();
     }

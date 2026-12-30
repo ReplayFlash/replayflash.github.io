@@ -32,10 +32,15 @@ import { playItem } from "./summary-play-item.js";
  * }} PlayListActions
  */
 /**
+ * Estado da lista para restaurar depois (ao voltar do vídeo): modo, dia mostrado e posição de rolagem.
+ * @typedef {{ mode: string, day: string, scrollTop: number }} PlayListState
+ */
+/**
  * @typedef {{
  *   element: HTMLElement,
- *   open: (scope: PlayListScope) => void,
+ *   open: (scope: PlayListScope, saved?: PlayListState) => void,
  *   setData: (plays: Play[], replays: ReplaySummary[]) => void,
+ *   state: () => PlayListState,
  *   close: () => void
  * }} PlayList
  */
@@ -85,7 +90,7 @@ function listFor(scope, mode, plays, day) {
 }
 
 /**
- * Lista de lances de um card ou de uma pessoa, em dialog (tela cheia em telas pequenas). Cada lance tem Editar e
+ * Lista de lances de um card ou de uma pessoa, em dialog centralizado. Cada lance tem Editar e
  * Excluir; "+ Adicionar" cria um lance sem vídeo com os valores do card. Os dados vêm de setData (a tela do resumo
  * chama a cada atualização).
  * @param {PlayListActions} actions
@@ -96,6 +101,12 @@ export function createPlayListDialog(actions) {
     let scope = null;
     let mode = MODE_ALL;
     let dayTarget = dayKey(Date.now());
+    /**
+     * Dia restaurado ao voltar do vídeo; em escopo "todos os dias" substitui o dia mais recente.
+     * @type {string | null}
+     */
+    let pinnedDay = null;
+    let scrollTarget = 0;
     /** @type {Play[]} */
     let allPlays = [];
     /** @type {Set<string>} */
@@ -147,6 +158,22 @@ export function createPlayListDialog(actions) {
     }
 
     /**
+     * Área que rola: o conteúdo do diálogo (parte "content" do UI5, no shadow root).
+     * @returns {Element | null}
+     */
+    function scrollArea() {
+        return dialog.shadowRoot?.querySelector("[part~='content']") ?? null;
+    }
+
+    /**
+     * Estado atual para restaurar depois.
+     * @returns {PlayListState}
+     */
+    function state() {
+        return { mode, day: dayTarget, scrollTop: scrollArea()?.scrollTop ?? 0 };
+    }
+
+    /**
      * Redesenha título, seletor, contagem e lista com os dados atuais; sem dialog aberto não faz nada.
      * @returns {void}
      */
@@ -154,7 +181,7 @@ export function createPlayListDialog(actions) {
         if (scope === null || !dialog.hasAttribute("open")) {
             return;
         }
-        dayTarget = scope.day === ALL_DAYS ? latestDayOf(scope.select(allPlays)) : scope.day;
+        dayTarget = scope.day === ALL_DAYS ? (pinnedDay ?? latestDayOf(scope.select(allPlays))) : scope.day;
         const plays = listFor(scope, mode, allPlays, dayTarget);
         titleText.textContent = scope.title;
         dayItem.textContent = dayLabel(dayTarget);
@@ -188,15 +215,33 @@ export function createPlayListDialog(actions) {
     }
 
     /**
-     * Abre a lista do card ou da pessoa. O modo começa em "dia selecionado" se o Resumo está num dia, senão em "todos".
-     * @param {PlayListScope} next
+     * Rola de volta à posição salva, depois que o diálogo foi desenhado.
      * @returns {void}
      */
-    function open(next) {
+    function restoreScroll() {
+        requestAnimationFrame(() => {
+            const area = scrollArea();
+            if (area) {
+                area.scrollTop = scrollTarget;
+            }
+        });
+    }
+
+    /**
+     * Abre a lista do card ou da pessoa. Sem estado salvo, o modo começa em "dia selecionado" se o Resumo está num
+     * dia, senão em "todos". Com estado salvo (volta do vídeo), reabre no mesmo modo, dia e posição.
+     * @param {PlayListScope} next
+     * @param {PlayListState} [saved]
+     * @returns {void}
+     */
+    function open(next, saved) {
         scope = next;
-        mode = next.day === ALL_DAYS ? MODE_ALL : MODE_DAY;
+        mode = saved?.mode ?? (next.day === ALL_DAYS ? MODE_ALL : MODE_DAY);
+        pinnedDay = saved?.day ?? null;
+        scrollTarget = saved?.scrollTop ?? 0;
         openDialog(dialog);
         render();
+        restoreScroll();
     }
 
     /**
@@ -214,5 +259,5 @@ export function createPlayListDialog(actions) {
     modeSwitch.addEventListener("selection-change", onModeChange);
     addButton.addEventListener("click", onAdd);
     closeButton.addEventListener("click", () => closeDialog(dialog));
-    return { element: dialog, open, setData, close: () => closeDialog(dialog) };
+    return { element: dialog, open, setData, state, close: () => closeDialog(dialog) };
 }

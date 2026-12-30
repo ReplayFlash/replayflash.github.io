@@ -7,9 +7,6 @@ import { asUiInput, h } from "./dom.js";
 
 /** @typedef {{ value: string, text: string }} SelectOption */
 
-/** Abaixo desta largura (px) os diálogos de edição ocupam a tela inteira. */
-const STRETCH_BELOW_PX = 600;
-
 /**
  * Select com opções; a opção escolhida vai para onChange.
  * @param {string} labelText
@@ -94,12 +91,11 @@ export function settingsCard(titleText, children) {
 }
 
 /**
- * Abre um diálogo de edição. Em telas estreitas (menos de 600px) ocupa a tela inteira; decidido na hora de abrir.
+ * Abre um diálogo de edição: centralizado, com a altura do conteúdo (o CSS limita e faz o conteúdo rolar).
  * @param {HTMLElement} dialog
  * @returns {void}
  */
 export function openDialog(dialog) {
-    dialog.toggleAttribute("stretch", window.innerWidth < STRETCH_BELOW_PX);
     dialog.setAttribute("open", "");
 }
 

@@ -58,6 +58,27 @@ export function dayKey(createdAt) {
 }
 
 /**
+ * Troca só o dia de um instante: hora, minuto, segundo e milissegundo continuam os mesmos (fuso local). Dia vazio,
+ * inválido ou posterior a hoje devolve o instante original.
+ * @param {number} createdAt
+ * @param {string} day AAAA-MM-DD
+ * @returns {number}
+ */
+export function withDay(createdAt, day) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+    if (match === null || day > dayKey(Date.now())) {
+        return createdAt;
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const date = Number(match[3]);
+    const time = new Date(createdAt);
+    const next = new Date(year, month, date, time.getHours(), time.getMinutes(), time.getSeconds(), time.getMilliseconds());
+    const valid = next.getFullYear() === year && next.getMonth() === month && next.getDate() === date;
+    return valid ? next.getTime() : createdAt;
+}
+
+/**
  * Data curta do dia no idioma do app, por exemplo 28/12/2026.
  * @param {string} day AAAA-MM-DD
  * @returns {string}
