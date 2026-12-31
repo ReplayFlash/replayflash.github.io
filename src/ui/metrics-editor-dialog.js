@@ -214,8 +214,9 @@ function createMetricForm(ctx) {
     const body = h("div", { class: "match-dialog-body" }, [
         h("div", { class: "metric-name-row" }, [
             fieldBlock(t("metrics.form.name"), nameInput),
-            fieldBlock(t("metrics.form.emoji"), emojiInput, t("metrics.form.emojiHelp"))
+            fieldBlock(t("metrics.form.emoji"), emojiInput)
         ]),
+        h("p", { class: "card-note metric-emoji-help" }, [t("metrics.form.emojiHelp")]),
         settingRow(t("metrics.form.askWho"), [askSwitch], t("metrics.form.askWhoHelp")),
         ...second.elements,
         ...third.elements,

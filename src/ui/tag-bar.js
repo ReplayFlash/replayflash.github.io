@@ -6,6 +6,7 @@ import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, TAG_BAR_TIMEOUT_MS } from "../config
 import { metricLabel, personalName, secondQuestion, teamLabel, thirdQuestion, withEmoji } from "../core/metric-labels.js";
 import { isEmptyPersonLabel } from "../core/play-store.js";
 import { cleanName } from "../core/player-list.js";
+import { linkPlayIds } from "../core/play-names.js";
 import { setReplayPlay } from "../core/replay-store.js";
 import { activePlayersOf, metricsFor, opponentTeamId, playingTeams, registeredName, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
@@ -361,8 +362,8 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Monta a entrada do lance com os nomes resolvidos no momento (o histórico não muda se renomear depois). O resultado
-     * só vale no tipo de defesa do goleiro.
+     * Monta a entrada do lance. Os ids ligam o lance aos jogadores e ao time; renomear depois atualiza o que aparece.
+     * Os nomes gravados ficam só como reserva (ver linkPlayIds).
      * @param {ReplaySummary} summary
      * @param {MetricDef} metric
      * @param {{ player: string, second: string, third: string, outcome: PlayOutcome }} answers
@@ -374,7 +375,7 @@ export function createTagBar(ctx) {
         const thirdTeam = answers.third === "" ? null : findSportTeam(settings, state.thirdTeamId);
         const hasSecond = metric.second !== "none";
         const hasThird = metric.third !== "none";
-        return {
+        return linkPlayIds({
             replayId: summary.id,
             createdAt: summary.createdAt,
             sport: settings.sport,
@@ -383,17 +384,20 @@ export function createTagBar(ctx) {
             teamId: team?.id ?? "",
             teamName: team ? teamLabel(team) : "",
             player: answers.player,
+            playerId: "",
             secondRole: metric.second,
             secondLabel: hasSecond ? personalName(metric.second, metric.secondLabel, "tag.second.title") : "",
             second: hasSecond ? answers.second : "",
+            secondId: "",
             thirdRole: metric.third,
             thirdLabel: hasThird ? personalName(metric.third, metric.thirdLabel, "tag.third.title") : "",
             third: hasThird ? answers.third : "",
+            thirdId: "",
             thirdTeamId: thirdTeam?.id ?? "",
             thirdTeamName: thirdTeam ? teamLabel(thirdTeam) : "",
             outcome: metric.third === "saved" ? answers.outcome : "",
             note: ""
-        };
+        }, settings);
     }
 
     /**

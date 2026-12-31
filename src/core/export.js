@@ -31,6 +31,7 @@ function reserveName(name, taken) {
 
 /**
  * Lê os arquivos dos replays e fotos informados; resumos sem blob no armazenamento são ignorados.
+ * Os resumos recebidos devem vir resolvidos (resolveReplays): o nome do arquivo usa o lance.
  * @param {ReplaySummary[]} summaries
  * @returns {Promise<File[]>}
  */

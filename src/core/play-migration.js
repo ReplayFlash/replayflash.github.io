@@ -2,9 +2,11 @@
 import { DEFAULT_METRICS, SPORTS, STORE_PLAYS, STORE_REPLAYS } from "../config/constants.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
 import { metricLabel, secondTitle } from "./metric-labels.js";
+import { linkPlayIds } from "./play-names.js";
 import { loadSettings } from "./settings.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
+/** @typedef {import("./play-names.js").PlayPeople} PlayPeople */
 /** @typedef {import("./settings.js").Sport} Sport */
 /** @typedef {{ action: string, player: string, assist: string, note: string }} LegacyTag */
 /** @typedef {{ id: string, createdAt: number, tag?: LegacyTag | null, playId?: string | null }} LegacyRecord */
@@ -55,12 +57,15 @@ function playFromLegacyTag(record, preferred) {
         teamId: "",
         teamName: "",
         player: tag.player,
+        playerId: "",
         secondRole: hasAssist ? "assist" : "none",
         secondLabel: hasAssist ? secondTitle("assist", "") : "",
         second: tag.assist,
+        secondId: "",
         thirdRole: "none",
         thirdLabel: "",
         third: "",
+        thirdId: "",
         thirdTeamId: "",
         thirdTeamName: "",
         outcome: "",
@@ -92,6 +97,65 @@ export async function migrateLegacyTags(db) {
         const migrated = { ...record, playId: hasPlay ? record.playId : (play?.id ?? null) };
         delete migrated.tag;
         replays.put(migrated);
+    }
+    await awaitTransaction(transaction);
+}
+
+/**
+ * Texto de um campo do lance gravado; o que não é texto vira "".
+ * @param {unknown} value
+ * @returns {string}
+ */
+function textField(value) {
+    return typeof value === "string" ? value : "";
+}
+
+/**
+ * Pessoas do lance gravado (sem ids, que são o que a migração preenche), com textos seguros.
+ * @param {Record<string, unknown>} record
+ * @returns {PlayPeople}
+ */
+function peopleOf(record) {
+    return {
+        teamId: textField(record.teamId),
+        player: textField(record.player),
+        playerId: "",
+        second: textField(record.second),
+        secondId: "",
+        thirdTeamId: textField(record.thirdTeamId),
+        third: textField(record.third),
+        thirdId: ""
+    };
+}
+
+/**
+ * Lance que já tem os três ids como texto (migração feita).
+ * @param {Record<string, unknown>} record
+ * @returns {boolean}
+ */
+function hasPlayIds(record) {
+    return typeof record.playerId === "string" && typeof record.secondId === "string" && typeof record.thirdId === "string";
+}
+
+/**
+ * Liga os lances antigos às configurações pelo id (ver linkPlayIds): quem fez, a 2ª e a 3ª pessoa ganham o id do
+ * jogador com o mesmo nome no time. Idempotente: só mexe nos lances que ainda não têm os três ids.
+ * @param {IDBDatabase} db
+ * @returns {Promise<void>}
+ */
+export async function migratePlayIds(db) {
+    const reading = db.transaction([STORE_PLAYS], "readonly");
+    const records = /** @type {Record<string, unknown>[]} */ (await awaitRequest(reading.objectStore(STORE_PLAYS).getAll()));
+    const pending = records.filter((record) => !hasPlayIds(record));
+    if (pending.length === 0) {
+        return;
+    }
+    const transaction = db.transaction([STORE_PLAYS], "readwrite");
+    const plays = transaction.objectStore(STORE_PLAYS);
+    const settings = loadSettings();
+    for (const record of pending) {
+        const linked = linkPlayIds(peopleOf(record), settings);
+        plays.put({ ...record, playerId: linked.playerId, secondId: linked.secondId, thirdId: linked.thirdId });
     }
     await awaitTransaction(transaction);
 }

@@ -1,6 +1,7 @@
 // @ts-check
 import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, SECOND_ROLES, SPORTS, TEAM_NAME_MAX, THIRD_ROLES } from "../config/constants.js";
 import { t } from "../i18n/i18n.js";
+import { resolvePlays } from "./play-names.js";
 import { listPlays, normalizePlay, upsertPlays } from "./play-store.js";
 import { getReplayBlob, importReplay, listReplays } from "./replay-store.js";
 import { normalizeSettings } from "./settings.js";
@@ -150,12 +151,15 @@ function toPlay(value) {
         teamId: textOf(value.teamId, ID_MAX),
         teamName: textOf(value.teamName, TEAM_NAME_MAX),
         player: textOf(value.player, PLAYER_NAME_MAX),
+        playerId: textOf(value.playerId, ID_MAX),
         secondRole: toSecondRole(value.secondRole),
         secondLabel: textOf(value.secondLabel, METRIC_LABEL_MAX),
         second: textOf(value.second, PLAYER_NAME_MAX),
+        secondId: textOf(value.secondId, ID_MAX),
         thirdRole: toThirdRole(value.thirdRole),
         thirdLabel: textOf(value.thirdLabel, METRIC_LABEL_MAX),
         third: textOf(value.third, PLAYER_NAME_MAX),
+        thirdId: textOf(value.thirdId, ID_MAX),
         thirdTeamId: textOf(value.thirdTeamId, ID_MAX),
         thirdTeamName: textOf(value.thirdTeamName, TEAM_NAME_MAX),
         outcome: toOutcome(value.outcome),
@@ -456,12 +460,13 @@ export function buildSettingsBackup(settings) {
 }
 
 /**
- * Backup só dos lances (estatísticas) em JSON.
+ * Backup só dos lances (estatísticas) em JSON. Grava os nomes atuais das configurações (ver resolvePlays) e os ids.
  * @param {Play[]} plays
+ * @param {Settings} settings
  * @returns {Blob}
  */
-export function buildPlaysBackup(plays) {
-    return jsonBlob(envelope("plays", { plays }));
+export function buildPlaysBackup(plays, settings) {
+    return jsonBlob(envelope("plays", { plays: resolvePlays(plays, settings) }));
 }
 
 /**
@@ -491,7 +496,7 @@ function toBackupMeta(summary, hasBlob) {
 }
 
 /**
- * Backup completo em ZIP (sem compressão): backup.json, media/<id>.<ext> e thumbs/<id>.jpg.
+ * Backup completo em ZIP (sem compressão): backup.json (lances com os nomes atuais e os ids), media/<id>.<ext> e thumbs/<id>.jpg.
  * Vídeo sem blob e sem youtubeId fica de fora; vídeo só no YouTube entra com os metadados, a miniatura e sem arquivo de mídia.
  * Com includeMedia false não lê nem grava blob de mídia: só backup.json e as miniaturas (vídeos do YouTube).
  * Propaga Error("archiveTooLarge") se não couber num ZIP.
@@ -520,7 +525,7 @@ export async function buildFullBackup(summaries, plays, settings, { includeMedia
             mediaEntries.push({ name: meta.thumb, blob: summary.thumbnail, lastModified: summary.createdAt });
         }
     }
-    const backup = jsonBlob(envelope("full", { settings: portableSettings(settings), plays, replays }));
+    const backup = jsonBlob(envelope("full", { settings: portableSettings(settings), plays: resolvePlays(plays, settings), replays }));
     return createZip([{ name: BACKUP_ENTRY, blob: backup, lastModified: Date.now() }, ...mediaEntries]);
 }
 

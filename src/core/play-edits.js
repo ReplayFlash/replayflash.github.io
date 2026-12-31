@@ -3,17 +3,20 @@ import { STORE_PLAYS, STORE_REPLAYS } from "../config/constants.js";
 import { openTransaction } from "./db.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
 import { metricLabel, secondTitle, thirdTitle } from "./metric-labels.js";
+import { linkPlayIds } from "./play-names.js";
 import { clearReplayLink, listPlays, normalizePlay } from "./play-store.js";
 import { sameName } from "./settings.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {import("./settings.js").MetricDef} MetricDef */
+/** @typedef {import("./settings.js").Settings} Settings */
 /** @typedef {import("./settings.js").Sport} Sport */
+/** @typedef {{ id: string, name: string }} PlayerRef */
 
 /**
- * Mudança de um jogador feita no editor do time, aplicada só ao salvar. "reassign" troca o nome dos lances por outro
- * jogador do time; "delete" apaga os lances em que ele fez o lance e tira o nome dos papéis de 2ª e 3ª pessoa.
- * @typedef {{ name: string, action: "reassign", to: string } | { name: string, action: "delete" }} PlayerChange
+ * Mudança de um jogador feita no editor do time, aplicada só ao salvar. "reassign" troca os lances desse jogador por
+ * `to` (outro jogador do time); "delete" apaga os lances em que ele fez o lance e tira o nome dos papéis de 2ª e 3ª pessoa.
+ * @typedef {{ player: PlayerRef, action: "reassign", to: PlayerRef } | { player: PlayerRef, action: "delete" }} PlayerChange
  */
 
 /**
@@ -114,17 +117,31 @@ export function deleteMetricPlays(sport, metricId) {
 }
 
 /**
- * Papéis que o jogador do time ocupa no lance (sem diferenciar maiúsculas).
+ * Esta pessoa é o jogador: mesmo time e, pelo id gravado no papel (ou pelo nome, quando o papel não tem id), o mesmo
+ * jogador. Papel sem nome nunca é o jogador.
+ * @param {string} roleTeamId time do papel no lance
+ * @param {string} roleId id gravado no papel
+ * @param {string} roleName nome gravado no papel
+ * @param {string} teamId time do jogador
+ * @param {PlayerRef} player
+ * @returns {boolean}
+ */
+function isPerson(roleTeamId, roleId, roleName, teamId, player) {
+    return roleTeamId === teamId && roleName !== "" && (roleId === player.id || (roleId === "" && sameName(roleName, player.name)));
+}
+
+/**
+ * Papéis que o jogador do time ocupa no lance (quem fez, 2ª ou 3ª pessoa).
  * @param {Play} play
  * @param {string} teamId
- * @param {string} name
+ * @param {PlayerRef} player
  * @returns {{ player: boolean, second: boolean, third: boolean }}
  */
-function playerRoles(play, teamId, name) {
+function playerRoles(play, teamId, player) {
     return {
-        player: play.teamId === teamId && sameName(play.player, name),
-        second: play.teamId === teamId && play.second !== "" && sameName(play.second, name),
-        third: play.thirdTeamId === teamId && play.third !== "" && sameName(play.third, name)
+        player: isPerson(play.teamId, play.playerId, play.player, teamId, player),
+        second: isPerson(play.teamId, play.secondId, play.second, teamId, player),
+        third: isPerson(play.thirdTeamId, play.thirdId, play.third, teamId, player)
     };
 }
 
@@ -132,12 +149,12 @@ function playerRoles(play, teamId, name) {
  * Lances do esporte em que o jogador do time aparece em algum papel.
  * @param {Sport} sport
  * @param {string} teamId
- * @param {string} name
+ * @param {PlayerRef} player
  * @returns {(play: Play) => boolean}
  */
-function isPlayerPlay(sport, teamId, name) {
+function isPlayerPlay(sport, teamId, player) {
     return (play) => {
-        const roles = playerRoles(play, teamId, name);
+        const roles = playerRoles(play, teamId, player);
         return play.sport === sport && (roles.player || roles.second || roles.third);
     };
 }
@@ -146,47 +163,66 @@ function isPlayerPlay(sport, teamId, name) {
  * Quantos lances do esporte têm o jogador do time (quem fez, 2ª ou 3ª pessoa).
  * @param {Sport} sport
  * @param {string} teamId
- * @param {string} name
+ * @param {PlayerRef} player
  * @returns {Promise<number>}
  */
-export async function countPlayerPlays(sport, teamId, name) {
+export async function countPlayerPlays(sport, teamId, player) {
     const plays = await listPlays();
-    return plays.filter(isPlayerPlay(sport, teamId, name)).length;
+    return plays.filter(isPlayerPlay(sport, teamId, player)).length;
+}
+
+/**
+ * Mesma pessoa: pelo id quando os dois têm; senão pelo nome (sem diferenciar maiúsculas).
+ * @param {string} idA
+ * @param {string} nameA
+ * @param {string} idB
+ * @param {string} nameB
+ * @returns {boolean}
+ */
+function samePerson(idA, nameA, idB, nameB) {
+    if (idA !== "" && idB !== "") {
+        return idA === idB;
+    }
+    return sameName(nameA, nameB);
 }
 
 /**
  * Limpa os papéis repetidos depois de uma troca: a 2ª pessoa igual a quem fez fica vazia; a 3ª igual a quem fez ou à
  * 2ª pessoa fica vazia, mas só quando o time da 3ª pessoa é o do jogador (ou não há time): outro time com o mesmo nome
- * é outra pessoa. Sem diferenciar maiúsculas. O time da 3ª pessoa fica como está.
+ * é outra pessoa. O time da 3ª pessoa fica como está. Limpar o nome basta: normalizePlay zera o id junto.
  * @param {Play} play
  * @param {string} teamId time do jogador que sai
  * @returns {Play}
  */
 function withoutRepeatedPeople(play, teamId) {
-    const second = play.second !== "" && sameName(play.second, play.player) ? "" : play.second;
-    const repeats = sameName(play.third, play.player) || (second !== "" && sameName(play.third, second));
+    const second = play.second !== "" && samePerson(play.secondId, play.second, play.playerId, play.player) ? "" : play.second;
+    const repeatsPlayer = samePerson(play.thirdId, play.third, play.playerId, play.player);
+    const repeatsSecond = second !== "" && samePerson(play.thirdId, play.third, play.secondId, second);
     const sameTeam = play.thirdTeamId === "" || play.thirdTeamId === teamId;
-    const third = play.third !== "" && repeats && sameTeam ? "" : play.third;
+    const third = play.third !== "" && (repeatsPlayer || repeatsSecond) && sameTeam ? "" : play.third;
     return normalizePlay({ ...play, second, third });
 }
 
 /**
- * Troca o nome do jogador pelo `to` em todos os papéis em que ele aparece nos lances do time. Se a troca deixa a mesma
- * pessoa em dois papéis do lance (ex.: quem fez e a 2ª pessoa), o papel repetido é limpo (ver withoutRepeatedPeople).
+ * Troca o jogador pelo `to` em todos os papéis em que ele aparece nos lances do time (nome e id). Se a troca deixa a
+ * mesma pessoa em dois papéis do lance (ex.: quem fez e a 2ª pessoa), o papel repetido é limpo (ver withoutRepeatedPeople).
  * @param {Sport} sport
  * @param {string} teamId
- * @param {string} name jogador que sai
- * @param {string} to jogador que recebe os lances
+ * @param {PlayerRef} player jogador que sai
+ * @param {PlayerRef} to jogador que recebe os lances
  * @returns {Promise<number>} lances alterados
  */
-function reassignPlayerPlays(sport, teamId, name, to) {
-    return editPlays(isPlayerPlay(sport, teamId, name), (play) => {
-        const roles = playerRoles(play, teamId, name);
+function reassignPlayerPlays(sport, teamId, player, to) {
+    return editPlays(isPlayerPlay(sport, teamId, player), (play) => {
+        const roles = playerRoles(play, teamId, player);
         return withoutRepeatedPeople(normalizePlay({
             ...play,
-            player: roles.player ? to : play.player,
-            second: roles.second ? to : play.second,
-            third: roles.third ? to : play.third
+            player: roles.player ? to.name : play.player,
+            playerId: roles.player ? to.id : play.playerId,
+            second: roles.second ? to.name : play.second,
+            secondId: roles.second ? to.id : play.secondId,
+            third: roles.third ? to.name : play.third,
+            thirdId: roles.third ? to.id : play.thirdId
         }), teamId);
     });
 }
@@ -195,12 +231,12 @@ function reassignPlayerPlays(sport, teamId, name, to) {
  * Apaga os lances em que o jogador fez o lance; onde ele é só 2ª ou 3ª pessoa, limpa o nome desse papel.
  * @param {Sport} sport
  * @param {string} teamId
- * @param {string} name
+ * @param {PlayerRef} player
  * @returns {Promise<number>} lances alterados
  */
-function deletePlayerPlays(sport, teamId, name) {
-    return editPlays(isPlayerPlay(sport, teamId, name), (play) => {
-        const roles = playerRoles(play, teamId, name);
+function deletePlayerPlays(sport, teamId, player) {
+    return editPlays(isPlayerPlay(sport, teamId, player), (play) => {
+        const roles = playerRoles(play, teamId, player);
         if (roles.player) {
             return null;
         }
@@ -223,8 +259,31 @@ export async function applyPlayerChanges(sport, teamId, changes) {
     let total = 0;
     for (const change of changes) {
         total += change.action === "reassign"
-            ? await reassignPlayerPlays(sport, teamId, change.name, change.to)
-            : await deletePlayerPlays(sport, teamId, change.name);
+            ? await reassignPlayerPlays(sport, teamId, change.player, change.to)
+            : await deletePlayerPlays(sport, teamId, change.player);
     }
     return total;
+}
+
+/**
+ * O lance mudou algum id de pessoa ao ser ligado às configurações.
+ * @param {Play} play
+ * @param {Play} linked
+ * @returns {boolean}
+ */
+function idsChanged(play, linked) {
+    return play.playerId !== linked.playerId || play.secondId !== linked.secondId || play.thirdId !== linked.thirdId;
+}
+
+/**
+ * Liga os lances às configurações pelo id (ver linkPlayIds) e grava só os que mudaram. Roda ao salvar um time (com as
+ * configurações de antes), depois de importar um backup e na migração de abertura.
+ * @param {Settings} settings
+ * @returns {Promise<number>} lances alterados
+ */
+export function relinkPlayIds(settings) {
+    return editPlays(
+        (play) => idsChanged(play, linkPlayIds(play, settings)),
+        (play) => normalizePlay(linkPlayIds(play, settings))
+    );
 }

@@ -60,6 +60,7 @@
 
 .metric-name-row > :last-child {
     flex: 0 0 72px;
+    min-width: 0;
 }
 
 .summary-card-head-row,

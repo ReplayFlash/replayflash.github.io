@@ -22,6 +22,7 @@ import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
 import {
     deleteReplay, deleteReplays, filterByKind, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays
 } from "../core/replay-store.js";
+import { resolveReplay, resolveReplays } from "../core/play-names.js";
 import { youtubeWatchUrl } from "../core/youtube.js";
 import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration, formatTime } from "./format.js";
@@ -289,6 +290,8 @@ export function createReplaysView(ctx) {
     /** Hash da tela que pediu o replay (Estatísticas); ao fechar o player, volta para ela. */
     /** @type {string | null} */
     let requesterHash = null;
+    /** @type {ReplaySummary[]} */
+    let rawReplays = [];
     /** @type {ReplaySummary[]} */
     let allReplays = [];
     /** @type {ReplaySummary[]} */
@@ -769,8 +772,24 @@ export function createReplaysView(ctx) {
         if (generation !== refreshGeneration) {
             return;
         }
-        allReplays = replays;
+        rawReplays = replays;
+        allReplays = resolveReplays(rawReplays, ctx.getSettings());
         estimate = loadedEstimate;
+        render();
+    }
+
+    /**
+     * Configurações mudaram (nome de tipo de lance, time ou jogador): resolve de novo a lista crua, sem reler o banco
+     * nem recarregar mídia. Com o player aberto, atualiza só se o lance mudou.
+     * @returns {void}
+     */
+    function onSettingsChanged() {
+        allReplays = resolveReplays(rawReplays, ctx.getSettings());
+        const open = selected;
+        const fresh = open ? allReplays.find((replay) => replay.id === open.id) : undefined;
+        if (open && fresh && player.hasAttribute("open") && JSON.stringify(fresh.play) !== JSON.stringify(open.play)) {
+            refreshOpenPlayer(fresh);
+        }
         render();
     }
 
@@ -937,10 +956,12 @@ export function createReplaysView(ctx) {
      * @returns {void}
      */
     function onReplayUpdated(summary) {
+        summary = resolveReplay(summary, ctx.getSettings());
         if (!allReplays.some((replay) => replay.id === summary.id)) {
             return;
         }
         allReplays = allReplays.map((replay) => (replay.id === summary.id ? summary : replay));
+        rawReplays = rawReplays.map((replay) => (replay.id === summary.id ? summary : replay));
         currentReplays = currentReplays.map((replay) => (replay.id === summary.id ? summary : replay));
         if (selected?.id === summary.id) {
             selected = summary;
@@ -1052,6 +1073,7 @@ export function createReplaysView(ctx) {
      * @returns {void}
      */
     function refreshOpenPlayer(summary) {
+        summary = resolveReplay(summary, ctx.getSettings());
         selected = summary;
         if (!summary.hasLocalVideo) {
             clearMedia();
@@ -1364,6 +1386,7 @@ export function createReplaysView(ctx) {
     });
     ctx.events.addEventListener("replay-saved", () => void refresh());
     ctx.events.addEventListener("plays-changed", () => void refresh());
+    ctx.events.addEventListener("settings-changed", onSettingsChanged);
     ctx.events.addEventListener("replay-open-request", (event) => {
         const { id, returnHash } = /** @type {CustomEvent<{ id: string, returnHash?: string }>} */ (event).detail;
         void openRequested(id, returnHash);

@@ -3,6 +3,7 @@ import { SECOND_ROLES, SPORTS, STORE_PLAYS, STORE_REPLAYS, THIRD_ROLES } from ".
 import { translationsOf } from "../i18n/i18n.js";
 import { openTransaction } from "./db.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
+import { ID_PATTERN } from "./settings.js";
 
 /** @typedef {import("./settings.js").SecondRole} SecondRole */
 /** @typedef {import("./settings.js").ThirdRole} ThirdRole */
@@ -46,20 +47,20 @@ function personName(name) {
 }
 
 /**
- * Lance anotado: quem fez, o que fez, a 2ª pessoa e a 3ª pessoa (ex.: goleiro que sofreu o gol). Os nomes ficam
- * gravados no momento da anotação, então o histórico não muda se o tipo ou o time forem renomeados depois.
- * replayId é null quando o vídeo foi apagado (o lance continua no histórico).
- * thirdTeamId/thirdTeamName dizem de qual time é a 3ª pessoa (ex.: o goleiro adversário). outcome é o resultado do lance
- * de goleiro (ver PlayOutcome).
+ * Lance anotado: quem fez, o que fez, a 2ª pessoa e a 3ª pessoa (ex.: goleiro que sofreu o gol). Os ids (metricId, teamId,
+ * playerId, secondId, thirdId, thirdTeamId) apontam para a configuração e são a referência; nomes e rótulos gravados são
+ * reserva (fallback). Para exibir, os textos vêm das configurações pelo id (ver play-names.js). replayId é null quando o
+ * vídeo foi apagado (o lance continua no histórico). thirdTeamId/thirdTeamName dizem de qual time é a 3ª pessoa (ex.: o
+ * goleiro adversário). outcome é o resultado do lance de goleiro (ver PlayOutcome). Id "" = sem vínculo com a configuração.
  * @typedef {{
  *  id: string, replayId: string | null, createdAt: number, sport: Sport,
  *  metricId: string, metricLabel: string,
  *  teamId: string, teamName: string,
- *  player: string,
+ *  player: string, playerId: string,
  *  secondRole: SecondRole, secondLabel: string,
- *  second: string,
+ *  second: string, secondId: string,
  *  thirdRole: ThirdRole, thirdLabel: string,
- *  third: string,
+ *  third: string, thirdId: string,
  *  thirdTeamId: string, thirdTeamName: string,
  *  outcome: PlayOutcome,
  *  note: string
@@ -102,9 +103,18 @@ export function countsThird(play) {
 }
 
 /**
+ * Id de jogador, time ou tipo gravado no lance: o texto se tem a forma de id, senão "" (sem vínculo).
+ * @param {unknown} value
+ * @returns {string}
+ */
+function refId(value) {
+    return typeof value === "string" && ID_PATTERN.test(value) ? value : "";
+}
+
+/**
  * Apara os textos e completa campos ausentes (lances antigos, sem 2ª ou 3ª pessoa): papel inválido ou ausente
  * vira "none"; sem 2ª ou 3ª pessoa, os nomes desse papel ficam vazios. Papel "saved" sem resultado "saved" também
- * não guarda o goleiro.
+ * não guarda o goleiro. Nome vazio zera o id desse papel (ids ausentes ou inválidos viram "").
  * @param {Partial<Play>} play
  * @returns {Play}
  */
@@ -115,6 +125,9 @@ export function normalizePlay(play) {
     const hasThird = thirdRole !== "none";
     const outcome = outcomeOf(play, thirdRole);
     const hasThirdPerson = hasThird && (thirdRole !== "saved" || outcome === "saved");
+    const player = personName(play.player);
+    const second = hasSecond ? personName(play.second) : "";
+    const third = hasThirdPerson ? personName(play.third) : "";
     return {
         id: play.id ?? "",
         replayId: play.replayId ?? null,
@@ -124,13 +137,16 @@ export function normalizePlay(play) {
         metricLabel: (play.metricLabel ?? "").trim(),
         teamId: play.teamId ?? "",
         teamName: (play.teamName ?? "").trim(),
-        player: personName(play.player),
+        player,
+        playerId: player === "" ? "" : refId(play.playerId),
         secondRole,
         secondLabel: hasSecond ? (play.secondLabel ?? "").trim() : "",
-        second: hasSecond ? personName(play.second) : "",
+        second,
+        secondId: second === "" ? "" : refId(play.secondId),
         thirdRole,
         thirdLabel: hasThird ? (play.thirdLabel ?? "").trim() : "",
-        third: hasThirdPerson ? personName(play.third) : "",
+        third,
+        thirdId: third === "" ? "" : refId(play.thirdId),
         thirdTeamId: hasThirdPerson ? (play.thirdTeamId ?? "") : "",
         thirdTeamName: hasThirdPerson ? (play.thirdTeamName ?? "").trim() : "",
         outcome,

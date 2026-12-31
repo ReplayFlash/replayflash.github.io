@@ -13,6 +13,7 @@ import { metricLabel, personalName, playMetricTitle, playRolesText, secondQuesti
 import { metricsFor, opponentTeamId, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
 import { deletePlay, isEmptyPersonLabel, savePlay } from "../core/play-store.js";
 import { cleanName } from "../core/player-list.js";
+import { linkPlayIds, resolvePlay } from "../core/play-names.js";
 import { dayKey, withDay } from "../core/match-report.js";
 import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, SPORTS } from "../config/constants.js";
 import { setReplayPlay } from "../core/replay-store.js";
@@ -817,12 +818,15 @@ export function createTagEditor(ctx, onClose) {
             teamId: team?.id ?? "",
             teamName: team ? teamLabel(team) : "",
             player: personName(playerRole, names),
+            playerId: "",
             secondRole: def.second,
             secondLabel: hasSecond ? personalName(def.second, def.secondLabel, "tag.second.title") : "",
             second: hasSecond ? personName(secondRole, names) : "",
+            secondId: "",
             thirdRole: def.third,
             thirdLabel: hasThird ? personalName(def.third, def.thirdLabel, "tag.third.title") : "",
             third,
+            thirdId: "",
             thirdTeamId: thirdTeam.id,
             thirdTeamName: thirdTeam.name,
             outcome: asksOutcome(def) ? outcome : "",
@@ -1052,7 +1056,8 @@ export function createTagEditor(ctx, onClose) {
                 ctx.showToast(t("tag.bar.limit"));
                 return;
             }
-            const summary = await writeTarget(current, people.input, video);
+            const linked = people.input === null ? null : linkPlayIds(people.input, people.settings);
+            const summary = await writeTarget(current, linked, video);
             if (summary !== null && current.replayId === null) {
                 target = { replayId: summary.id, play: summary.play, createdAt: summary.createdAt };
                 clearVideoInput();
@@ -1194,8 +1199,9 @@ export function createTagEditor(ctx, onClose) {
      * @returns {void}
      */
     function show(next, preset, headerText) {
-        target = next;
-        fillFields(next, preset);
+        const resolved = next.play === null ? next : { ...next, play: resolvePlay(next.play, ctx.getSettings()) };
+        target = resolved;
+        fillFields(resolved, preset);
         refreshFields();
         dialog.setAttribute("header-text", headerText);
         dialog.setAttribute("open", "");

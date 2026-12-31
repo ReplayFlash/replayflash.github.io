@@ -2,6 +2,7 @@
 import { SPORTS } from "../config/constants.js";
 import { t } from "../i18n/i18n.js";
 import { createPublicJsonFile, deleteFile, DriveError, isDriveFileId, readPublicJsonFile, renameFile, updateJsonFile } from "./drive.js";
+import { resolvePlays } from "./play-names.js";
 import { normalizePlay } from "./play-store.js";
 import { newId, normalizeSettings } from "./settings.js";
 import { shrinkPhotoForPublish } from "./team-photo.js";
@@ -47,8 +48,8 @@ import { parseYoutubeId } from "./youtube.js";
  * Campos de texto do lance; vindos do JSON, o que não for texto vira "" antes de normalizePlay.
  */
 const PLAY_TEXT_FIELDS = [
-    "metricId", "metricLabel", "teamId", "teamName", "player", "secondLabel", "second", "thirdLabel", "third",
-    "thirdTeamId", "thirdTeamName", "note"
+    "metricId", "metricLabel", "teamId", "teamName", "player", "playerId", "secondLabel", "second", "secondId", "thirdLabel",
+    "third", "thirdId", "thirdTeamId", "thirdTeamName", "note"
 ];
 
 const PUBLICATION_FORMAT = 1;
@@ -211,7 +212,8 @@ export function filterPlays(plays, filter) {
 }
 
 /**
- * Publicação do link: lances do filtro (por data) e vídeos com YouTube ligados a eles.
+ * Publicação do link: lances do filtro (por data), com os nomes atuais das configurações e os ids, e vídeos com YouTube
+ * ligados a eles.
  * @param {{ title: string, plays: Play[], replays: ReplaySummary[], settings: Settings, filter?: LinkFilter, now?: number }} input
  * @returns {Publication}
  */
@@ -224,7 +226,7 @@ export function buildPublication({ title, plays, replays, settings, filter = ALL
         publishedAt: now,
         metrics: settings.metrics,
         teams: publishedTeamsOf(settings, included),
-        plays: included.map((play) => normalizePlay(play)).sort((a, b) => a.createdAt - b.createdAt),
+        plays: resolvePlays(included, settings).map((play) => normalizePlay(play)).sort((a, b) => a.createdAt - b.createdAt),
         videos: publishedVideosOf(videosFor(replays, included, filter))
     };
 }

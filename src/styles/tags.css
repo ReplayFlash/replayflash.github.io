@@ -233,6 +233,9 @@
     min-height: 44px;
 }
 
+.player-row > ui5-checkbox { min-width: 0; }
+.player-row-actions { display: flex; flex-shrink: 0; gap: 2px; }
+
 /* Paisagem baixa: a barra ocupa a faixa entre o trilho de abas e a coluna de controles, na altura do palco. */
 
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {

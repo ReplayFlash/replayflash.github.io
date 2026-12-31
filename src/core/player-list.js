@@ -61,15 +61,96 @@ export function parsePlayerNames(text) {
 }
 
 /**
+ * Gera um id novo: prefixo, hífen e 8 caracteres hexadecimais (ex.: "t-1a2b3c4d").
+ * @param {string} prefix
+ * @returns {string}
+ */
+export function newId(prefix) {
+    return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+}
+
+/**
+ * Hash cyrb53 (56 bits). FÓRMULA CONGELADA: ela gera os ids dos jogadores gravados; NUNCA mudar, senão os lances
+ * perdem o vínculo com os jogadores.
+ * @param {string} text
+ * @returns {number}
+ */
+function cyrb53(text) {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i += 1) {
+        const ch = text.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+    h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+    h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+
+/**
+ * Chave do jogador: time, separador \u0000 e nome limpo e normalizado. Não mudar: é a base da fórmula dos ids.
+ * @param {string} teamId
+ * @param {string} name
+ * @returns {string}
+ */
+function playerKey(teamId, name) {
+    return `${teamId}\u0000${cleanName(name).normalize("NFC").toLowerCase()}`;
+}
+
+/**
+ * Id do jogador a partir da chave já pronta (sem passar pelo cleanName). Não mudar: gera os ids gravados.
+ * @param {string} key
+ * @returns {string}
+ */
+function playerIdFromKey(key) {
+    return `p-${cyrb53(key).toString(36)}`;
+}
+
+/**
+ * Id estável do jogador a partir do time e do nome (limpo, sem diferenciar maiúsculas). É o id que um jogador
+ * recebe ao ser cadastrado ou ao receber id pela primeira vez. NUNCA mudar a fórmula: ela precisa dar sempre o mesmo id.
+ * @param {string} teamId
+ * @param {string} name
+ * @returns {string}
+ */
+export function stablePlayerId(teamId, name) {
+    return playerIdFromKey(playerKey(teamId, name));
+}
+
+/**
+ * Id do jogador, determinístico: o estável pelo time e nome; se ele já está em `taken` (ids do time), tenta a
+ * mesma chave com o sufixo "\u0001" e n = 2, 3, … até achar um id livre. Mesma entrada, mesmo id, em qualquer leitura.
+ * @param {string} teamId
+ * @param {string} name
+ * @param {ReadonlySet<string>} taken ids já usados no time
+ * @returns {string}
+ */
+export function playerIdFor(teamId, name, taken) {
+    const key = playerKey(teamId, name);
+    let id = playerIdFromKey(key);
+    for (let n = 2; taken.has(id); n += 1) {
+        id = playerIdFromKey(`${key}\u0001${n}`);
+    }
+    return id;
+}
+
+/**
  * Adiciona como ativos, no fim, os nomes que ainda não existem (sem diferenciar maiúsculas), até MAX_PLAYERS.
- * Os jogadores atuais mantêm o estado. skipped conta repetidos e nomes que não couberam.
+ * Os jogadores atuais mantêm o estado e o id. Os novos ganham id com playerIdFor. skipped conta repetidos e nomes que
+ * não couberam.
  * @param {Player[]} current
  * @param {string[]} names
+ * @param {string} teamId time dos jogadores
  * @returns {{ players: Player[], added: number, skipped: number }}
  */
-export function mergePlayers(current, names) {
+export function mergePlayers(current, names, teamId) {
     /** @type {Set<string>} */
     const known = new Set(current.map((player) => player.name.toLowerCase()));
+    /** @type {Set<string>} */
+    const taken = new Set(current.map((player) => player.id));
     /** @type {Player[]} */
     const players = [...current];
     let added = 0;
@@ -84,7 +165,9 @@ export function mergePlayers(current, names) {
             continue;
         }
         known.add(name.toLowerCase());
-        players.push({ name, active: true });
+        const id = playerIdFor(teamId, name, taken);
+        taken.add(id);
+        players.push({ id, name, active: true });
         added += 1;
     }
     return { players, added, skipped };

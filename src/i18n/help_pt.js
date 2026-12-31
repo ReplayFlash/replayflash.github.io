@@ -104,7 +104,7 @@ export const HELP_MESSAGES = Object.freeze({
         "2. Toque em Novo lance, ou no ícone de lápis de um tipo que já existe.",
         "3. Preencha os campos e toque em Salvar.",
         "",
-        "- Nome: como o lance aparece nos botões. Mudar o nome não muda os lances antigos.",
+        "- Nome: como o lance aparece nos botões. Mudar o nome também muda os lances já anotados.",
         "- Figurinha: um emoji que aparece antes do nome (ex.: ⚽ para gol). Deixe em branco para não usar.",
         "- Perguntar quem fez: ligado, o app pergunta o jogador logo depois do lance.",
         "- Segunda pessoa: outra pessoa do lance, como quem deu a assistência. Escolha Nenhuma, Assistência, Passe, Levantamento, Quem sofreu a falta ou Outra… (e digite o nome).",

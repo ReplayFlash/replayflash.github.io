@@ -104,7 +104,7 @@ export const HELP_MESSAGES = Object.freeze({
         "2. Tap New play, or the pencil icon of a type that already exists.",
         "3. Fill in the fields and tap Save.",
         "",
-        "- Name: how the play shows on the buttons. Changing the name does not change old plays.",
+        "- Name: how the play shows on the buttons. Changing the name also updates plays already tagged.",
         "- Emoji: an emoji shown before the name (e.g. ⚽ for goal). Leave it empty to use none.",
         "- Ask who made it: when on, the app asks for the player right after the play.",
         "- Second person: another person in the play, such as who gave the assist. Choose None, Assist, Pass, Set, Player who was fouled or Other… (and type the name).",

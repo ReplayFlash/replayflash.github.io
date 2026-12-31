@@ -1,6 +1,6 @@
 // @ts-check
 import { DB_NAME, DB_VERSION, STORE_PLAYS, STORE_REPLAYS, STORE_REPLAY_BLOBS } from "../config/constants.js";
-import { migrateLegacyTags } from "./play-migration.js";
+import { migrateLegacyTags, migratePlayIds } from "./play-migration.js";
 
 /** @type {Promise<IDBDatabase> | null} */
 let dbPromise = null;
@@ -64,12 +64,14 @@ function openRaw() {
 }
 
 /**
- * Migração que não impede o app de abrir: se falhar, tenta de novo na próxima abertura.
+ * Migrações que não impedem o app de abrir: as anotações antigas viram lances e, depois, os lances ganham os ids das
+ * configurações. Se alguma falhar, tenta de novo na próxima abertura.
  * @param {IDBDatabase} db
  * @returns {Promise<IDBDatabase>}
  */
 async function runLegacyMigration(db) {
     await migrateLegacyTags(db).catch(() => undefined);
+    await migratePlayIds(db).catch(() => undefined);
     return db;
 }
 

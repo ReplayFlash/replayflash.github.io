@@ -9,10 +9,12 @@ import "@ui5/webcomponents-icons/dist/add.js";
 import "@ui5/webcomponents-icons/dist/decline.js";
 import "@ui5/webcomponents-icons/dist/delete.js";
 import "@ui5/webcomponents-icons/dist/download.js";
+import "@ui5/webcomponents-icons/dist/edit.js";
 import "@ui5/webcomponents-icons/dist/upload.js";
 import { MAX_PLAYERS, MAX_TEAMS, PLAYER_NAME_MAX, TEAM_NAME_MAX } from "../config/constants.js";
-import { applyPlayerChanges, countPlayerPlays } from "../core/play-edits.js";
-import { cleanName, formatPlayerList, mergePlayers, parsePlayerNames } from "../core/player-list.js";
+import { applyPlayerChanges, countPlayerPlays, relinkPlayIds } from "../core/play-edits.js";
+import { isEmptyPersonLabel } from "../core/play-store.js";
+import { cleanName, formatPlayerList, mergePlayers, parsePlayerNames, playerIdFor } from "../core/player-list.js";
 import { sameName } from "../core/settings.js";
 import { canShareFile, downloadBlob, shareFile } from "../core/share.js";
 import { t } from "../i18n/i18n.js";
@@ -21,9 +23,11 @@ import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { createSearchField } from "./search-list.js";
 import { createTeamPhotoField } from "./team-photo-field.js";
 import { createPlayReassignDialog } from "./play-reassign-dialog.js";
+import { createPlayerRenameDialog } from "./player-rename-dialog.js";
 import { closeDialog, fieldBlock, openDialog } from "./settings-controls.js";
 
 /** @typedef {import("../core/play-edits.js").PlayerChange} PlayerChange */
+/** @typedef {import("../core/play-edits.js").PlayerRef} PlayerRef */
 /** @typedef {import("../core/settings.js").Player} Player */
 /** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
@@ -36,13 +40,28 @@ const PLAYERS_FILE_NAME = "jogadores.txt";
 const PLAYERS_FILE_TYPE = "text/plain;charset=utf-8";
 
 /**
- * Mudança de lances de um jogador tirado do time, no formato que o core aplica.
- * @param {string} name
- * @param {ReassignChoice} choice
- * @returns {PlayerChange}
+ * Jogador como o time o conhece: id e nome.
+ * @param {Player} player
+ * @returns {PlayerRef}
  */
-function playerChangeOf(name, choice) {
-    return choice.action === "reassign" ? { name, action: "reassign", to: choice.to } : { name, action: "delete" };
+function refOf(player) {
+    return { id: player.id, name: player.name };
+}
+
+/**
+ * Mudança de lances de um jogador tirado do time, no formato que o core aplica. O destino ("to") é um jogador do
+ * rascunho (escolhido pelo id); null quando o destino não existe.
+ * @param {PlayerRef} player jogador salvo que sai
+ * @param {ReassignChoice} choice
+ * @param {Player[]} others jogadores que continuam no rascunho
+ * @returns {PlayerChange | null}
+ */
+function playerChangeOf(player, choice, others) {
+    if (choice.action === "delete") {
+        return { player, action: "delete" };
+    }
+    const target = others.find((other) => other.id === choice.to);
+    return target === undefined ? null : { player, action: "reassign", to: refOf(target) };
 }
 
 /**
@@ -113,8 +132,8 @@ function createImportPanel(ctx, onImport) {
 }
 
 /**
- * Editor do time: nome, jogadores (adicionar, jogando hoje, remover), importar/exportar e excluir.
- * Trabalha num rascunho: Salvar grava tudo de uma vez; Fechar descarta.
+ * Editor do time: nome, jogadores (adicionar, renomear, jogando hoje, remover), importar/exportar e excluir.
+ * Trabalha num rascunho: Salvar grava tudo de uma vez; Fechar descarta. Jogador é identificado pelo id.
  * @param {AppContext} ctx
  * @param {ConfirmDialog} confirm
  * @returns {{ element: HTMLElement, open: (team: Team) => void }}
@@ -153,64 +172,115 @@ export function createTeamEditorDialog(ctx, confirm) {
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [closeButton, saveButton]);
     const dialog = h("ui5-dialog", { class: "match-dialog team-dialog", "header-text": t("team.editorTitle") }, [body, footer]);
     const playDialog = createPlayReassignDialog();
+    const renameDialog = createPlayerRenameDialog();
 
     /**
-     * @param {string} name
-     * @returns {boolean}
+     * Jogador como está salvo: o nome gravado para esse id; sem ele no time salvo, o nome do rascunho.
+     * É com essa referência que os lances são achados no histórico.
+     * @param {Player} player
+     * @returns {PlayerRef}
      */
-    function hasPlayer(name) {
-        return draft.players.some((player) => sameName(player.name, name));
+    function savedRef(player) {
+        const saved = ctx.getSettings().teams.find((team) => team.id === draft.team.id)?.players.find((item) => item.id === player.id);
+        return { id: player.id, name: saved?.name ?? player.name };
     }
 
     /**
-     * @param {string} name
+     * Ids já usados no time: os do rascunho e os dos jogadores que saem com lances no histórico (para um id novo não
+     * herdar os lances de quem saiu).
+     * @returns {Set<string>}
+     */
+    function takenIds() {
+        return new Set([...draft.players.map((player) => player.id), ...draft.playChanges.map((change) => change.player.id)]);
+    }
+
+    /**
+     * Motivo para recusar o nome, ou "" quando serve: vazio, reservado (rótulo de opção vazia) ou repetido no time
+     * (sem diferenciar maiúsculas). O próprio jogador (exceptId) não conta como repetido: mudar só as maiúsculas vale.
+     * @param {string} name nome já limpo
+     * @param {string} exceptId id do jogador que está sendo renomeado ("" ao cadastrar)
+     * @returns {string}
+     */
+    function nameProblem(name, exceptId) {
+        if (name === "") {
+            return t("team.playerNameEmpty");
+        }
+        if (isEmptyPersonLabel(name)) {
+            return t("team.playerNameReserved");
+        }
+        const repeated = draft.players.some((player) => player.id !== exceptId && sameName(player.name, name));
+        return repeated ? t("team.playerExists") : "";
+    }
+
+    /**
+     * @param {string} id
      * @param {boolean} active
      * @returns {void}
      */
-    function setActive(name, active) {
-        draft.players = draft.players.map((player) => (player.name === name ? { ...player, active } : player));
+    function setActive(id, active) {
+        draft.players = draft.players.map((player) => (player.id === id ? { ...player, active } : player));
     }
 
     /**
      * Tira o jogador do rascunho.
-     * @param {string} name
+     * @param {string} id
      * @returns {void}
      */
-    function dropPlayer(name) {
-        draft.players = draft.players.filter((player) => player.name !== name);
+    function dropPlayer(id) {
+        draft.players = draft.players.filter((player) => player.id !== id);
         renderPlayers();
     }
 
     /**
      * Tira o jogador do rascunho. Time já salvo com lances dele: pergunta se os lances vão para outro jogador do time ou
      * são apagados. A mudança só vai para o histórico no Salvar; Fechar descarta.
-     * @param {string} name
+     * @param {Player} player
      * @returns {Promise<void>}
      */
-    async function removePlayer(name) {
+    async function removePlayer(player) {
         const { team } = draft;
-        if (draft.playChanges.some((change) => change.action === "reassign" && sameName(change.to, name))) {
+        if (draft.playChanges.some((change) => change.action === "reassign" && change.to.id === player.id)) {
             ctx.showToast(t("team.saveFirst"));
             return;
         }
-        const count = isSaved(team.id) ? await countPlayerPlays(team.sport, team.id, name) : 0;
+        const ref = savedRef(player);
+        await relinkPlayIds(ctx.getSettings());
+        const count = isSaved(team.id) ? await countPlayerPlays(team.sport, team.id, ref) : 0;
         if (count === 0) {
-            dropPlayer(name);
+            dropPlayer(player.id);
             return;
         }
-        const others = draft.players.filter((player) => !sameName(player.name, name));
+        const others = draft.players.filter((item) => item.id !== player.id);
         const choice = await playDialog.ask({
             title: t("reassign.playerTitle"),
-            message: count === 1 ? t("reassign.textOne", name) : t("reassign.textMany", count, name),
-            options: others.map((player) => ({ value: player.name, label: player.name })),
+            message: count === 1 ? t("reassign.textOne", player.name) : t("reassign.textMany", count, player.name),
+            options: others.map((item) => ({ value: item.id, label: item.name })),
             reassignLabel: t("reassign.moveAndDelete"),
             deleteLabel: t("reassign.deleteAll")
         });
         if (choice === null) {
             return;
         }
-        draft.playChanges = [...draft.playChanges, playerChangeOf(name, choice)];
-        dropPlayer(name);
+        const change = playerChangeOf(ref, choice, others);
+        if (change === null) {
+            return;
+        }
+        draft.playChanges = [...draft.playChanges, change];
+        dropPlayer(player.id);
+    }
+
+    /**
+     * Renomeia o jogador no rascunho (pelo id). Os lances só mudam no Salvar, e mostram o nome novo por id.
+     * @param {Player} player
+     * @returns {Promise<void>}
+     */
+    async function renamePlayer(player) {
+        const name = await renameDialog.ask(player.name, (candidate) => nameProblem(candidate, player.id));
+        if (name === null || name === player.name) {
+            return;
+        }
+        draft.players = draft.players.map((item) => (item.id === player.id ? { ...item, name } : item));
+        renderPlayers();
     }
 
     /**
@@ -219,11 +289,14 @@ export function createTeamEditorDialog(ctx, confirm) {
      */
     function createPlayerRow(player) {
         const checkbox = h("ui5-checkbox", { text: player.name, checked: player.active, title: t("settings.players.active") });
-        checkbox.addEventListener("change", () => setActive(player.name, asUiInput(checkbox).checked));
+        checkbox.addEventListener("change", () => setActive(player.id, asUiInput(checkbox).checked));
+        const renameLabel = t("team.player.rename", player.name);
+        const rename = h("ui5-button", { design: "Transparent", icon: "edit", title: renameLabel, "accessible-name": renameLabel });
+        rename.addEventListener("click", () => void renamePlayer(player));
         const removeLabel = t("settings.players.remove", player.name);
         const remove = h("ui5-button", { design: "Transparent", icon: "decline", title: removeLabel, "accessible-name": removeLabel });
-        remove.addEventListener("click", () => void removePlayer(player.name));
-        return h("div", { class: "player-row" }, [checkbox, remove]);
+        remove.addEventListener("click", () => void removePlayer(player));
+        return h("div", { class: "player-row" }, [checkbox, h("div", { class: "player-row-actions" }, [rename, remove])]);
     }
 
     /**
@@ -246,7 +319,8 @@ export function createTeamEditorDialog(ctx, confirm) {
     }
 
     /**
-     * Cadastra o nome digitado como jogando hoje. Vazio é ignorado; repetido ou acima do limite avisa.
+     * Cadastra o nome digitado como jogando hoje, com id próprio. Vazio é ignorado; reservado, repetido ou acima do
+     * limite avisa.
      * @returns {void}
      */
     function addPlayer() {
@@ -254,32 +328,37 @@ export function createTeamEditorDialog(ctx, confirm) {
         if (name === "") {
             return;
         }
-        if (hasPlayer(name)) {
-            ctx.showToast(t("team.playerExists"));
+        const problem = nameProblem(name, "");
+        if (problem !== "") {
+            ctx.showToast(problem);
             return;
         }
         if (draft.players.length >= MAX_PLAYERS) {
             ctx.showToast(t("team.playersLimit", MAX_PLAYERS));
             return;
         }
-        draft.players = [...draft.players, { name, active: true }];
+        const id = playerIdFor(draft.team.id, name, takenIds());
+        draft.players = [...draft.players, { id, name, active: true }];
         asUiInput(playerInput).value = "";
         renderPlayers();
     }
 
     /**
-     * Mescla os nomes colados ou lidos do .txt ao rascunho e avisa o resultado.
+     * Mescla os nomes colados ou lidos do .txt ao rascunho (nomes reservados ficam de fora) e avisa o resultado.
      * @param {string} text
      * @returns {void}
      */
     function importText(text) {
-        const result = mergePlayers(draft.players, parsePlayerNames(text));
+        const names = parsePlayerNames(text);
+        const allowed = names.filter((name) => !isEmptyPersonLabel(name));
+        const reserved = names.length - allowed.length;
+        const result = mergePlayers(draft.players, allowed, draft.team.id);
         draft.players = result.players;
         renderPlayers();
         importPanel.reset();
         ctx.showToast(result.added === 0
             ? t("settings.players.importNone")
-            : t("settings.players.imported", result.added, result.skipped));
+            : t("settings.players.imported", result.added, result.skipped + reserved));
     }
 
     /**
@@ -346,8 +425,23 @@ export function createTeamEditorDialog(ctx, confirm) {
     }
 
     /**
-     * Antes de gravar, aplica no histórico as mudanças de lances pedidas ao tirar jogadores. Time já salvo é atualizado;
-     * time novo entra na lista só agora. Falha ao aplicar os lances avisa e não grava o time.
+     * Mudanças de lances com o nome final do destino (o jogador pode ter sido renomeado depois da escolha).
+     * @returns {PlayerChange[]}
+     */
+    function finalChanges() {
+        return draft.playChanges.map((change) => {
+            if (change.action === "delete") {
+                return change;
+            }
+            const target = draft.players.find((player) => player.id === change.to.id);
+            return target === undefined ? change : { ...change, to: refOf(target) };
+        });
+    }
+
+    /**
+     * Antes de gravar, liga os lances aos ids com as configurações de antes (relinkPlayIds) e aplica no histórico as
+     * mudanças de lances pedidas ao tirar jogadores. Time já salvo é atualizado; time novo entra na lista só agora.
+     * Falha ao aplicar os lances avisa e não grava o time.
      * @returns {Promise<void>}
      */
     async function persistTeam() {
@@ -358,7 +452,8 @@ export function createTeamEditorDialog(ctx, confirm) {
         }
         let plays = 0;
         try {
-            plays = await applyPlayerChanges(draft.team.sport, draft.team.id, draft.playChanges);
+            await relinkPlayIds(ctx.getSettings());
+            plays = await applyPlayerChanges(draft.team.sport, draft.team.id, finalChanges());
         } catch {
             ctx.showToast(t("team.saveError"));
             return;
@@ -403,5 +498,5 @@ export function createTeamEditorDialog(ctx, confirm) {
     deleteButton.addEventListener("click", askDelete);
     closeButton.addEventListener("click", () => closeDialog(dialog));
     saveButton.addEventListener("click", () => void save());
-    return { element: h("div", {}, [dialog, playDialog.element]), open };
+    return { element: h("div", {}, [dialog, playDialog.element, renameDialog.element]), open };
 }

@@ -6,6 +6,7 @@ import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/upload.js";
 import { applyBackup, backupFileName, buildFullBackup, buildPlaysBackup, buildSettingsBackup, describeBackup, readBackup } from "../core/backup.js";
+import { relinkPlayIds } from "../core/play-edits.js";
 import { listPlays } from "../core/play-store.js";
 import { listReplays } from "../core/replay-store.js";
 import { canShareFile, downloadBlob, shareFile } from "../core/share.js";
@@ -113,11 +114,12 @@ function exportSettings(ctx) {
 }
 
 /**
- * Arquivo de lances (sem vídeos).
+ * Arquivo de lances (sem vídeos), com os nomes atuais das configurações.
+ * @param {AppContext} ctx
  * @returns {Promise<ExportFile>}
  */
-async function playsFile() {
-    return { blob: buildPlaysBackup(await listPlays()), fileName: backupFileName("plays") };
+async function playsFile(ctx) {
+    return { blob: buildPlaysBackup(await listPlays(), ctx.getSettings()), fileName: backupFileName("plays") };
 }
 
 /**
@@ -207,6 +209,7 @@ export function createImportDialog(ctx, onImported = () => undefined, options = 
             if (replace && contents.settings !== null) {
                 ctx.updateSettings(contents.settings);
             }
+            await relinkPlayIds(ctx.getSettings()).catch(() => undefined);
             if (result.plays + result.replays > 0) {
                 emit(ctx.events, "plays-changed", null);
             }
@@ -278,7 +281,7 @@ export function createBackupSection(ctx, confirm) {
     const importDialog = createImportDialog(ctx);
     const fileInput = /** @type {HTMLInputElement} */ (h("input", { type: "file", accept: IMPORT_ACCEPT, hidden: true }));
     fileInput.addEventListener("change", () => void loadBackupFile(ctx, fileInput, importDialog.open));
-    const playsAction = createExportAction(ctx, t("backup.exportJson"), () => void playsAction.prepare(playsFile));
+    const playsAction = createExportAction(ctx, t("backup.exportJson"), () => void playsAction.prepare(() => playsFile(ctx)));
     const fullAction = createExportAction(ctx, t("backup.exportZip"), () => {
         void askFullBackup(ctx, confirm, (summaries) => fullAction.prepare(() => fullFile(ctx, summaries)));
     });

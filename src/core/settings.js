@@ -5,9 +5,11 @@ import {
     TEAM_NAME_MAX, THIRD_ROLES, ZOOM_MODES
 } from "../config/constants.js";
 import { bitrateForSize } from "./bitrate.js";
-import { cleanName } from "./player-list.js";
+import { cleanName, newId, playerIdFor } from "./player-list.js";
 import { metricLabel } from "./metric-labels.js";
 import { normalizeTeamPhoto } from "./team-photo.js";
+
+export { newId };
 
 /**
  * @typedef {"480p" | "720p" | "1080p" | "2160p"} Resolution
@@ -40,7 +42,8 @@ import { normalizeTeamPhoto } from "./team-photo.js";
  */
 
 /**
- * @typedef {{ name: string, active: boolean }} Player
+ * Jogador do time: id fixo (os lances apontam para ele, então renomear não quebra o vínculo); active = jogando hoje.
+ * @typedef {{ id: string, name: string, active: boolean }} Player
  */
 
 /**
@@ -84,7 +87,8 @@ const THEMES = /** @type {const} */ (["sap_horizon_dark", "sap_horizon"]);
 const PREVIEW_FITS = /** @type {const} */ (["cover", "contain"]);
 const ZOOM_MODE_KEYS = /** @type {readonly ZoomPreference[]} */ (ZOOM_MODES);
 const FLOATING_STYLE_KEYS = /** @type {readonly ("window" | "bubble")[]} */ (FLOATING_STYLES);
-const ID_PATTERN = /^[a-z0-9-]{1,40}$/;
+/** Formato aceito para ids gravados de time e de jogador: 1 a 40 caracteres minúsculos, dígitos ou hífen. */
+export const ID_PATTERN = /^[a-z0-9-]{1,40}$/;
 
 /**
  * @param {unknown} value
@@ -142,15 +146,6 @@ function cleanText(value, max) {
 }
 
 /**
- * Gera um id novo: prefixo, hífen e 8 caracteres hexadecimais (ex.: "t-1a2b3c4d").
- * @param {string} prefix
- * @returns {string}
- */
-export function newId(prefix) {
-    return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
-}
-
-/**
  * @param {unknown} value
  * @returns {string[]}
  */
@@ -193,8 +188,13 @@ function firstGrapheme(text) {
 }
 
 /**
+ * @typedef {{ name: string, active: boolean, storedId: string }} PlayerDraft
+ */
+
+/**
+ * Jogador gravado sem id ainda: nome válido e o id guardado ("" quando não há um id válido).
  * @param {unknown} value
- * @returns {Player | null}
+ * @returns {PlayerDraft | null}
  */
 function normalizePlayer(value) {
     if (typeof value !== "object" || value === null) {
@@ -208,21 +208,22 @@ function normalizePlayer(value) {
     if (name.length === 0) {
         return null;
     }
-    return { name, active: asBoolean(source.active, true) };
+    const storedId = typeof source.id === "string" && ID_PATTERN.test(source.id) ? source.id : "";
+    return { name, active: asBoolean(source.active, true), storedId };
 }
 
 /**
  * Jogadores válidos, sem nomes repetidos (sem diferenciar maiúsculas) e com no máximo MAX_PLAYERS; vale o primeiro.
  * @param {unknown} value
- * @returns {Player[]}
+ * @returns {PlayerDraft[]}
  */
-function normalizePlayers(value) {
+function validPlayerDrafts(value) {
     if (!Array.isArray(value)) {
         return [];
     }
     /** @type {Set<string>} */
     const seen = new Set();
-    /** @type {Player[]} */
+    /** @type {PlayerDraft[]} */
     const players = [];
     for (const item of value) {
         const player = normalizePlayer(item);
@@ -236,6 +237,39 @@ function normalizePlayers(value) {
         }
     }
     return players;
+}
+
+/**
+ * Dá id a cada jogador: o id gravado fica se for único no time; quem não tem (ou repetiu) recebe o id estável pelo nome.
+ * @param {PlayerDraft[]} players
+ * @param {string} teamId
+ * @returns {Player[]}
+ */
+function withPlayerIds(players, teamId) {
+    /** @type {Set<string>} */
+    const taken = new Set();
+    const storedIds = players.map((player) => {
+        if (player.storedId === "" || taken.has(player.storedId)) {
+            return "";
+        }
+        taken.add(player.storedId);
+        return player.storedId;
+    });
+    return players.map((player, index) => {
+        const id = storedIds[index] || playerIdFor(teamId, player.name, taken);
+        taken.add(id);
+        return { id, name: player.name, active: player.active };
+    });
+}
+
+/**
+ * Jogadores do time com id: válidos e sem nomes repetidos (ver validPlayerDrafts), cada um com id único no time.
+ * @param {unknown} value
+ * @param {string} teamId
+ * @returns {Player[]}
+ */
+function normalizePlayers(value, teamId) {
+    return withPlayerIds(validPlayerDrafts(value), teamId);
 }
 
 /**
@@ -253,7 +287,7 @@ function normalizeTeam(value) {
         name: cleanText(source.name, TEAM_NAME_MAX),
         sport: pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport),
         active: asBoolean(source.active, true),
-        players: normalizePlayers(source.players),
+        players: normalizePlayers(source.players, id),
         photo: normalizeTeamPhoto(source.photo)
     };
 }
@@ -295,7 +329,7 @@ function resolveTeams(source, sport) {
     if (Array.isArray(source.teams)) {
         return normalizeTeams(source.teams);
     }
-    const players = normalizePlayers(source.players);
+    const players = normalizePlayers(source.players, "t-default");
     return players.length > 0 ? [{ id: "t-default", name: "", sport, active: true, players, photo: "" }] : [];
 }
 
@@ -592,7 +626,8 @@ export function withMetric(settings, sport, name) {
  */
 function addActivePlayer(team, name) {
     if (!team.players.some((player) => sameName(player.name, name))) {
-        return { ...team, players: [...team.players, { name, active: true }] };
+        const id = playerIdFor(team.id, name, new Set(team.players.map((player) => player.id)));
+        return { ...team, players: [...team.players, { id, name, active: true }] };
     }
     return { ...team, players: team.players.map((player) => (sameName(player.name, name) ? { ...player, active: true } : player)) };
 }

@@ -22,6 +22,7 @@ import {
 } from "../core/match-report.js";
 import { emojiOfCard, sportLabel, withEmoji } from "../core/metric-labels.js";
 import { deletePlay, listPlays } from "../core/play-store.js";
+import { resolvePlays, resolveReplays } from "../core/play-names.js";
 import { listReplays } from "../core/replay-store.js";
 import { downloadBlob } from "../core/share.js";
 import { metricsFor } from "../core/settings.js";
@@ -1258,13 +1259,15 @@ export function createSummaryView(ctx, shared = null) {
     }
 
     /**
-     * Lances e replays: do aparelho, ou do link público (que guarda também as configurações carregadas).
+     * Lances e replays: do aparelho (com os textos atuais da configuração), ou do link público (que guarda também as
+     * configurações carregadas).
      * @returns {Promise<{ plays: Play[], replays: ReplaySummary[] }>}
      */
     async function loadData() {
         if (shared === null) {
             const [nextPlays, nextReplays] = await Promise.all([listPlays(), listReplays()]);
-            return { plays: nextPlays, replays: nextReplays };
+            const settings = ctx.getSettings();
+            return { plays: resolvePlays(nextPlays, settings), replays: resolveReplays(nextReplays, settings) };
         }
         const loaded = await shared.load();
         return { plays: loaded.plays, replays: loaded.replays };
