@@ -1,6 +1,6 @@
 // @ts-check
 import {
-    DEFAULT_METRICS, DEFAULT_SETTINGS, FRAME_RATES, HIGH_FPS_MEMORY_BYTES, HIGH_FRAME_RATE, LIMITS, MAX_BEFORE_SECONDS_4K,
+    DEFAULT_METRICS, DEFAULT_SETTINGS, FLOATING_STYLES, FRAME_RATES, HIGH_FPS_MEMORY_BYTES, HIGH_FRAME_RATE, LIMITS, MAX_BEFORE_SECONDS_4K,
     MAX_METRICS_PER_SPORT, MAX_PLAYERS, MAX_TEAMS, METRIC_LABEL_MAX, RESOLUTIONS, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS,
     TEAM_NAME_MAX, THIRD_ROLES, ZOOM_MODES
 } from "../config/constants.js";
@@ -61,6 +61,7 @@ import { metricLabel } from "./metric-labels.js";
  *   videoDeviceId: string,
  *   audioDeviceId: string,
  *   previewFit: "cover" | "contain",
+ *   floatingStyle: "window" | "bubble",
  *   autoRotate: boolean,
  *   keyboardEnabled: boolean,
  *   gamepadEnabled: boolean,
@@ -81,6 +82,7 @@ const ENGINES = /** @type {const} */ (["auto", "mediarecorder"]);
 const THEMES = /** @type {const} */ (["sap_horizon_dark", "sap_horizon"]);
 const PREVIEW_FITS = /** @type {const} */ (["cover", "contain"]);
 const ZOOM_MODE_KEYS = /** @type {readonly ZoomPreference[]} */ (ZOOM_MODES);
+const FLOATING_STYLE_KEYS = /** @type {readonly ("window" | "bubble")[]} */ (FLOATING_STYLES);
 const ID_PATTERN = /^[a-z0-9-]{1,40}$/;
 
 /**
@@ -424,6 +426,7 @@ export function normalizeSettings(raw, nav = globalThis.navigator) {
         videoDeviceId: asString(source.videoDeviceId, DEFAULTS.videoDeviceId),
         audioDeviceId: asString(source.audioDeviceId, DEFAULTS.audioDeviceId),
         previewFit: pickAllowed(source.previewFit, PREVIEW_FITS, DEFAULTS.previewFit),
+        floatingStyle: pickAllowed(source.floatingStyle, FLOATING_STYLE_KEYS, DEFAULTS.floatingStyle),
         autoRotate: asBoolean(source.autoRotate, DEFAULTS.autoRotate),
         keyboardEnabled: asBoolean(source.keyboardEnabled, DEFAULTS.keyboardEnabled),
         gamepadEnabled: asBoolean(source.gamepadEnabled, DEFAULTS.gamepadEnabled),

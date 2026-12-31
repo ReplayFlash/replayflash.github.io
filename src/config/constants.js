@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     videoDeviceId: "",           // "" = automático pelo facingMode
     audioDeviceId: "",           // "" = microfone padrão
     previewFit: "cover",         // "cover" | "contain" (enquadramento da prévia)
+    floatingStyle: "window",     // "window" | "bubble": botão flutuante fora da câmera (mini janela ao vivo ou bolinha)
     autoRotate: true,            // corrige a orientação dos vídeos, fotos e miniatura pelo sensor (trava de rotação)
     keyboardEnabled: true,
     gamepadEnabled: true,
@@ -36,6 +37,7 @@ export const MAX_BEFORE_SECONDS_4K = 60;
 export const HIGH_FPS_MEMORY_BYTES = 150 * 1024 * 1024;
 export const HIGH_FRAME_RATE = 120;
 export const ZOOM_MODES = Object.freeze(["auto", "digital"]);
+export const FLOATING_STYLES = Object.freeze(["window", "bubble"]);
 export const DIGITAL_ZOOM_MAX = 4;
 export const ZOOM_STEP = 0.1;
 export const NATIVE_ZOOM_CAP = 10;

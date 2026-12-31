@@ -36,6 +36,7 @@ export const HELP_MESSAGES = Object.freeze({
         "4. O app salva o trecho: os segundos antes do botão e os segundos depois, definidos em Configurações (Antes e Depois).",
         "",
         "- Replay salvo: aparece uma mensagem e a barra para anotar o lance.",
+        "- Mini janela: fica nas outras abas com a câmera ligada e mostra a câmera ao vivo. Toque nela para salvar o replay e arraste para mudar de lado. Toque em – para recolher para a bolinha; segure a bolinha (ou toque no ícone da câmera) para voltar à janela. A escolha está em Configurações, seção Captura, Botão flutuante.",
         "- Tirar foto: toque em Tirar foto. A foto vai para a aba Replays.",
         "- Zoom: aproxime os dedos na tela, ou use o controle de Zoom, que mostra o valor (ex.: 2×).",
         "- Tela cheia: toque em Tela cheia. Para sair, toque em Sair da tela cheia.",

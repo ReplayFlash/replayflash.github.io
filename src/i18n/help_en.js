@@ -36,6 +36,7 @@ export const HELP_MESSAGES = Object.freeze({
         "4. The app saves the stretch: the seconds before the button and the seconds after, set in Settings (Before and After).",
         "",
         "- Replay saved: a message appears and the bar to tag the play.",
+        "- Mini window: stays on the other tabs while the camera is on and shows the live camera. Tap it to save the replay and drag it to another side. Tap – to shrink it to the bubble; hold the bubble (or tap the camera icon) to bring the window back. The choice is in Settings, Capture section, Floating button.",
         "- Take photo: tap Take photo. The photo goes to the Replays tab.",
         "- Zoom: pinch the screen with two fingers, or use the Zoom control, which shows the value (e.g. 2×).",
         "- Full screen: tap Full screen. To leave, tap Exit full screen.",

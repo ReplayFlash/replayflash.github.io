@@ -212,7 +212,7 @@ function frameRateOptions(current) {
  * @returns {{
  *   beforeInput: HTMLElement, afterInput: HTMLElement, resolutionSelect: HTMLElement, frameRateSelect: HTMLElement,
  *   cameraSelect: HTMLElement, micSelect: HTMLElement, audioSwitch: HTMLElement, monitorSwitch: HTMLElement,
- *   previewFitSwitch: HTMLElement, autoRotateSwitch: HTMLElement
+ *   previewFitSwitch: HTMLElement, autoRotateSwitch: HTMLElement, floatingSelect: HTMLElement
  * }}
  */
 function createCaptureControls(ctx) {
@@ -234,7 +234,11 @@ function createCaptureControls(ctx) {
         audioSwitch: createSwitch(t("settings.audio"), (checked) => ctx.updateSettings({ audioEnabled: checked })),
         monitorSwitch: createSwitch(t("settings.monitor"), (checked) => ctx.updateSettings({ monitorAudio: checked })),
         previewFitSwitch: createSwitch(t("settings.previewFit"), (checked) => ctx.updateSettings({ previewFit: checked ? "cover" : "contain" })),
-        autoRotateSwitch: createSwitch(t("settings.autoRotate"), (checked) => ctx.updateSettings({ autoRotate: checked }))
+        autoRotateSwitch: createSwitch(t("settings.autoRotate"), (checked) => ctx.updateSettings({ autoRotate: checked })),
+        floatingSelect: createSelect(t("settings.floating"), [
+            { value: "window", text: t("settings.floating.window") },
+            { value: "bubble", text: t("settings.floating.bubble") }
+        ], (value) => ctx.updateSettings({ floatingStyle: /** @type {Settings["floatingStyle"]} */ (value) }))
     };
 }
 
@@ -489,6 +493,7 @@ export function createSettingsView(ctx) {
         capture.monitorSwitch.toggleAttribute("disabled", !settings.audioEnabled);
         capture.previewFitSwitch.toggleAttribute("checked", settings.previewFit === "cover");
         capture.autoRotateSwitch.toggleAttribute("checked", settings.autoRotate);
+        capture.floatingSelect.setAttribute("value", settings.floatingStyle);
         engineSelect.setAttribute("value", settings.engine);
         themeSelect.setAttribute("value", settings.theme);
         triggers.keyboardSwitch.toggleAttribute("checked", settings.keyboardEnabled);
@@ -630,6 +635,7 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.mic"), [capture.micSelect]),
         settingRow(t("settings.previewFit"), [capture.previewFitSwitch], t("settings.previewFit.help")),
         settingRow(t("settings.autoRotate"), [capture.autoRotateSwitch], t("settings.autoRotate.help")),
+        settingRow(t("settings.floating"), [capture.floatingSelect], t("settings.floating.help")),
         deviceHelp
     ], "camera");
     const triggerCard = settingsCard(t("settings.section.triggers"), [

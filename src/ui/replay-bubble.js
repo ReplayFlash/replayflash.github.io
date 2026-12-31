@@ -1,16 +1,24 @@
 // @ts-check
 
 import "@ui5/webcomponents/dist/Icon.js";
+import "@ui5/webcomponents-icons/dist/camera.js";
 import "@ui5/webcomponents-icons/dist/history.js";
 import { BUBBLE_POSITION_KEY } from "../config/constants.js";
+import { getCameraSession } from "../core/camera-session.js";
 import { wantsTagBar } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { emit, h, setVisible } from "./dom.js";
+import { bindLongPress } from "./long-press.js";
+import { createBubblePreview } from "./replay-bubble-preview.js";
 
 /** @typedef {import("./app-context.js").AppContext} AppContext */
+/** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
+/** @typedef {"window" | "bubble"} FloatingStyle */
 /** @typedef {{ side: "left" | "right", fraction: number }} BubblePosition */
 /** @typedef {{ minLeft: number, maxLeft: number, minTop: number, maxTop: number }} BubbleRange */
+/** @typedef {{ width: number, height: number }} FaceSize */
+/** @typedef {{ left: number, top: number, right: number, bottom: number }} UsableBox */
 /**
  * @typedef {{ pointerId: number, startX: number, startY: number, startLeft: number, startTop: number,
  *   range: BubbleRange, moved: boolean, left: number, top: number }} DragState
@@ -19,10 +27,14 @@ import { emit, h, setVisible } from "./dom.js";
 /** @typedef {{ element: HTMLElement, setRoute: (route: string) => void }} ReplayBubble */
 
 const BUBBLE_SIZE_PX = 64;
+const WINDOW_WIDTH_PX = 144;
+const WINDOW_NARROW_WIDTH_PX = 128;
+const NARROW_VIEWPORT_PX = 360;
 const EDGE_MARGIN_PX = 16;
 const DRAG_THRESHOLD_PX = 8;
 const TAG_VISIBLE_MS = 6000;
 const TEXT_FIELD_SELECTOR = "input, textarea, ui5-input, ui5-textarea, ui5-combobox";
+const MINIMIZE_MARK = "–";
 /** @type {BubblePosition} */
 const DEFAULT_POSITION = { side: "right", fraction: 1 };
 
@@ -88,22 +100,59 @@ function safeAreaRect() {
 }
 
 /**
- * Faixa onde o canto da bolinha pode ficar: dentro da área de conteúdo e da área segura, com margem.
+ * Área útil para o botão: a área de conteúdo cortada pela área segura.
  * @param {HTMLElement} area
- * @param {DOMRect} safe área segura medida (em cache)
- * @returns {BubbleRange}
+ * @param {DOMRect} safe
+ * @returns {UsableBox}
  */
-function bubbleRange(area, safe) {
+function usableBox(area, safe) {
     const box = area.getBoundingClientRect();
-    const minLeft = Math.max(box.left, safe.left) + EDGE_MARGIN_PX;
-    const maxLeft = Math.min(box.right, safe.right) - EDGE_MARGIN_PX - BUBBLE_SIZE_PX;
-    const minTop = Math.max(box.top, safe.top) + EDGE_MARGIN_PX;
-    const maxTop = Math.min(box.bottom, safe.bottom) - EDGE_MARGIN_PX - BUBBLE_SIZE_PX;
-    return { minLeft, maxLeft, minTop, maxTop: Math.max(minTop, maxTop) };
+    return {
+        left: Math.max(box.left, safe.left),
+        top: Math.max(box.top, safe.top),
+        right: Math.min(box.right, safe.right),
+        bottom: Math.min(box.bottom, safe.bottom)
+    };
 }
 
 /**
- * Canto superior esquerdo da bolinha para a posição guardada, dentro da faixa.
+ * Tamanho do botão: a bolinha é fixa; a mini janela segue a proporção da câmera (16:9 deitada, 9:16 em pé)
+ * e encolhe se a altura não couber na área útil.
+ * @param {FloatingStyle} style
+ * @param {boolean} portrait
+ * @param {number} maxHeight altura disponível
+ * @param {number} viewportWidth
+ * @returns {FaceSize}
+ */
+function faceSize(style, portrait, maxHeight, viewportWidth) {
+    if (style === "bubble") {
+        return { width: BUBBLE_SIZE_PX, height: BUBBLE_SIZE_PX };
+    }
+    const heightPerWidth = portrait ? 16 / 9 : 9 / 16;
+    const preferred = viewportWidth < NARROW_VIEWPORT_PX ? WINDOW_NARROW_WIDTH_PX : WINDOW_WIDTH_PX;
+    const width = Math.max(0, Math.min(preferred, maxHeight / heightPerWidth));
+    return { width, height: width * heightPerWidth };
+}
+
+/**
+ * Faixa onde o canto do botão pode ficar: dentro da área útil, com margem.
+ * @param {UsableBox} box
+ * @param {FaceSize} size
+ * @returns {BubbleRange}
+ */
+function bubbleRange(box, size) {
+    const minLeft = box.left + EDGE_MARGIN_PX;
+    const minTop = box.top + EDGE_MARGIN_PX;
+    return {
+        minLeft,
+        maxLeft: Math.max(minLeft, box.right - EDGE_MARGIN_PX - size.width),
+        minTop,
+        maxTop: Math.max(minTop, box.bottom - EDGE_MARGIN_PX - size.height)
+    };
+}
+
+/**
+ * Canto superior esquerdo do botão para a posição guardada, dentro da faixa.
  * @param {BubblePosition} position
  * @param {BubbleRange} range
  * @returns {{ left: number, top: number }}
@@ -116,7 +165,7 @@ function placeAt(position, range) {
 }
 
 /**
- * Posição guardada a partir do ponto onde a bolinha foi solta: lado mais próximo e fração vertical.
+ * Posição guardada a partir do ponto onde o botão foi solto: lado mais próximo e fração vertical.
  * @param {number} left
  * @param {number} top
  * @param {BubbleRange} range
@@ -130,7 +179,7 @@ function positionFromDrop(left, top, range) {
 }
 
 /**
- * Campo de texto com foco: o teclado está aberto e a bolinha sai de cena.
+ * Campo de texto com foco: o teclado está aberto e o botão sai de cena.
  * @returns {boolean}
  */
 function isTypingNow() {
@@ -139,14 +188,18 @@ function isTypingNow() {
 }
 
 /**
- * Bolinha flutuante de REPLAY: salva o replay sem sair da aba, com a câmera ligada e fora da aba da câmera.
- * Arrastável pelas laterais da área de conteúdo (guarda a posição); após salvar, mostra "Anotar" por um tempo.
+ * Botão flutuante de REPLAY: salva o replay sem sair da aba, com a câmera ligada e fora da aba da câmera.
+ * Estilo "window": mini janela com a câmera ao vivo; "bubble": só a bolinha. Toque salva o replay; arraste
+ * encaixa na parede mais próxima (guarda a posição); "–" recolhe para a bolinha e a bolinha volta à janela
+ * com o ícone da câmera ou com toque longo. Após salvar, mostra "Anotar" por um tempo.
  * @param {ReplayBubbleOptions} options
  * @returns {ReplayBubble}
  */
 export function createReplayBubble(options) {
     const { ctx, area } = options;
     let position = loadPosition();
+    let style = /** @type {FloatingStyle} */ (ctx.getSettings().floatingStyle);
+    let portrait = false;
     let route = "";
     let running = false;
     let capturing = false;
@@ -159,15 +212,21 @@ export function createReplayBubble(options) {
     let drag = null;
     let suppressClick = false;
 
+    const preview = createBubblePreview(onFrameOrientation);
     const icon = h("ui5-icon", { name: "history" });
     const button = h("button", {
         class: "replay-bubble-button",
         type: "button",
         "aria-label": t("bubble.replay"),
         "aria-busy": "false"
-    }, [icon]);
+    }, [preview.element, icon]);
+    const badge = h("span", { class: "replay-bubble-badge" }, [h("ui5-icon", { name: "history" }), t("camera.replayLabel")]);
+    const cornerButton = h("button", { class: "replay-bubble-corner", type: "button" }, [
+        h("span", { class: "replay-bubble-corner-text" }, [MINIMIZE_MARK]),
+        h("ui5-icon", { name: "camera" })
+    ]);
     const tagButton = h("button", { class: "replay-bubble-tag", type: "button" }, [t("bubble.tag")]);
-    const element = h("div", { class: "replay-bubble" }, [tagButton, button]);
+    const element = h("div", { class: "replay-bubble" }, [tagButton, button, badge, cornerButton]);
     setVisible(tagButton, false);
     setVisible(element, false);
 
@@ -179,11 +238,24 @@ export function createReplayBubble(options) {
     }
 
     /**
-     * Aplica a posição guardada (canto e lado) dentro da área atual.
+     * Tamanho e faixa de posição agora, na área de conteúdo atual.
+     * @returns {{ size: FaceSize, range: BubbleRange }}
+     */
+    function layoutNow() {
+        const box = usableBox(area, safe);
+        const size = faceSize(style, portrait, box.bottom - box.top - 2 * EDGE_MARGIN_PX, window.innerWidth);
+        return { size, range: bubbleRange(box, size) };
+    }
+
+    /**
+     * Aplica tamanho, posição guardada (canto e lado) e lado da etiqueta "Anotar".
      * @returns {void}
      */
     function place() {
-        const { left, top } = placeAt(position, bubbleRange(area, safe));
+        const { size, range } = layoutNow();
+        const { left, top } = placeAt(position, range);
+        element.style.width = `${size.width}px`;
+        element.style.height = `${size.height}px`;
         element.style.left = `${left}px`;
         element.style.top = `${top}px`;
         element.classList.toggle("replay-bubble--right", position.side === "right");
@@ -200,7 +272,17 @@ export function createReplayBubble(options) {
     }
 
     /**
-     * Recalcula a posição e mostra ou esconde a bolinha conforme câmera, rota e campo de texto.
+     * Liga a prévia ao stream da câmera só quando a mini janela aparece; fora disso solta o stream.
+     * @param {boolean} shown
+     * @returns {void}
+     */
+    function syncPreview(shown) {
+        const session = getCameraSession();
+        preview.show(shown && style === "window" && session !== null ? session.stream : null);
+    }
+
+    /**
+     * Recalcula a posição e mostra ou esconde o botão conforme câmera, rota e campo de texto.
      * @returns {void}
      */
     function refresh() {
@@ -211,6 +293,43 @@ export function createReplayBubble(options) {
         setVisible(element, shown);
         if (!shown) {
             hideTag();
+        }
+        syncPreview(shown);
+    }
+
+    /**
+     * Aplica o estilo do botão flutuante (mini janela ou bolinha).
+     * @param {FloatingStyle} next
+     * @returns {void}
+     */
+    function applyStyle(next) {
+        style = next;
+        element.classList.toggle("replay-bubble--window", style === "window");
+        element.classList.toggle("replay-bubble--bubble", style === "bubble");
+        cornerButton.setAttribute("aria-label", style === "window" ? t("bubble.minimize") : t("bubble.restore"));
+        refresh();
+    }
+
+    /**
+     * Alterna entre mini janela e bolinha; a escolha vai para as configurações e fica guardada.
+     * @returns {void}
+     */
+    function onCornerClick() {
+        ctx.updateSettings({ floatingStyle: style === "window" ? "bubble" : "window" });
+    }
+
+    /**
+     * Quadro da câmera em pé ou deitado: a mini janela acompanha a proporção.
+     * @param {boolean} next
+     * @returns {void}
+     */
+    function onFrameOrientation(next) {
+        if (next === portrait) {
+            return;
+        }
+        portrait = next;
+        if (drag === null) {
+            place();
         }
     }
 
@@ -224,8 +343,8 @@ export function createReplayBubble(options) {
     }
 
     /**
-     * Vídeo salvo com a bolinha visível: mostra "Anotar" por alguns segundos, se a anotação estiver ligada.
-     * Foto não é anotada pela bolinha.
+     * Vídeo salvo com o botão visível: mostra "Anotar" por alguns segundos, se a anotação estiver ligada.
+     * Foto não é anotada pelo botão.
      * @param {ReplaySummary} summary
      * @returns {void}
      */
@@ -254,7 +373,7 @@ export function createReplayBubble(options) {
             startY: event.clientY,
             startLeft: rect.left,
             startTop: rect.top,
-            range: bubbleRange(area, safe),
+            range: layoutNow().range,
             moved: false,
             left: rect.left,
             top: rect.top
@@ -265,7 +384,7 @@ export function createReplayBubble(options) {
     }
 
     /**
-     * Prende o ponteiro à bolinha; se o navegador recusar, o arrasto só funciona enquanto o dedo fica sobre ela.
+     * Prende o ponteiro ao botão; se o navegador recusar, o arrasto só funciona enquanto o dedo fica sobre ele.
      * @param {number} pointerId
      * @returns {void}
      */
@@ -273,12 +392,12 @@ export function createReplayBubble(options) {
         try {
             button.setPointerCapture(pointerId);
         } catch {
-            // Sem captura, o arrasto continua enquanto os eventos chegam à bolinha.
+            // Sem captura, o arrasto continua enquanto os eventos chegam ao botão.
         }
     }
 
     /**
-     * Acima de DRAG_THRESHOLD_PX a bolinha acompanha o dedo; abaixo disso ainda é toque.
+     * Acima de DRAG_THRESHOLD_PX o botão acompanha o dedo; abaixo disso ainda é toque.
      * @param {PointerEvent} event
      * @returns {void}
      */
@@ -320,6 +439,7 @@ export function createReplayBubble(options) {
     }
 
     /**
+     * Toque no botão (ou na janela inteira) salva o replay; depois de arrastar, o clique é ignorado.
      * @returns {void}
      */
     function onButtonClick() {
@@ -374,16 +494,23 @@ export function createReplayBubble(options) {
         setBusy(capturing);
     });
     ctx.events.addEventListener("replay-saved", (event) => onReplaySaved(/** @type {CustomEvent<ReplaySummary>} */ (event).detail));
+    ctx.events.addEventListener("settings-changed", (event) => applyStyle(/** @type {CustomEvent<Settings>} */ (event).detail.floatingStyle));
     button.addEventListener("pointerdown", onPointerDown);
     button.addEventListener("pointermove", onPointerMove);
     button.addEventListener("pointerup", onPointerEnd);
     button.addEventListener("pointercancel", onPointerEnd);
-    button.addEventListener("click", onButtonClick);
+    bindLongPress(button, {
+        onLongPress: () => ctx.updateSettings({ floatingStyle: "window" }),
+        onTap: onButtonClick,
+        isEnabled: () => style === "bubble"
+    });
+    cornerButton.addEventListener("click", onCornerClick);
     tagButton.addEventListener("click", onTagClick);
     document.addEventListener("focusin", onFocusChange);
     document.addEventListener("focusout", () => window.setTimeout(onFocusChange));
     window.addEventListener("resize", reposition);
     window.addEventListener("orientationchange", reposition);
+    applyStyle(style);
 
     return {
         element,
