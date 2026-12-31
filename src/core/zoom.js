@@ -9,19 +9,30 @@ import { zoomAdjustments } from "./camera.js";
 /**
  * Controlador usado pela tela. `mode` e `range` mudam quando o nativo cai para o digital (onModeChange avisa).
  * `getStats` mede as mudanças de zoom nativo (ms por applyConstraints); no digital tudo é zero.
- * @typedef {{ range: ZoomRange, mode: ZoomMode, getValue(): number, setZoom(value: number): Promise<number>, getDigitalFactor(): number, getStats(): ZoomStats }} ZoomController
+ * `dispose` cancela a leitura ociosa pendente e torna o controlador inativo (chamar ao liberar a câmera).
+ * @typedef {{ range: ZoomRange, mode: ZoomMode, getValue(): number, setZoom(value: number): Promise<number>, getDigitalFactor(): number, getStats(): ZoomStats, dispose(): void }} ZoomController
  */
 /** @typedef {Omit<ZoomController, "mode">} ZoomCore */
 /** @typedef {{ min?: number, max?: number, step?: number }} NativeZoomCapability */
 
 const ZOOM_DECIMALS = 4;
 const DEFAULT_MIN_ZOOM = 1;
+/** Zoom neutro (1×): o que a câmera aplica ao abrir e o ponto de partida do digital. */
+const NEUTRAL_ZOOM = 1;
+/** A sonda pede o neutro mais este valor, para ver se a câmera responde de fato (ler o mesmo 1× não prova nada). */
+const PROBE_ABOVE_NEUTRAL = 0.5;
 /** Tempo para a câmera assentar o zoom antes de ler getSettings() na sonda. */
 const READ_SETTLE_MS = 150;
 /** Limite de espera do reset do zoom nativo antes de passar o controle ao digital. */
 const RESET_TIMEOUT_MS = 200;
 /** No máximo ~20 mudanças de zoom por segundo; o último valor pedido sempre é aplicado. */
 const ZOOM_MIN_INTERVAL_MS = 50;
+/** Espera sem pedidos novos antes de conferir o zoom que a câmera realmente aplicou. */
+const VERIFY_IDLE_MS = 300;
+/** Leituras ociosas seguidas fora da tolerância para passar ao digital. */
+const MISMATCHES_TO_FALLBACK = 2;
+/** Tolerância da leitura ociosa, como fração do alvo (vale o maior entre ela e meio step). */
+const VERIFY_TOLERANCE_RATIO = 0.05;
 
 /** @returns {void} */
 function noop() {}
@@ -95,6 +106,20 @@ function normalize(value, range) {
 }
 
 /**
+ * Confere se o zoom lido bate com o alvo: dentro de max(meio step, 5% do alvo), ou sempre se o alvo é o mínimo.
+ * @param {number} target
+ * @param {number} reported
+ * @param {ZoomRange} range
+ * @returns {boolean}
+ */
+function isAppliedZoom(target, reported, range) {
+    if (target <= range.min) {
+        return true;
+    }
+    return Math.abs(reported - target) <= Math.max(range.step / 2, target * VERIFY_TOLERANCE_RATIO);
+}
+
+/**
  * Constraints para o zoom: as atuais (resolução, fps, dispositivo) sem o advanced antigo, mais o conjunto do zoom.
  * applyConstraints substitui tudo, por isso as atuais são repetidas (senão a resolução se perderia). Foco e exposição
  * contínuos (quando o aparelho os lista) vão em todo envio, em conjunto próprio. O balanço de branco não é reenviado:
@@ -116,14 +141,28 @@ function zoomConstraints(track, zoom, adjustments) {
 }
 
 /**
- * Zera o zoom nativo com espera limitada (nunca rejeita). Sem isso, o nativo e o digital ampliariam juntos.
+ * Zoom que a câmera já aplica ao abrir, lido de getSettings() e normalizado à faixa; sem `zoom`, vale 1×.
  * @param {MediaStreamTrack} track
  * @param {ZoomRange} range
+ * @returns {number}
+ */
+function initialZoomOf(track, range) {
+    return normalize(readZoomSetting(track) ?? NEUTRAL_ZOOM, range);
+}
+
+/**
+ * Leva o zoom nativo a `zoom` com espera limitada (nunca rejeita). Sem isso, o nativo e o digital ampliariam juntos.
+ * @param {MediaStreamTrack} track
+ * @param {number} zoom
  * @param {MediaTrackConstraintSet} adjustments
  * @returns {Promise<void>}
  */
-function resetNativeZoom(track, range, adjustments) {
-    return settleWithin(track.applyConstraints(zoomConstraints(track, range.min, adjustments)), RESET_TIMEOUT_MS);
+async function resetNativeZoom(track, zoom, adjustments) {
+    try {
+        await settleWithin(track.applyConstraints(zoomConstraints(track, zoom, adjustments)), RESET_TIMEOUT_MS);
+    } catch {
+        return;
+    }
 }
 
 /**
@@ -139,6 +178,7 @@ function createDigitalController() {
         getValue: () => value,
         getDigitalFactor: () => value,
         getStats: () => ({ applies: 0, averageMs: 0, maxMs: 0 }),
+        dispose: noop,
         setZoom(next) {
             value = normalize(next, range);
             return Promise.resolve(value);
@@ -147,15 +187,20 @@ function createDigitalController() {
 }
 
 /**
- * Sonda na criação: aplica min + step e confere se a câmera mudou o zoom. Sem `zoom` em getSettings() não há
- * como confirmar, então o resultado é "não" e o digital vale desde o início. Sempre volta ao mínimo.
+ * Sonda na criação: pede o neutro mais PROBE_ABOVE_NEUTRAL e só aceita se a câmera devolve esse valor (isAppliedZoom).
+ * Um aparelho que ignora o zoom devolve o neutro e reprova. Sempre volta ao zoom inicial. Sem como confirmar, o digital
+ * vale desde o início.
  * @param {MediaStreamTrack} track
  * @param {ZoomRange} range
  * @param {MediaTrackConstraintSet} adjustments
+ * @param {number} initial zoom inicial da câmera (initialZoomOf)
  * @returns {Promise<boolean>} true quando o zoom nativo respondeu
  */
-async function probeNativeZoom(track, range, adjustments) {
-    const probe = normalize(range.min + range.step, range);
+async function probeNativeZoom(track, range, adjustments, initial) {
+    const probe = normalize(Math.max(range.min, NEUTRAL_ZOOM) + PROBE_ABOVE_NEUTRAL, range);
+    if (probe === initial) {
+        return false;
+    }
     try {
         await track.applyConstraints(zoomConstraints(track, probe, adjustments));
     } catch {
@@ -163,29 +208,34 @@ async function probeNativeZoom(track, range, adjustments) {
     }
     await delay(READ_SETTLE_MS);
     const reported = readZoomSetting(track);
-    await resetNativeZoom(track, range, adjustments);
-    return reported !== undefined && reported > range.min + range.step / 2;
+    await resetNativeZoom(track, initial, adjustments);
+    return reported !== undefined && isAppliedZoom(probe, reported, range);
 }
 
 /**
  * Zoom nativo: o último valor pedido é o único aplicado; chamadas em sequência (pinça) não enfileiram.
- * Cada envio é medido (getStats). Se a câmera recusar o conjunto, zera o nativo e entrega o pedido a `onFallback`.
+ * Cada envio é medido (getStats). Se a câmera recusar o conjunto, faz o fallback (fallBack) e entrega o pedido a `onFallback`.
  * Entre dois envios espera o que faltar para ZOOM_MIN_INTERVAL_MS.
+ * Depois de um envio completo agenda uma leitura ociosa (scheduleVerify) que confere o zoom aplicado.
  * @param {MediaStreamTrack} track
  * @param {ZoomRange} range
  * @param {MediaTrackConstraintSet} adjustments
+ * @param {number} initial zoom inicial da câmera; começa aqui e volta a ele no reset
  * @param {(value: number) => Promise<number>} onFallback
  * @returns {ZoomCore}
  */
-function createNativeController(track, range, adjustments, onFallback) {
-    let applied = range.min;
-    let requested = range.min;
+function createNativeController(track, range, adjustments, initial, onFallback) {
+    let applied = initial;
+    let requested = initial;
     let count = 0;
     let totalMs = 0;
     let maxMs = 0;
     let running = false;
     /** @type {Promise<number> | null} */
     let inFlight = null;
+    let verifyTimer = 0;
+    let mismatches = 0;
+    let active = true;
 
     /**
      * @param {number} ms
@@ -195,6 +245,73 @@ function createNativeController(track, range, adjustments, onFallback) {
         count += 1;
         totalMs += ms;
         maxMs = Math.max(maxMs, ms);
+    }
+
+    /**
+     * Cancela a leitura ociosa pendente, se houver.
+     * @returns {void}
+     */
+    function cancelVerify() {
+        window.clearTimeout(verifyTimer);
+        verifyTimer = 0;
+    }
+
+    /**
+     * Desliga o nativo: nenhuma leitura ociosa nem novo envio roda depois disso.
+     * @returns {void}
+     */
+    function retire() {
+        active = false;
+        cancelVerify();
+    }
+
+    /**
+     * Fallback comum (recusa do applyConstraints ou leitura ociosa). Desliga o nativo, entrega o pedido ao digital
+     * (onFallback troca o controlador atual de forma síncrona) e só depois zera o nativo no zoom inicial.
+     * @param {number} value
+     * @returns {Promise<number>}
+     */
+    async function fallBack(value) {
+        retire();
+        const result = onFallback(value);
+        await resetNativeZoom(track, initial, adjustments);
+        return result;
+    }
+
+    /**
+     * Agenda UMA leitura ociosa. É ociosa de propósito: ler getSettings() durante o gesto engasgaria a câmera.
+     * Um pedido novo cancela a leitura (ver setZoom). Quem agenda não espera o resultado.
+     * @returns {void}
+     */
+    function scheduleVerify() {
+        cancelVerify();
+        verifyTimer = window.setTimeout(() => void verifyIdle().catch(noop), VERIFY_IDLE_MS);
+    }
+
+    /**
+     * Uma leitura ociosa. Sem `zoom` em getSettings() não conclui nada. Divergência isolada agenda outra leitura;
+     * MISMATCHES_TO_FALLBACK seguidas fazem o fallback. Sai sem ler se a track já fechou ou o nativo foi desligado.
+     * @returns {Promise<void>}
+     */
+    async function verifyIdle() {
+        verifyTimer = 0;
+        if (!active || track.readyState !== "live") {
+            return;
+        }
+        const reported = readZoomSetting(track);
+        if (reported === undefined) {
+            return;
+        }
+        if (isAppliedZoom(applied, reported, range)) {
+            mismatches = 0;
+            return;
+        }
+        mismatches += 1;
+        if (mismatches >= MISMATCHES_TO_FALLBACK) {
+            await fallBack(requested);
+            return;
+        }
+        scheduleVerify();
     }
 
     /**
@@ -214,24 +331,28 @@ function createNativeController(track, range, adjustments, onFallback) {
     /**
      * Envia o pedido mais recente até não haver outro; respeita o intervalo mínimo entre envios.
      * `running` cai de forma síncrona no mesmo passo em que o laço decide parar, então nenhum pedido se perde.
-     * Se algo lançar aqui, o laço é encerrado sem travar as próximas chamadas.
+     * Antes de cada envio sai se o nativo já foi desligado. Se algo lançar aqui, o laço é encerrado sem travar as próximas chamadas.
      * @returns {Promise<number>}
      */
     async function drain() {
         try {
             for (;;) {
+                if (!active) {
+                    running = false;
+                    return applied;
+                }
                 const target = requested;
                 const startedAt = performance.now();
                 const ok = await sendTarget(target);
                 record(performance.now() - startedAt);
                 if (!ok) {
-                    await resetNativeZoom(track, range, adjustments);
                     running = false;
-                    return onFallback(requested);
+                    return fallBack(requested);
                 }
                 applied = target;
                 if (target === requested) {
                     running = false;
+                    scheduleVerify();
                     return applied;
                 }
                 const wait = ZOOM_MIN_INTERVAL_MS - (performance.now() - startedAt);
@@ -250,6 +371,7 @@ function createNativeController(track, range, adjustments, onFallback) {
         getValue: () => applied,
         getDigitalFactor: () => 1,
         getStats: () => ({ applies: count, averageMs: count > 0 ? totalMs / count : 0, maxMs }),
+        dispose: retire,
         setZoom(value) {
             requested = normalize(value, range);
             if (running && inFlight) {
@@ -258,6 +380,7 @@ function createNativeController(track, range, adjustments, onFallback) {
             if (requested === applied) {
                 return Promise.resolve(applied);
             }
+            cancelVerify();
             running = true;
             inFlight = drain();
             return inFlight;
@@ -283,14 +406,17 @@ export async function createZoomController(stream, preference = "auto", onModeCh
     let current = digital;
     /** @type {ZoomCore | null} */
     let native = null;
-    if (track && nativeRange && await probeNativeZoom(track, nativeRange, adjustments)) {
-        native = createNativeController(track, nativeRange, adjustments, (value) => {
-            current = digital;
-            const result = digital.setZoom(value);
-            onModeChange();
-            return result;
-        });
-        current = native;
+    if (track && nativeRange) {
+        const initial = initialZoomOf(track, nativeRange);
+        if (await probeNativeZoom(track, nativeRange, adjustments, initial)) {
+            native = createNativeController(track, nativeRange, adjustments, initial, (value) => {
+                current = digital;
+                const result = digital.setZoom(value);
+                onModeChange();
+                return result;
+            });
+            current = native;
+        }
     }
     return {
         get range() {
@@ -303,7 +429,8 @@ export async function createZoomController(stream, preference = "auto", onModeCh
         getDigitalFactor: () => current.getDigitalFactor(),
         // Depois de um fallback as estatísticas do nativo ficam congeladas de propósito: mostram como o nativo se comportou.
         getStats: () => (native ?? current).getStats(),
-        setZoom: (value) => current.setZoom(value)
+        setZoom: (value) => current.setZoom(value),
+        dispose: () => current.dispose()
     };
 }
 

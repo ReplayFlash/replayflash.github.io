@@ -708,24 +708,42 @@ export function createCameraView(ctx) {
      * Sem falta de resolução, zera o aviso para que a próxima falta volte a ser mostrada.
      * @param {Settings} settings
      * @param {MediaStream} openedStream
-     * @returns {void}
+     * @returns {boolean} true quando a resolução ficou abaixo do pedido (com ou sem aviso novo)
      */
     function warnIfResolutionShort(settings, openedStream) {
         const { width, height } = getVideoSize(openedStream);
         if (width === 0 || height === 0) {
-            return;
+            return false;
         }
         const wanted = RESOLUTIONS[settings.resolution];
         if (Math.min(width, height) >= wanted.height) {
             warnedResolutionKey = null;
-            return;
+            return false;
         }
         const key = `${settings.resolution}|${settings.facingMode}|${settings.videoDeviceId}`;
-        if (key === warnedResolutionKey) {
+        if (key !== warnedResolutionKey) {
+            warnedResolutionKey = key;
+            ctx.showToast(t("camera.resolutionShort", width, height, t(`settings.resolution.${settings.resolution}`)));
+        }
+        return true;
+    }
+
+    /**
+     * Avisa, uma vez por abertura, quando o aparelho entrega menos fps que o pedido (ex.: 1080p a 60 fps no iPhone).
+     * Sem getSettings().frameRate não há como comparar, então não avisa.
+     * @param {Settings} settings
+     * @param {MediaStream} openedStream
+     * @returns {void}
+     */
+    function warnIfFrameRateShort(settings, openedStream) {
+        const actual = openedStream.getVideoTracks()[0]?.getSettings().frameRate;
+        if (actual === undefined) {
             return;
         }
-        warnedResolutionKey = key;
-        ctx.showToast(t("camera.resolutionShort", width, height, t(`settings.resolution.${settings.resolution}`)));
+        const delivered = Math.round(actual);
+        if (settings.frameRate - delivered > 1) {
+            ctx.showToast(t("camera.fpsLower", delivered, settings.frameRate));
+        }
     }
 
     /**
@@ -737,7 +755,9 @@ export function createCameraView(ctx) {
         const settings = ctx.getSettings();
         stream = await openCamera(settings);
         warnIfAudioMissing(settings, stream);
-        warnIfResolutionShort(settings, stream);
+        if (!warnIfResolutionShort(settings, stream)) {
+            warnIfFrameRateShort(settings, stream);
+        }
         swapPreviewVideo(stream);
         const controller = await createZoomController(stream, settings.zoomMode, () => onZoomModeChange(controller));
         zoom = controller;
@@ -778,6 +798,7 @@ export function createCameraView(ctx) {
         renewPending = false;
         try {
             await waitForCaptureIdle();
+            zoom?.dispose();
             zoom = null;
             window.clearInterval(statusTimer);
             watchedTrack?.removeEventListener("ended", requestRecovery);

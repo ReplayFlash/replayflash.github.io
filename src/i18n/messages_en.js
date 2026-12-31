@@ -609,6 +609,7 @@ export const MESSAGES = Object.freeze({
     "shared.openApp": "Use Replay Flash",
     "shared.empty": "No plays published yet.",
     "camera.zoomDigitalFallback": "The camera did not apply native zoom; zoom now crops the image.",
+    "camera.fpsLower": "The camera delivered {0} fps instead of {1} at this resolution.",
     "settings.zoom": "Zoom",
     "settings.zoom.auto": "Automatic (native; crop if it fails)",
     "settings.zoom.digital": "Crop (digital)",
@@ -644,5 +645,16 @@ export const MESSAGES = Object.freeze({
     "sync.error": "Could not sync. Try again.",
     "sync.overwrite.title": "Replace the file on Drive?",
     "sync.overwrite.text": "Drive has a copy from {0}, which may be from another device. Replace it with this device's?",
-    "sync.overwrite.confirm": "Replace"
+    "sync.overwrite.confirm": "Replace",
+    "account.title": "Google account",
+    "account.help": "Used to publish links and sync with Google Drive. The session lasts about 1 hour; after that the app asks you to sign in again.",
+    "account.connected": "Connected as {0} ({1})",
+    "account.connectedEmail": "Connected as {0}",
+    "account.connectedOnly": "Connected",
+    "account.disconnected": "Not connected.",
+    "account.signIn": "Sign in with Google",
+    "account.switch": "Switch account",
+    "account.signOut": "Sign out",
+    "account.signedIn": "Connected to Google.",
+    "account.signedOut": "You signed out of your Google account."
 });

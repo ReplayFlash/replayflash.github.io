@@ -99,7 +99,7 @@ function showView(name, element, active) {
 
 /**
  * Volta do login do Google: publicação abre o diálogo para concluir a ação; sincronização avisa a seção de
- * Configurações para rodar. Login negado ou falho vira aviso.
+ * Configurações para rodar; entrar só avisa. Todo login bem-sucedido avisa a seção Conta Google. Login negado ou falho vira aviso.
  * @param {AuthRedirectResult | null} authResult
  * @param {PublishDialog} publishDialog
  * @param {EventTarget} events
@@ -111,6 +111,11 @@ function resumePublish(authResult, publishDialog, events, showToast) {
         return;
     }
     if (authResult.ok) {
+        emit(events, "google-account-changed", null);
+        if (authResult.action === "signIn") {
+            showToast(t("account.signedIn"));
+            return;
+        }
         if (isSyncAction(authResult.action)) {
             emit(events, "sync-resume", authResult.action);
             return;
@@ -118,7 +123,7 @@ function resumePublish(authResult, publishDialog, events, showToast) {
         publishDialog.open({ resume: authResult.action });
         return;
     }
-    if (authResult.action === null || !isSyncAction(authResult.action)) {
+    if (authResult.action !== "signIn" && (authResult.action === null || !isSyncAction(authResult.action))) {
         setPendingLink(null);
     }
     showToast(t(authResult.error === "denied" ? "publish.loginCancelled" : "publish.loginFailed"));

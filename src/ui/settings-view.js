@@ -18,6 +18,7 @@ import { createSyncSection } from "./sync-section.js";
 import { createCameraDiagnostics } from "./camera-diagnostics.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
 import { createMetricsEditorDialog, metricsCountText } from "./metrics-editor-dialog.js";
+import { createGoogleAccountSection } from "./google-account-section.js";
 import { createPublishSection } from "./publish-section.js";
 import { createTeamEditorDialog, patchTeam } from "./team-editor-dialog.js";
 import { createSelect, createSwitch, setOptions, settingRow, settingsCard } from "./settings-controls.js";
@@ -419,6 +420,7 @@ export function createSettingsView(ctx) {
     const teamEditor = createTeamEditorDialog(ctx, confirm);
     const metricsEditor = createMetricsEditorDialog(ctx, confirm);
     const match = createMatchControls(ctx, teamEditor.open, metricsEditor.open);
+    const account = createGoogleAccountSection(ctx);
     const publish = createPublishSection(ctx);
     const backup = createBackupSection(ctx, confirm);
     const sync = createSyncSection(ctx, confirm);
@@ -658,6 +660,7 @@ export function createSettingsView(ctx) {
         triggerCard,
         appearanceCard,
         advancedCard,
+        account.element,
         publish.element,
         backup.element,
         sync.element,
@@ -671,6 +674,7 @@ export function createSettingsView(ctx) {
         element: root,
         onShow() {
             syncControls();
+            account.refresh();
             publish.refresh();
             void refreshEngineHelp();
             void refreshDevices();

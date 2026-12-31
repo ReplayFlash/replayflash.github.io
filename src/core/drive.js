@@ -3,6 +3,7 @@ import { GOOGLE_API_KEY } from "../config/google.js";
 
 /** @typedef {"unauthorized" | "notFound" | "forbidden" | "network" | "failed"} DriveErrorCode */
 
+const ABOUT_URL = "https://www.googleapis.com/drive/v3/about";
 const FILES_URL = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
 const FILE_ID_PATTERN = /^[A-Za-z0-9_-]{10,200}$/;
@@ -314,6 +315,23 @@ export async function deleteFile(token, fileId) {
             throw error;
         }
     }
+}
+
+/**
+ * Nome e e-mail da conta Google dona do token (basta o escopo drive.file). Resposta sem e-mail vira "failed".
+ * @param {string} token
+ * @returns {Promise<{ name: string, email: string }>}
+ */
+export async function getDriveUser(token) {
+    const params = new URLSearchParams({ fields: "user(displayName,emailAddress)" });
+    const response = await request(`${ABOUT_URL}?${params.toString()}`, { headers: authHeaders(token) });
+    const body = /** @type {{ user?: { displayName?: unknown, emailAddress?: unknown } } | null} */ (await readJson(response));
+    const email = body?.user?.emailAddress;
+    if (typeof email !== "string" || email === "") {
+        throw new DriveError("failed", "invalid user");
+    }
+    const name = body?.user?.displayName;
+    return { name: typeof name === "string" ? name : "", email };
 }
 
 /**

@@ -1,7 +1,16 @@
 // @ts-check
 import { DRIVE_SCOPE, GOOGLE_CLIENT_ID } from "../config/google.js";
 
-/** @typedef {"publish" | "unpublish" | "syncUpload" | "syncDownload"} AuthAction */
+/** @typedef {"publish" | "unpublish" | "syncUpload" | "syncDownload" | "signIn"} AuthAction */
+
+/**
+ * Conta Google conectada (só para mostrar em Configurações; não sai do aparelho).
+ * @typedef {{ name: string, email: string }} SignedInUser
+ */
+
+/**
+ * @typedef {{ selectAccount?: boolean }} LoginOptions
+ */
 
 /**
  * Resultado do retorno do Google. returnHash é para onde voltar (ex.: "#/settings").
@@ -19,12 +28,13 @@ import { DRIVE_SCOPE, GOOGLE_CLIENT_ID } from "../config/google.js";
 
 const REQUEST_KEY = "replay-flash-auth-request";
 const TOKEN_KEY = "replay-flash-google-token";
+const ACCOUNT_KEY = "replay-flash-google-account";
 const REQUEST_MAX_AGE_MS = 15 * 60 * 1000;
 const EXPIRY_MARGIN_MS = 60 * 1000;
-const DEFAULT_RETURN_HASH = "#/settings";
+export const DEFAULT_RETURN_HASH = "#/settings";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
-const AUTH_ACTIONS = /** @type {readonly AuthAction[]} */ (["publish", "unpublish", "syncUpload", "syncDownload"]);
+const AUTH_ACTIONS = /** @type {readonly AuthAction[]} */ (["publish", "unpublish", "syncUpload", "syncDownload", "signIn"]);
 
 /**
  * @param {unknown} value
@@ -93,6 +103,14 @@ export function isSyncAction(action) {
 
 /**
  * @param {unknown} value
+ * @returns {value is SignedInUser}
+ */
+function isSignedInUser(value) {
+    return isRecord(value) && typeof value.name === "string" && typeof value.email === "string" && value.email !== "";
+}
+
+/**
+ * @param {unknown} value
  * @returns {value is StoredToken}
  */
 function isStoredToken(value) {
@@ -123,9 +141,10 @@ export function redirectUri(loc = window.location) {
  * Guarda o pedido e leva o usuário à tela de login do Google (redirecionamento, não popup).
  * @param {AuthAction} action
  * @param {string} returnHash
+ * @param {LoginOptions} [options] selectAccount: o Google mostra a escolha de conta mesmo com uma só conectada
  * @returns {void}
  */
-export function startGoogleLogin(action, returnHash) {
+export function startGoogleLogin(action, returnHash, options = {}) {
     const state = crypto.randomUUID();
     writeSession(REQUEST_KEY, { state, action, returnHash, createdAt: Date.now() });
     const params = new URLSearchParams({
@@ -136,6 +155,9 @@ export function startGoogleLogin(action, returnHash) {
         include_granted_scopes: "true",
         state
     });
+    if (options.selectAccount === true) {
+        params.set("prompt", "select_account");
+    }
     window.location.assign(`${AUTH_URL}?${params.toString()}`);
 }
 
@@ -159,6 +181,7 @@ function outcomeOf(params, request, returnHash) {
     if (accessToken === "" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
         return { ok: false, error: "invalid", action, returnHash };
     }
+    removeSession(ACCOUNT_KEY);
     writeSession(TOKEN_KEY, { accessToken, expiresAt: Date.now() + expiresIn * 1000 });
     return { ok: true, action: request.action, returnHash };
 }
@@ -195,14 +218,34 @@ export function getAccessToken() {
 }
 
 /**
+ * Apaga o token e a conta guardada com ele (mesmo ciclo de vida).
  * @returns {void}
  */
 export function clearAccessToken() {
     removeSession(TOKEN_KEY);
+    removeSession(ACCOUNT_KEY);
 }
 
 /**
- * Revoga o token no Google (erros são ignorados) e sempre apaga o token local.
+ * Conta guardada junto do token; sem conta ou formato inválido devolve null.
+ * @returns {SignedInUser | null}
+ */
+export function getSignedInUser() {
+    const stored = readSession(ACCOUNT_KEY);
+    return isSignedInUser(stored) ? stored : null;
+}
+
+/**
+ * Guarda a conta do token atual (vale até o token ser apagado).
+ * @param {SignedInUser} user
+ * @returns {void}
+ */
+export function setSignedInUser(user) {
+    writeSession(ACCOUNT_KEY, { name: user.name, email: user.email });
+}
+
+/**
+ * Revoga o token no Google (erros são ignorados) e sempre apaga o token e a conta locais.
  * @returns {Promise<void>}
  */
 export async function signOut() {
