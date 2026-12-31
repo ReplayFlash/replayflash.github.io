@@ -497,3 +497,98 @@ button.summary-play {
     max-width: none;
     text-align: left;
 }
+
+/* Seções e cards: ao rolar até eles pelo índice, sobra uma folga em cima do título. */
+
+.summary-section,
+.summary-card {
+    scroll-margin-top: 16px;
+}
+
+/* Índice no topo da visão "Por lance": uma fileira com rolagem horizontal (só ela rola, a tela não). */
+
+.summary-index {
+    display: flex;
+    gap: 8px;
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 2px 2px 6px;
+    scrollbar-width: thin;
+}
+
+.summary-view-switch {
+    width: 100%;
+}
+
+/* "Ver mais (N)" e "Ver menos": botão de largura total, embaixo das primeiras linhas do card. */
+
+.summary-card-more {
+    width: 100%;
+    min-height: 40px;
+    margin-top: 4px;
+}
+
+/* Visão "Por jogador": uma linha por pessoa, com o nome (e o time, quando é o caso) e os créditos. */
+
+.summary-players {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.summary-player-item {
+    margin: 0;
+    padding: 0;
+}
+
+.summary-player {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--rf-border);
+    border-radius: 12px;
+    background: var(--rf-surface);
+    color: var(--rf-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.summary-player:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+.summary-player-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 6px;
+    min-width: 0;
+}
+
+.summary-player-name {
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.summary-player-team {
+    color: var(--rf-text-muted);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
+.summary-player-counts {
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}

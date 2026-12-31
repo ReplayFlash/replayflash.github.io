@@ -15,6 +15,7 @@ import { countMetricPlays, deleteMetricPlays, reassignMetricPlays } from "../cor
 import { metricsFor, newId, sameName } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
+import { createHelpButton } from "./help-button.js";
 import { createPlayReassignDialog } from "./play-reassign-dialog.js";
 import { closeDialog, createSelect, fieldBlock, openDialog, settingRow } from "./settings-controls.js";
 
@@ -382,7 +383,9 @@ export function createMetricsEditorDialog(ctx, confirm) {
         limitNote,
         h("div", { class: "action-row" }, [newButton, restoreButton])
     ]);
-    const footer = h("div", { slot: "footer", class: "dialog-footer" }, [closeButton]);
+    const helpButton = createHelpButton("metrics");
+    helpButton.addEventListener("click", () => closeDialog(dialog));
+    const footer = h("div", { slot: "footer", class: "dialog-footer" }, [helpButton, closeButton]);
     const dialog = h("ui5-dialog", { class: "match-dialog metrics-dialog" }, [body, footer]);
     const host = h("div", { class: "dialog-host" }, [dialog, form.element]);
 

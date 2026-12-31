@@ -18,7 +18,7 @@ import { playItem } from "./summary-play-item.js";
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("./replay-tag-editor.js").PlayPreset} PlayPreset */
 /**
- * Lista aberta a partir de um card: título, dia do Resumo (ou "all"), como escolher os lances entre todos os
+ * Lista aberta a partir de um card: título, dia das Estatísticas (ou "all"), como escolher os lances entre todos os
  * lances já filtrados por esporte e time, e os valores iniciais para "+ Adicionar".
  * @typedef {{ title: string, day: string, select: (plays: Play[]) => Play[], preset: PlayPreset }} PlayListScope
  */
@@ -259,7 +259,7 @@ export function createPlayListDialog(actions) {
     }
 
     /**
-     * Abre a lista do card ou da pessoa. Sem estado salvo, o modo começa em "dia selecionado" se o Resumo está num
+     * Abre a lista do card ou da pessoa. Sem estado salvo, o modo começa em "dia selecionado" se as Estatísticas estão num
      * dia, senão em "todos". Com estado salvo (volta do vídeo), reabre no mesmo modo, dia e posição.
      * @param {PlayListScope} next
      * @param {PlayListState} [saved]

@@ -24,6 +24,7 @@ import { createWakeLock } from "../core/wake-lock.js";
 import { isFullscreen, onFullscreenChange, toggleFullscreen } from "../core/fullscreen.js";
 import { t } from "../i18n/i18n.js";
 import { emit, h, setVisible } from "./dom.js";
+import { createHelpButton } from "./help-button.js";
 import { createTagBar } from "./tag-bar.js";
 import { createPreviewFitter } from "./preview-fit.js";
 import { createZoomControl } from "./zoom-control.js";
@@ -197,7 +198,8 @@ function createStartPanel() {
         h("h2", { class: "start-title" }, [t("camera.idleTitle")]),
         h("p", { class: "start-text" }, [t("camera.idle")]),
         errorStrip,
-        startButton
+        startButton,
+        createHelpButton("record")
     ]);
     return { startPanel, errorStrip, startButton };
 }

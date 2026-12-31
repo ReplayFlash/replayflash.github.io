@@ -41,7 +41,7 @@ function teamsText(teamIds, teams) {
 }
 
 /**
- * Resumo do filtro para a lista. Ex.: "Futebol · Azul, Vermelho", "Vôlei · Todos os times", "Tudo".
+ * Estatísticas do filtro para a lista. Ex.: "Futebol · Azul, Vermelho", "Vôlei · Todos os times", "Tudo".
  * @param {LinkFilter} filter
  * @param {Team[]} teams
  * @returns {string}

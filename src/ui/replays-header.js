@@ -7,6 +7,7 @@ import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/share.js";
 import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
+import { createHelpButton } from "./help-button.js";
 import { createPlayFilterBar } from "./replay-play-filter.js";
 
 /** @typedef {import("../core/replay-store.js").MediaKindFilter} MediaKindFilter */
@@ -108,7 +109,7 @@ export function createKindFilter(onChange) {
 }
 
 /**
- * Linha do resumo: texto à esquerda; à direita, "Selecionar" (fora do modo) ou "Selecionar tudo" + "Cancelar" (no modo).
+ * Linha das estatísticas: texto à esquerda; à direita, "Selecionar" (fora do modo) ou "Selecionar tudo" + "Cancelar" (no modo).
  * @returns {{
  *   row: HTMLElement, summary: HTMLElement, selectButton: HTMLElement,
  *   selectAllButton: HTMLElement, cancelButton: HTMLElement
@@ -125,7 +126,7 @@ export function createSelectRow() {
 }
 
 /**
- * Título com o botão "Resumo" (vai ao resumo de hoje), filtro por tipo, filtro por esporte e time, linha do resumo,
+ * Título com o botão "Estatísticas" (vai às estatísticas de hoje), filtro por tipo, filtro por esporte e time, linha das estatísticas,
  * barra fina de armazenamento e ações em lote.
  * @param {(filter: MediaKindFilter) => void} onFilter
  * @param {(filter: PlayFilter) => void} onPlayFilter
@@ -139,7 +140,7 @@ export function createHeader(onFilter, onPlayFilter, onSummary) {
     const title = h("h1", { class: "view-title" }, [t("replays.title")]);
     const summaryButton = h("ui5-button", { design: "Transparent", icon: "document-text", class: "replays-summary-action" }, [t("replays.day.summary")]);
     summaryButton.addEventListener("click", onSummary);
-    const titleRow = h("div", { class: "replays-title-row" }, [title, summaryButton]);
+    const titleRow = h("div", { class: "replays-title-row" }, [title, createHelpButton("tag"), summaryButton]);
     const storageFill = h("span", { class: "storage-fill" });
     const storageBar = h("div", {
         class: "storage-bar",

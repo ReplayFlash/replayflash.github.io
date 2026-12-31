@@ -17,6 +17,7 @@ import { createBackupSection } from "./backup-section.js";
 import { createSyncSection } from "./sync-section.js";
 import { createCameraDiagnostics } from "./camera-diagnostics.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
+import { createHelpEntry } from "./help-button.js";
 import { createMetricsEditorDialog, metricsCountText } from "./metrics-editor-dialog.js";
 import { createGoogleAccountSection } from "./google-account-section.js";
 import { createPublishSection } from "./publish-section.js";
@@ -387,7 +388,7 @@ function createMatchCard(match) {
             h("p", { class: "card-note" }, [t("settings.metrics.help")]),
             h("div", { class: "action-row" }, [match.metricsButton])
         ])
-    ]);
+    ], "teams");
 }
 
 /**
@@ -630,7 +631,7 @@ export function createSettingsView(ctx) {
         settingRow(t("settings.previewFit"), [capture.previewFitSwitch], t("settings.previewFit.help")),
         settingRow(t("settings.autoRotate"), [capture.autoRotateSwitch], t("settings.autoRotate.help")),
         deviceHelp
-    ]);
+    ], "camera");
     const triggerCard = settingsCard(t("settings.section.triggers"), [
         settingRow(t("settings.keyboard"), [triggers.keyboardSwitch], t("settings.keyboard.help")),
         settingRow(t("settings.gamepad"), [triggers.gamepadSwitch], t("settings.gamepad.help")),
@@ -643,7 +644,7 @@ export function createSettingsView(ctx) {
             triggers.probeLog,
             h("p", { class: "card-note" }, [t("settings.probe.help")])
         ])
-    ]);
+    ], "triggers");
     const appearanceCard = settingsCard(t("settings.section.appearance"), [
         settingRow(t("settings.theme"), [themeSelect])
     ]);
@@ -652,9 +653,10 @@ export function createSettingsView(ctx) {
         engineHelp,
         settingRow(t("settings.zoom"), [zoomSelect], t("settings.zoom.help")),
         h("div", { class: "button-row" }, [diagnosticsButton])
-    ]);
+    ], "camera");
     const dialogs = h("div", { class: "dialog-host" }, [teamEditor.element, metricsEditor.element, confirm.element, diagnostics.element]);
     const root = h("section", { class: "view settings-view" }, [
+        createHelpEntry(),
         captureCard,
         createMatchCard(match),
         triggerCard,

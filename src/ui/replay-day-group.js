@@ -62,7 +62,7 @@ export function youtubeBadges(replay) {
 }
 
 /**
- * Seção de um dia: cabeçalho (rótulo, contagem e botão "Resumo") seguido da grade dos cards.
+ * Seção de um dia: cabeçalho (rótulo, contagem e botão "Estatísticas") seguido da grade dos cards.
  * @param {{ day: string, count: string, cards: HTMLElement[], onSummary: () => void }} options
  * @returns {HTMLElement}
  */

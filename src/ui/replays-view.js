@@ -142,7 +142,7 @@ function setPlaysCheckbox(confirm, replays) {
 }
 
 /**
- * Lances apagados junto com os replays: avisa o Resumo e as outras telas com plays-changed (um evento basta).
+ * Lances apagados junto com os replays: avisa a tela Estatísticas e as outras telas com plays-changed (um evento basta).
  * @param {ReplaySummary[]} replays itens que tinham lance
  * @param {EventTarget} events
  * @returns {void}
@@ -274,7 +274,7 @@ export function createReplaysView(ctx) {
     let selected = null;
     /** @type {Blob | null} */
     let selectedBlob = null;
-    /** Hash da tela que pediu o replay (Resumo); ao fechar o player, volta para ela. */
+    /** Hash da tela que pediu o replay (Estatísticas); ao fechar o player, volta para ela. */
     /** @type {string | null} */
     let requesterHash = null;
     /** @type {ReplaySummary[]} */
@@ -613,7 +613,7 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Seção de um dia: cabeçalho com rótulo, contagem e "Resumo", e os cards do dia.
+     * Seção de um dia: cabeçalho com rótulo, contagem e "Estatísticas", e os cards do dia.
      * @param {{ day: string, replays: ReplaySummary[] }} group
      * @returns {HTMLElement}
      */
@@ -651,8 +651,8 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Botão Resumo: some só no modo seleção, para o título ter a linha toda. Sem replays continua visível,
-     * porque lances sem vídeo ainda aparecem no Resumo.
+     * Botão Estatísticas: some só no modo seleção, para o título ter a linha toda. Sem replays continua visível,
+     * porque lances sem vídeo ainda aparecem nas Estatísticas.
      * @returns {void}
      */
     function renderSummaryButton() {
@@ -660,7 +660,7 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Resumo: com filtro, contagem e tamanho da lista filtrada; sem filtro, uso de armazenamento.
+     * Estatísticas: com filtro, contagem e tamanho da lista filtrada; sem filtro, uso de armazenamento.
      * @returns {void}
      */
     function renderSummary() {
@@ -869,7 +869,7 @@ export function createReplaysView(ctx) {
     }
 
     /**
-     * Volta para a tela que pediu o replay (ex.: Resumo, mesmo dia e filtros) e esquece o pedido.
+     * Volta para a tela que pediu o replay (ex.: Estatísticas, mesmo dia e filtros) e esquece o pedido.
      * Sem pedido pendente, não faz nada.
      * @returns {void}
      */

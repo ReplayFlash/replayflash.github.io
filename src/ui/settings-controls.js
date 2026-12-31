@@ -4,6 +4,7 @@ import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/Switch.js";
 import { asUiInput, h } from "./dom.js";
+import { createHelpButton } from "./help-button.js";
 
 /** @typedef {{ value: string, text: string }} SelectOption */
 
@@ -81,13 +82,15 @@ export function fieldBlock(labelText, control, helpText) {
 }
 
 /**
- * Card de uma seção de ajustes.
+ * Card de uma seção de ajustes. Com helpTopicId, o "?" no canto abre a Ajuda nesse assunto.
  * @param {string} titleText
  * @param {HTMLElement[]} children
+ * @param {string} [helpTopicId] assunto da Ajuda para o botão "?" do card
  * @returns {HTMLElement}
  */
-export function settingsCard(titleText, children) {
-    return h("section", { class: "settings-card" }, [h("h2", { class: "card-title" }, [titleText]), ...children]);
+export function settingsCard(titleText, children, helpTopicId) {
+    const helpSlot = helpTopicId === undefined ? [] : [h("span", { class: "card-help" }, [createHelpButton(helpTopicId)])];
+    return h("section", { class: "settings-card" }, [h("h2", { class: "card-title" }, [titleText]), ...children, ...helpSlot]);
 }
 
 /**

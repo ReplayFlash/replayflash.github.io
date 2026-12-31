@@ -1,0 +1,85 @@
+/* Página de Ajuda e a entrada "Ajuda" de Configurações. Largura máxima de 760px no desktop; as margens de safe-area vêm de .view. */
+
+.help-view {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 16px 24px;
+}
+
+.help-view > * {
+    width: 100%;
+    max-width: 760px;
+    box-sizing: border-box;
+}
+
+.help-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.help-title {
+    margin: 0;
+}
+
+.help-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.help-topic {
+    width: 100%;
+}
+
+.help-body {
+    padding: 4px 16px 16px;
+    font-size: 0.95rem;
+    line-height: 1.45;
+}
+
+.help-body p {
+    margin: 0 0 8px;
+}
+
+.help-body ol,
+.help-body ul {
+    margin: 0 0 10px;
+    padding-left: 22px;
+}
+
+.help-body li {
+    margin-bottom: 4px;
+}
+
+.help-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.help-entry-button {
+    width: 100%;
+}
+
+@media (max-width: 359px) {
+    .help-view {
+        padding-inline: 10px;
+    }
+}
+
+.settings-card:has(> .card-help) {
+    position: relative;
+}
+
+.settings-card:has(> .card-help) > .card-title {
+    padding-right: 48px;
+}
+
+.card-help {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+}

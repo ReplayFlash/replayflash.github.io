@@ -2,11 +2,13 @@
 
 import { MESSAGES as PT_MESSAGES } from "./messages_pt.js";
 import { MESSAGES as EN_MESSAGES } from "./messages_en.js";
+import { HELP_MESSAGES as PT_HELP } from "./help_pt.js";
+import { HELP_MESSAGES as EN_HELP } from "./help_en.js";
 
 /** @typedef {"pt" | "en"} Language */
 
 /** @type {Record<Language, Readonly<Record<string, string>>>} */
-const DICTIONARIES = { pt: PT_MESSAGES, en: EN_MESSAGES };
+const DICTIONARIES = { pt: { ...PT_MESSAGES, ...PT_HELP }, en: { ...EN_MESSAGES, ...EN_HELP } };
 
 /**
  * @returns {Language}

@@ -2,6 +2,8 @@
 
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Icon.js";
+import "@ui5/webcomponents/dist/SegmentedButton.js";
+import "@ui5/webcomponents/dist/SegmentedButtonItem.js";
 import "@ui5/webcomponents-icons/dist/add.js";
 import "@ui5/webcomponents-icons/dist/copy.js";
 import "@ui5/webcomponents-icons/dist/download.js";
@@ -13,8 +15,8 @@ import "@ui5/webcomponents-icons/dist/world.js";
 import { SPORTS } from "../config/constants.js";
 import { buildReplaysArchive } from "../core/export.js";
 import {
-    buildCsv, buildDaySummaryText, buildKeeperStats, buildStats, dayKey, groupPlaysByDay, withDay,
-    playsOfCard, playsOfEntry, playsOfKeeper, playsOfKeepers
+    buildCsv, buildDaySummaryText, buildKeeperStats, buildPlayerStats, buildStats, dayKey, groupPlaysByDay, isConcededCard,
+    parseCardKey, playsOfCard, playsOfEntry, playsOfKeeper, playsOfKeepers, playsOfPlayer, withDay
 } from "../core/match-report.js";
 import { sportLabel } from "../core/metric-labels.js";
 import { deletePlay, listPlays } from "../core/play-store.js";
@@ -24,10 +26,13 @@ import { metricsFor } from "../core/settings.js";
 import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
 import { t } from "../i18n/i18n.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
+import { createHelpButton } from "./help-button.js";
 import { emit, h } from "./dom.js";
 import { createPlayListDialog } from "./summary-play-dialog.js";
 import { playItem, teamNameOf } from "./summary-play-item.js";
 import { createTagEditor } from "./replay-tag-editor.js";
+import { sectionIndex } from "./summary-index.js";
+import { playerList } from "./summary-players.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Sport} Sport */
@@ -37,6 +42,21 @@ import { createTagEditor } from "./replay-tag-editor.js";
 /** @typedef {import("../core/match-report.js").StatCard} StatCard */
 /** @typedef {import("../core/match-report.js").RankingEntry} RankingEntry */
 /** @typedef {import("../core/match-report.js").KeeperStat} KeeperStat */
+/** @typedef {import("../core/match-report.js").PlayerStat} PlayerStat */
+/** @typedef {import("./summary-index.js").IndexEntry} IndexEntry */
+/** Visão da tela: "play" por tipo de lance (cards), "player" por pessoa. @typedef {"play" | "player"} ViewMode */
+/**
+ * Como desenhar um card de tipo de lance: esporte e time visíveis, lista expandida e ações.
+ * @typedef {{ showSport: boolean, showTeam: boolean, expanded: boolean, onToggle: () => void, handlers: CardHandlers }} CardOptions
+ */
+/**
+ * Como desenhar o card de goleiros: time visível, lista expandida e ações.
+ * @typedef {{ showTeam: boolean, expanded: boolean, onToggle: () => void, onKeeper: (name: string) => void, onAll: () => void }} KeepersOptions
+ */
+/**
+ * Totais por tipo de lance: a seção e, para o índice, cada card com o rótulo e o elemento.
+ * @typedef {{ element: HTMLElement, anchors: IndexEntry[] }} Totals
+ */
 /** @typedef {import("./replay-tag-editor.js").PlayPreset} PlayPreset */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /**
@@ -79,8 +99,10 @@ import { createTagEditor } from "./replay-tag-editor.js";
 const ALL = "all";
 const ALL_DAYS = "all";
 const LIST_PARAM = "list";
-const SECOND_SUFFIX = "/second";
-const THIRD_SEGMENT = "/third:";
+const MODE_PLAY = /** @type {ViewMode} */ ("play");
+const MODE_PLAYER = /** @type {ViewMode} */ ("player");
+const PREVIEW_ROWS = 5;
+const KEEPERS_KEY = "keepers";
 const SPORT_LIST = /** @type {Sport[]} */ ([...SPORTS]);
 /** @type {PlayPreset} */
 const EMPTY_PRESET = { sport: null, metricId: "", player: "", second: "", third: "" };
@@ -202,8 +224,8 @@ function metricOrder(settings) {
  * @returns {number}
  */
 function cardRank(card, order) {
-    const metricKey = card.key.split("/").slice(0, 2).join("/");
-    return (order.get(metricKey) ?? order.size) + cardOffset(card);
+    const { sport, metricId } = parseCardKey(card.key);
+    return (order.get(`${sport}/${metricId}`) ?? order.size) + cardOffset(card);
 }
 
 /**
@@ -212,10 +234,11 @@ function cardRank(card, order) {
  * @returns {number}
  */
 function cardOffset(card) {
-    if (card.key.endsWith(SECOND_SUFFIX)) {
+    const { role } = parseCardKey(card.key);
+    if (role === "second") {
         return 0.5;
     }
-    return isThirdCard(card) ? 0.75 : 0;
+    return role === "third" ? 0.75 : 0;
 }
 
 /**
@@ -224,7 +247,7 @@ function cardOffset(card) {
  * @returns {Sport}
  */
 function sportOfCard(card) {
-    return /** @type {Sport} */ (card.key.split("/")[0]);
+    return parseCardKey(card.key).sport;
 }
 
 /**
@@ -233,7 +256,7 @@ function sportOfCard(card) {
  * @returns {boolean}
  */
 function isThirdCard(card) {
-    return card.key.includes(THIRD_SEGMENT);
+    return parseCardKey(card.key).role === "third";
 }
 
 /**
@@ -252,12 +275,12 @@ function presetName(name) {
  * @returns {PlayPreset}
  */
 function presetFor(card, name) {
-    const [sport, metricId] = card.key.split("/");
-    const preset = { sport: /** @type {Sport} */ (sport), metricId, player: "", second: "", third: "" };
-    if (card.key.endsWith(SECOND_SUFFIX)) {
+    const { sport, metricId, role } = parseCardKey(card.key);
+    const preset = { sport, metricId, player: "", second: "", third: "" };
+    if (role === "second") {
         return { ...preset, second: name };
     }
-    if (isThirdCard(card)) {
+    if (role === "third") {
         return { ...preset, third: name };
     }
     return { ...preset, player: name };
@@ -341,11 +364,12 @@ function viewAllButton(onClick) {
  * @param {RankingEntry} entry
  * @param {number} index
  * @param {number} total
+ * @param {boolean} showTeam
  * @param {(entry: RankingEntry) => void} onPick
  * @returns {HTMLElement}
  */
-function rankRow(entry, index, total, onPick) {
-    const name = entry.team ? [entry.name, h("span", { class: "summary-rank-team" }, [entry.team])] : [entry.name];
+function rankRow(entry, index, total, showTeam, onPick) {
+    const name = showTeam && entry.team ? [entry.name, h("span", { class: "summary-rank-team" }, [entry.team])] : [entry.name];
     const fill = h("span", { class: "summary-rank-fill" });
     fill.style.width = `${Math.round((entry.count / total) * 100)}%`;
     const button = h("button", { type: "button", class: "summary-rank" }, [
@@ -359,67 +383,131 @@ function rankRow(entry, index, total, onPick) {
 }
 
 /**
- * Card de um tipo de lance (ou de uma 2ª/3ª pessoa): título · total, ranking e "Ver todos os lances".
+ * Só as primeiras linhas do card, a menos que ele esteja expandido.
+ * @template T
+ * @param {T[]} rows
+ * @param {boolean} expanded
+ * @returns {T[]}
+ */
+function visibleRows(rows, expanded) {
+    return expanded ? rows : rows.slice(0, PREVIEW_ROWS);
+}
+
+/**
+ * Botão "Ver mais (N)" (N = linhas escondidas) ou "Ver menos"; null quando o card cabe nas primeiras linhas.
+ * @param {number} total linhas do card
+ * @param {boolean} expanded
+ * @param {() => void} onToggle
+ * @returns {HTMLElement | null}
+ */
+function moreButton(total, expanded, onToggle) {
+    if (total <= PREVIEW_ROWS) {
+        return null;
+    }
+    const label = expanded ? t("summary.showLess") : t("summary.showMore", total - PREVIEW_ROWS);
+    const button = h("ui5-button", { design: "Transparent", class: "summary-card-more" }, [label]);
+    button.addEventListener("click", onToggle);
+    return button;
+}
+
+/**
+ * Só há um time nos lances visíveis (depois dos filtros): então o nome do time some das linhas.
+ * @param {Play[]} plays
+ * @returns {boolean}
+ */
+function hasOneTeam(plays) {
+    return new Set(plays.map(teamKeyOf)).size <= 1;
+}
+
+/**
+ * Cards na ordem de exibição (tipo de lance, 2ª pessoa, 3ª pessoa).
+ * @param {StatCard[]} cards
+ * @param {Map<string, number>} order
+ * @returns {StatCard[]}
+ */
+function sortedCards(cards, order) {
+    return [...cards].sort((a, b) => cardRank(a, order) - cardRank(b, order));
+}
+
+/**
+ * Card de um tipo de lance (ou de uma 2ª/3ª pessoa): título · total, ranking (5 primeiras linhas, "Ver mais") e
+ * "Ver todos os lances".
  * @param {StatCard} card
- * @param {boolean} showSport mostra o esporte em cima do título (quando o resumo mistura esportes)
- * @param {CardHandlers} handlers
+ * @param {CardOptions} options
  * @returns {HTMLElement}
  */
-function statCard(card, showSport, handlers) {
+function statCard(card, options) {
+    const { showSport, showTeam, expanded, onToggle, handlers } = options;
     /** @type {HTMLElement[]} */
     const head = [];
     if (showSport) {
         head.push(h("span", { class: "summary-card-sport" }, [sportLabel(sportOfCard(card))]));
     }
     head.push(h("h3", { class: "summary-card-title" }, [t("summary.cardTitle", card.title, card.total)]));
-    const rows = card.ranking.map((entry, index) => rankRow(entry, index, card.total, handlers.onEntry));
-    return h("article", { class: "summary-card" }, [...head, h("ol", { class: "summary-ranking" }, rows), viewAllButton(handlers.onAll)]);
+    const rows = visibleRows(card.ranking, expanded).map((entry, index) => rankRow(entry, index, card.total, showTeam, handlers.onEntry));
+    const nodes = [...head, h("ol", { class: "summary-ranking" }, rows)];
+    const more = moreButton(card.ranking.length, expanded, onToggle);
+    if (more) {
+        nodes.push(more);
+    }
+    nodes.push(viewAllButton(handlers.onAll));
+    return h("article", { class: "summary-card" }, nodes);
 }
 
 /**
  * Uma linha de goleiro: posição, nome (toque abre os lances dele), time pequeno e os três números.
  * @param {KeeperStat} keeper
  * @param {number} index
+ * @param {boolean} showTeam
  * @param {(name: string) => void} onKeeper
  * @returns {HTMLElement}
  */
-function keeperRow(keeper, index, onKeeper) {
+function keeperRow(keeper, index, showTeam, onKeeper) {
     const nameParts = [h("span", { class: "summary-keeper-name" }, [keeper.name])];
-    if (keeper.team) {
+    if (showTeam && keeper.team) {
         nameParts.push(h("span", { class: "summary-keeper-team" }, [keeper.team]));
     }
     const body = h("button", { type: "button", class: "summary-keeper-body" }, nameParts);
     body.addEventListener("click", () => onKeeper(keeper.name));
+    const pct = keeper.savePct === null ? "—" : `${keeper.savePct}%`;
     return h("li", { class: "summary-keeper" }, [
         h("span", { class: "summary-rank-pos" }, [String(index + 1)]),
         body,
         h("span", { class: "summary-keeper-stat" }, [String(keeper.conceded)]),
         h("span", { class: "summary-keeper-stat" }, [String(keeper.saves)]),
-        h("span", { class: "summary-keeper-stat" }, [`${keeper.savePct}%`])
+        h("span", { class: "summary-keeper-stat" }, [pct])
     ]);
 }
 
 /**
- * Card "Goleiros" (largura total): dica, cabeçalho com os rótulos curtos e uma linha por goleiro, mais vazado primeiro.
+ * Card "Goleiros" (largura total): dica, nota do %, cabeçalho com os rótulos curtos e uma linha por goleiro (5 primeiros,
+ * "Ver mais"). Quem sofreu mais gols vem primeiro.
  * @param {KeeperStat[]} keepers já ordenados
- * @param {{ onKeeper: (name: string) => void, onAll: () => void }} handlers
+ * @param {KeepersOptions} options
  * @returns {HTMLElement}
  */
-function keepersCard(keepers, handlers) {
+function keepersCard(keepers, options) {
+    const { showTeam, expanded, onToggle, onKeeper, onAll } = options;
     const labels = [t("report.keepers.conceded"), t("report.keepers.saves"), t("report.keepers.pct")];
     const head = h("div", { class: "summary-keeper summary-keeper-head" }, [
         h("span", {}),
         h("span", {}),
         ...labels.map((label) => h("span", { class: "summary-keeper-stat" }, [label]))
     ]);
-    const rows = keepers.map((keeper, index) => keeperRow(keeper, index, handlers.onKeeper));
-    return h("article", { class: "summary-card summary-card-wide" }, [
+    const rows = visibleRows(keepers, expanded).map((keeper, index) => keeperRow(keeper, index, showTeam, onKeeper));
+    const nodes = [
         h("h3", { class: "summary-card-title" }, [t("report.keepers.title")]),
         h("p", { class: "summary-hint" }, [t("report.keepers.hint")]),
+        h("p", { class: "summary-hint" }, [t("report.keepers.note")]),
         head,
-        h("ol", { class: "summary-keepers" }, rows),
-        viewAllButton(handlers.onAll)
-    ]);
+        h("ol", { class: "summary-keepers" }, rows)
+    ];
+    const more = moreButton(keepers.length, expanded, onToggle);
+    if (more) {
+        nodes.push(more);
+    }
+    nodes.push(viewAllButton(onAll));
+    return h("article", { class: "summary-card summary-card-wide" }, nodes);
 }
 
 /**
@@ -455,6 +543,10 @@ export function createSummaryView(ctx, shared = null) {
     let savedList = null;
     /** Lista a reabrir assim que os dados carregarem. @type {SavedList | null} */
     let pendingList = null;
+    /** Visão escolhida; fica na memória enquanto o app está aberto. @type {ViewMode} */
+    let viewMode = MODE_PLAY;
+    /** Cards com a lista expandida ("Ver mais"), pela chave do card. @type {Set<string>} */
+    const expandedCards = new Set();
     const body = h("div", { class: "summary-body" });
     // Sem shared, o chamador é o app e ctx traz o AppContext completo (com gatilhos, que o editor não usa).
     const editor = shared === null ? createTagEditor(/** @type {AppContext} */ (ctx)) : null;
@@ -474,7 +566,8 @@ export function createSummaryView(ctx, shared = null) {
         backButton.addEventListener("click", () => {
             window.location.hash = "#/replays";
         });
-        return h("header", { class: "summary-topbar" }, [backButton, h("h1", { class: "view-title" }, [t("summary.title")])]);
+        const title = h("h1", { class: "view-title" }, [t("summary.title")]);
+        return h("header", { class: "summary-topbar" }, [backButton, title, createHelpButton("stats")]);
     }
 
     /**
@@ -644,6 +737,31 @@ export function createSummaryView(ctx, shared = null) {
     }
 
     /**
+     * Abre ou recolhe a lista de um card ("Ver mais" / "Ver menos") e redesenha.
+     * @param {string} key chave do card, ou KEEPERS_KEY
+     * @returns {void}
+     */
+    function toggleExpanded(key) {
+        if (expandedCards.has(key)) {
+            expandedCards.delete(key);
+        } else {
+            expandedCards.add(key);
+        }
+        render();
+    }
+
+    /**
+     * Troca a visão ("Por lance" / "Por jogador") pelo seletor e redesenha.
+     * @param {Event} event
+     * @returns {void}
+     */
+    function onViewChange(event) {
+        const selected = /** @type {CustomEvent<{ selectedItems: HTMLElement[] }>} */ (event).detail.selectedItems[0];
+        viewMode = selected?.dataset.mode === MODE_PLAYER ? MODE_PLAYER : MODE_PLAY;
+        render();
+    }
+
+    /**
      * @param {StatCard} card
      * @returns {CardHandlers}
      */
@@ -656,6 +774,15 @@ export function createSummaryView(ctx, shared = null) {
             ),
             onAll: () => openPlayList(t("summary.allPlaysTitle", card.title), (all) => playsOfCard(all, card.key), presetFor(card, ""))
         };
+    }
+
+    /**
+     * Lista de lances de uma pessoa (visão "Por jogador"): todos os créditos dela, como "Ver todos os lances".
+     * @param {string} name
+     * @returns {void}
+     */
+    function openPlayer(name) {
+        openPlayList(name, (all) => playsOfPlayer(all, name), EMPTY_PRESET);
     }
 
     /**
@@ -733,25 +860,71 @@ export function createSummaryView(ctx, shared = null) {
             const options = [{ key: ALL, label: t("summary.all") }, ...scope.teams];
             rows.push(chipRow(t("summary.team"), options, scope.team, (team) => pick({ team })));
         }
+        rows.push(viewSwitch());
         return rows;
     }
 
     /**
+     * Seletor "Por lance | Por jogador", logo abaixo dos filtros.
+     * @returns {HTMLElement}
+     */
+    function viewSwitch() {
+        const byPlay = h("ui5-segmented-button-item", { "data-mode": MODE_PLAY, selected: viewMode === MODE_PLAY }, [t("summary.mode.byPlay")]);
+        const byPlayer = h("ui5-segmented-button-item", { "data-mode": MODE_PLAYER, selected: viewMode === MODE_PLAYER }, [t("summary.mode.byPlayer")]);
+        const switcher = h("ui5-segmented-button", { class: "summary-view-switch", "accessible-name": t("summary.mode.label") }, [byPlay, byPlayer]);
+        switcher.addEventListener("selection-change", onViewChange);
+        return switcher;
+    }
+
+    /**
+     * Cards de tipo de lance (e o de goleiros) com o índice. Com goleiros, o card "Gols sofridos" some: a tabela já mostra.
      * @param {Scope} scope
      * @param {Settings} settings
-     * @returns {HTMLElement}
+     * @returns {Totals}
      */
     function totalsSection(scope, settings) {
         const order = metricOrder(settings);
         const showSport = scope.sport === ALL && scope.sports.length > 1;
-        const cards = [...buildStats(scope.plays).cards]
-            .sort((a, b) => cardRank(a, order) - cardRank(b, order))
-            .map((card) => statCard(card, showSport && !isThirdCard(card), cardHandlers(card)));
+        const showTeam = !hasOneTeam(scope.plays);
         const keepers = buildKeeperStats(scope.plays);
+        const cards = sortedCards(buildStats(scope.plays).cards, order).filter((card) => keepers.length === 0 || !isConcededCard(card));
+        const built = cards.map((card) => ({
+            label: t("summary.cardTitle", card.title, card.total),
+            element: statCard(card, {
+                showSport: showSport && !isThirdCard(card),
+                showTeam,
+                expanded: expandedCards.has(card.key),
+                onToggle: () => toggleExpanded(card.key),
+                handlers: cardHandlers(card)
+            })
+        }));
         if (keepers.length > 0) {
-            cards.push(keepersCard(keepers, { onKeeper: openKeeper, onAll: openAllKeepers }));
+            built.push({
+                label: t("report.keepers.title"),
+                element: keepersCard(keepers, {
+                    showTeam,
+                    expanded: expandedCards.has(KEEPERS_KEY),
+                    onToggle: () => toggleExpanded(KEEPERS_KEY),
+                    onKeeper: openKeeper,
+                    onAll: openAllKeepers
+                })
+            });
         }
-        return section(t("summary.totals"), h("div", { class: "summary-cards" }, cards));
+        return {
+            element: section(t("summary.totals"), h("div", { class: "summary-cards" }, built.map((item) => item.element))),
+            anchors: built.map((item) => ({ label: item.label, target: item.element }))
+        };
+    }
+
+    /**
+     * Visão "Por jogador": uma linha por pessoa (com os filtros de dia e time), tocar abre os lances dela.
+     * @param {Scope} scope
+     * @returns {HTMLElement}
+     */
+    function playersSection(scope) {
+        const cardKeys = sortedCards(buildStats(scope.plays).cards, metricOrder(ctx.getSettings())).map((card) => card.key);
+        const stats = buildPlayerStats(scope.plays, cardKeys);
+        return section(t("summary.playersTitle"), playerList(stats, !hasOneTeam(scope.plays), openPlayer));
     }
 
     /**
@@ -764,7 +937,21 @@ export function createSummaryView(ctx, shared = null) {
         const withDate = scope.day === ALL_DAYS;
         const missingText = shared === null ? null : t("shared.noVideo");
         const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay, withDate, missingText)]));
-        return section(t("summary.timeline"), h("ol", { class: "summary-plays" }, items));
+        const title = withDate ? t("summary.plays") : t("summary.timeline");
+        return section(title, h("ol", { class: "summary-plays" }, items));
+    }
+
+    /**
+     * Visão "Por lance": índice de seções, totais por tipo (com goleiros) e linha do tempo.
+     * @param {Scope} scope
+     * @param {Settings} settings
+     * @returns {HTMLElement[]}
+     */
+    function byPlayNodes(scope, settings) {
+        const totals = totalsSection(scope, settings);
+        const timeline = timelineSection(scope);
+        const index = sectionIndex([...totals.anchors, { label: t("summary.plays"), target: timeline }]);
+        return [index, totals.element, timeline];
     }
 
     /**
@@ -841,7 +1028,7 @@ export function createSummaryView(ctx, shared = null) {
         if (scope.plays.length === 0) {
             return [h("p", { class: "summary-empty" }, [t("summary.filteredEmpty")])];
         }
-        const nodes = [totalsSection(scope, settings), timelineSection(scope)];
+        const nodes = viewMode === MODE_PLAYER ? [playersSection(scope)] : byPlayNodes(scope, settings);
         if (scope.untagged > 0) {
             nodes.push(h("p", { class: "summary-note" }, [t("report.untagged", scope.untagged)]));
         }
@@ -849,7 +1036,7 @@ export function createSummaryView(ctx, shared = null) {
     }
 
     /**
-     * Resumo sem lances: no resumo normal, convite para adicionar; no link público, só o aviso.
+     * Estatísticas sem lances: no resumo normal, convite para adicionar; no link público, só o aviso.
      * @returns {HTMLElement[]}
      */
     function emptyNodes() {

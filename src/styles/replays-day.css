@@ -49,7 +49,8 @@
     white-space: nowrap;
 }
 
-.replays-summary-action {
+.replays-summary-action,
+.replays-title-row > ui5-button {
     flex: none;
 }
 

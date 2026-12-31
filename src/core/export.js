@@ -60,7 +60,7 @@ function countUntagged(summaries, day) {
 }
 
 /**
- * Resumo por dia (texto) e planilha CSV, a partir dos lances dos replays informados.
+ * Estatísticas por dia (texto) e planilha CSV, a partir dos lances dos replays informados.
  * @param {ReplaySummary[]} summaries
  * @param {number} lastModified
  * @returns {ZipEntry[]}

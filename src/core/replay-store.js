@@ -264,7 +264,7 @@ async function deleteLinkedPlays(transaction, ids) {
 
 /**
  * Apaga os replays informados e seus vídeos numa única transação. Por padrão, os lances ficam no histórico, sem vídeo.
- * Com withPlays, os lances ligados a esses replays também são apagados (somem do Resumo).
+ * Com withPlays, os lances ligados a esses replays também são apagados (somem do Estatísticas).
  * @param {string[]} ids
  * @param {{ withPlays?: boolean }} [options]
  * @returns {Promise<void>}

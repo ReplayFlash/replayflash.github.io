@@ -13,6 +13,8 @@ import { isSyncAction } from "../core/google-auth.js";
 import { setPendingLink, sharedFileIdFromHash } from "../core/publication.js";
 import { createCameraView } from "./camera-view.js";
 import { emit, h, setVisible } from "./dom.js";
+import { getHelpReturn } from "./help-button.js";
+import { createHelpView } from "./help-view.js";
 import { createPublishDialog } from "./publish-dialog.js";
 import { createReplayBubble } from "./replay-bubble.js";
 import { createReplaysView } from "./replays-view.js";
@@ -38,7 +40,9 @@ const NAV_ITEMS = [
 ];
 /** Telas fora das abas; a aba indicada fica marcada enquanto a tela está aberta. */
 /** @type {Record<string, string>} */
-const SUB_ROUTES = { summary: "replays" };
+const SUB_ROUTES = { summary: "replays", help: "settings" };
+/** Para onde o "Voltar" da Ajuda vai quando não há tela anterior (ex.: a página abriu direto em #/help). */
+const HELP_FALLBACK_HASH = "#/settings";
 
 /**
  * Rota e parâmetros da hash, por exemplo "#/summary?day=2026-12-29" vira "summary" com day.
@@ -48,6 +52,16 @@ function parseHash() {
     const [path = "", query = ""] = window.location.hash.replace(/^#\//, "").split("?");
     const known = NAV_ITEMS.some((item) => item.route === path) || Object.hasOwn(SUB_ROUTES, path);
     return { route: known ? path : DEFAULT_ROUTE, params: new URLSearchParams(query) };
+}
+
+/**
+ * Aba que fica marcada enquanto a Ajuda está aberta: a aba da tela de origem (Câmera, Replays ou Configurações).
+ * @returns {string}
+ */
+function helpOriginTab() {
+    const path = getHelpReturn().replace(/^#\//, "").split("?")[0];
+    const tab = SUB_ROUTES[path] ?? path;
+    return NAV_ITEMS.some((item) => item.route === tab) ? tab : "settings";
 }
 
 /**
@@ -184,6 +198,9 @@ export function mountApp(root, updates, authResult = null) {
     /** @type {Partial<Record<string, View>>} */
     const views = {
         camera: createCameraView(ctx),
+        help: createHelpView(() => {
+            window.location.hash = getHelpReturn() || HELP_FALLBACK_HASH;
+        }),
         replays: createReplaysView(ctx),
         settings: createSettingsView(ctx),
         summary: createSummaryView(ctx)
@@ -206,7 +223,7 @@ export function mountApp(root, updates, authResult = null) {
      * @returns {void}
      */
     function syncNavigation(route) {
-        const tabRoute = SUB_ROUTES[route] ?? route;
+        const tabRoute = route === "help" ? helpOriginTab() : (SUB_ROUTES[route] ?? route);
         for (const tab of tabs) {
             if (tab.dataset.route === tabRoute) {
                 tab.setAttribute("aria-current", "page");
