@@ -19,6 +19,7 @@ import { t } from "../i18n/i18n.js";
 import { matchesSearch } from "../core/text-search.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { createSearchField } from "./search-list.js";
+import { createTeamPhotoField } from "./team-photo-field.js";
 import { createPlayReassignDialog } from "./play-reassign-dialog.js";
 import { closeDialog, fieldBlock, openDialog } from "./settings-controls.js";
 
@@ -120,13 +121,14 @@ function createImportPanel(ctx, onImport) {
  */
 export function createTeamEditorDialog(ctx, confirm) {
     /** @type {Draft} */
-    let draft = { team: { id: "", name: "", sport: "generic", active: true, players: [] }, players: [], playChanges: [] };
+    let draft = { team: { id: "", name: "", sport: "generic", active: true, players: [], photo: "" }, players: [], playChanges: [] };
     let saving = false;
     const nameInput = h("ui5-input", { maxlength: TEAM_NAME_MAX, placeholder: t("team.namePlaceholder"), "accessible-name": t("team.name") });
     const playerInput = h("ui5-input", { maxlength: PLAYER_NAME_MAX, placeholder: t("settings.players.placeholder"), "accessible-name": t("settings.players.placeholder") });
     const playerSearch = createSearchField(t("search.players"), () => renderPlayers());
     const playerList = h("div", { class: "player-list" });
     const importPanel = createImportPanel(ctx, importText);
+    const photoField = createTeamPhotoField((message) => ctx.showToast(message));
     const addPlayerButton = h("ui5-button", { icon: "add" }, [t("settings.players.add")]);
     const importButton = h("ui5-button", { design: "Transparent", icon: "upload" }, [t("settings.players.import")]);
     const exportButton = h("ui5-button", { design: "Transparent", icon: "download" }, [t("settings.players.export")]);
@@ -136,6 +138,7 @@ export function createTeamEditorDialog(ctx, confirm) {
     const dangerZone = h("div", { class: "danger-zone" }, [deleteButton]);
     const body = h("div", { class: "match-dialog-body" }, [
         fieldBlock(t("team.name"), nameInput, t("team.nameHelp")),
+        photoField.element,
         h("div", { class: "match-field" }, [
             h("span", { class: "setting-label" }, [t("settings.players")]),
             h("p", { class: "card-note" }, [t("team.playersHelp")]),
@@ -361,7 +364,7 @@ export function createTeamEditorDialog(ctx, confirm) {
             return;
         }
         const { teams } = ctx.getSettings();
-        const changes = { name: String(asUiInput(nameInput).value).trim(), players: draft.players };
+        const changes = { name: String(asUiInput(nameInput).value).trim(), players: draft.players, photo: photoField.photo() };
         const next = saved ? patchTeam(teams, draft.team.id, changes) : [...teams, { ...draft.team, ...changes }];
         ctx.updateSettings({ teams: next });
         closeDialog(dialog);
@@ -380,6 +383,7 @@ export function createTeamEditorDialog(ctx, confirm) {
     function open(team) {
         draft = { team, players: team.players.map((player) => ({ ...player })), playChanges: [] };
         asUiInput(nameInput).value = team.name;
+        photoField.show(team.name, team.photo);
         setVisible(dangerZone, isSaved(team.id));
         importPanel.reset();
         playerSearch.reset();
@@ -387,6 +391,7 @@ export function createTeamEditorDialog(ctx, confirm) {
         openDialog(dialog);
     }
 
+    nameInput.addEventListener("input", () => photoField.setName(String(asUiInput(nameInput).value).trim()));
     importButton.addEventListener("click", () => importPanel.toggle());
     exportButton.addEventListener("click", exportPlayers);
     addPlayerButton.addEventListener("click", addPlayer);

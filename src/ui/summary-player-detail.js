@@ -4,14 +4,18 @@ import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Icon.js";
 import "@ui5/webcomponents-icons/dist/list.js";
 import "@ui5/webcomponents-icons/dist/slim-arrow-right.js";
+import { withEmoji } from "../core/metric-labels.js";
 import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
+import { createCopyButton } from "./copy-button.js";
+import { initialsOf } from "./team-badge.js";
 
 /** @typedef {import("../core/match-report.js").PlayerDetail} PlayerDetail */
 /** @typedef {import("../core/match-report.js").PlayerCount} PlayerCount */
+/** @typedef {import("./summary-players.js").CardLabels} CardLabels */
 /**
  * Ações da tela do jogador: abrir a lista de uma estatística dele, ou todos os lances dele.
- * @typedef {{ onStat: (stat: PlayerCount) => void, onAll: () => void }} PlayerDetailHandlers
+ * @typedef {{ onStat: (stat: PlayerCount) => void, onAll: () => void, onCopy: () => void }} PlayerDetailHandlers
  */
 
 /**
@@ -21,17 +25,6 @@ import { h } from "./dom.js";
  */
 function savePctText(savePct) {
     return savePct === null ? "—" : `${savePct}%`;
-}
-
-/**
- * Iniciais do nome para o avatar (primeira letra das duas primeiras palavras); "?" quando não há letras.
- * @param {string} name
- * @returns {string}
- */
-export function initialsOf(name) {
-    const words = name.match(/\p{L}+/gu) ?? [];
-    const letters = words.slice(0, 2).map((word) => word.charAt(0)).join("").toUpperCase();
-    return letters === "" ? "?" : letters;
 }
 
 /**
@@ -67,11 +60,12 @@ function keeperBlock(keeper) {
  * Uma estatística da pessoa: título à esquerda, número em negrito e chevron; tocar abre a lista desses lances.
  * @param {PlayerCount} stat
  * @param {(stat: PlayerCount) => void} onStat
+ * @param {(key: string) => string} emojiOf
  * @returns {HTMLElement}
  */
-function statRow(stat, onStat) {
+function statRow(stat, onStat, emojiOf) {
     const button = h("button", { type: "button", class: "summary-stat" }, [
-        h("span", { class: "summary-stat-title" }, [stat.title]),
+        h("span", { class: "summary-stat-title" }, [withEmoji(emojiOf(stat.key), stat.title)]),
         h("span", { class: "summary-stat-count" }, [String(stat.count)]),
         h("ui5-icon", { name: "slim-arrow-right", class: "summary-stat-chevron" })
     ]);
@@ -85,20 +79,21 @@ function statRow(stat, onStat) {
  * @param {PlayerDetail} detail
  * @param {boolean} showTeam
  * @param {PlayerDetailHandlers} handlers
+ * @param {CardLabels} labels escudo do time e figurinha
  * @returns {HTMLElement}
  */
-export function playerDetailView(detail, showTeam, handlers) {
+export function playerDetailView(detail, showTeam, handlers, labels) {
     const avatar = h("span", { class: "summary-avatar", "aria-hidden": "true" }, [initialsOf(detail.name)]);
     const titleParts = [h("span", { class: "summary-detail-name" }, [detail.name])];
     if (showTeam && detail.team) {
-        titleParts.push(h("span", { class: "summary-player-team" }, [detail.team]));
+        titleParts.push(h("span", { class: "summary-player-team" }, [labels.logoOf(detail.team), detail.team]));
     }
     const allButton = h("ui5-button", { design: "Emphasized", icon: "list", class: "summary-detail-all" }, [t("summary.playerAllPlays")]);
     allButton.addEventListener("click", handlers.onAll);
     const nodes = [
         h("div", { class: "summary-detail-head" }, [avatar, h("div", { class: "summary-detail-title" }, titleParts)]),
-        h("p", { class: "summary-detail-total" }, [t("summary.playerTotal", detail.plays.length)]),
-        h("ol", { class: "summary-stats" }, detail.counts.map((stat) => statRow(stat, handlers.onStat)))
+        h("div", { class: "summary-detail-tools" }, [h("p", { class: "summary-detail-total" }, [t("summary.playerTotal", detail.plays.length)]), createCopyButton(t("copy.playerLabel", detail.name), handlers.onCopy)]),
+        h("ol", { class: "summary-stats" }, detail.counts.map((stat) => statRow(stat, handlers.onStat, labels.emojiOf)))
     ];
     if (detail.keeper) {
         nodes.push(keeperBlock(detail.keeper));

@@ -23,6 +23,7 @@ import { createGoogleAccountSection } from "./google-account-section.js";
 import { createPublishSection } from "./publish-section.js";
 import { createTeamEditorDialog, patchTeam } from "./team-editor-dialog.js";
 import { createSelect, createSwitch, setOptions, settingRow, settingsCard } from "./settings-controls.js";
+import { teamBadge } from "./team-badge.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Sport} Sport */
@@ -325,7 +326,7 @@ function addTeam(ctx, openTeam) {
         ctx.showToast(t("settings.teams.limit", MAX_TEAMS));
         return;
     }
-    openTeam({ id: newId("t"), name: "", sport: settings.sport, active: true, players: [] });
+    openTeam({ id: newId("t"), name: "", sport: settings.sport, active: true, players: [], photo: "" });
 }
 
 /**
@@ -342,7 +343,7 @@ function createTeamRow(team, ctx, openTeam) {
     const toggle = createSwitch(`${name}: ${t("settings.teams.playingToday")}`, (checked) => setTeamActive(ctx, team.id, checked));
     toggle.toggleAttribute("checked", team.active);
     return h("div", { class: "team-row" }, [
-        h("div", { class: "team-row-head" }, [h("span", { class: "team-name" }, [name]), editButton]),
+        h("div", { class: "team-row-head" }, [h("span", { class: "team-row-title" }, [teamBadge(team, 32), h("span", { class: "team-name" }, [name])]), editButton]),
         h("div", { class: "team-row-foot" }, [
             toggle,
             h("span", { class: "setting-help" }, [t("settings.teams.playingToday")]),

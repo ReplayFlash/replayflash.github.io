@@ -257,7 +257,7 @@ function metricChoices(settings, sport, play) {
     if (play && !defs.some((def) => def.id === play.metricId)) {
         defs.push({
             id: play.metricId, label: playMetricTitle(play), askWho: true, second: play.secondRole, secondLabel: play.secondLabel,
-            third: play.thirdRole, thirdLabel: play.thirdLabel
+            third: play.thirdRole, thirdLabel: play.thirdLabel, emoji: ""
         });
     }
     return defs;
@@ -273,7 +273,7 @@ function metricChoices(settings, sport, play) {
 function teamChoices(settings, sport, play) {
     const teams = [...teamsFor(settings, sport)];
     if (play && play.teamId !== "" && !teams.some((team) => team.id === play.teamId)) {
-        teams.push({ id: play.teamId, name: play.teamName, sport, active: false, players: [] });
+        teams.push({ id: play.teamId, name: play.teamName, sport, active: false, players: [], photo: "" });
     }
     return teams;
 }

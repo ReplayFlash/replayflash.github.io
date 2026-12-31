@@ -14,12 +14,13 @@ import "@ui5/webcomponents-icons/dist/video.js";
 import "@ui5/webcomponents-icons/dist/world.js";
 import { SPORTS } from "../config/constants.js";
 import { buildReplaysArchive } from "../core/export.js";
+import { buildCardText, buildKeepersText, buildPlayerText } from "../core/stat-copy.js";
 import {
-    buildCsv, buildDaySummaryText, buildKeeperStats, buildPlayerDetail, buildPlayerStats, buildStats, dayKey, groupPlaysByDay,
+    buildCsv, buildDaySummaryText, buildKeeperStats, buildPlayerDetail, buildPlayerStats, buildStats, dayKey, formatDayLabel, groupPlaysByDay,
     isConcededCard, parseCardKey, playSearchText, playsOfCard, playsOfEntry, playsOfKeeper, playsOfKeepers, playsOfPlayer,
     sortPlayerStats, withDay
 } from "../core/match-report.js";
-import { sportLabel } from "../core/metric-labels.js";
+import { emojiOfCard, sportLabel, withEmoji } from "../core/metric-labels.js";
 import { deletePlay, listPlays } from "../core/play-store.js";
 import { listReplays } from "../core/replay-store.js";
 import { downloadBlob } from "../core/share.js";
@@ -35,6 +36,8 @@ import { createTagEditor } from "./replay-tag-editor.js";
 import { scrollToSection, sectionIndex } from "./summary-index.js";
 import { playerRow } from "./summary-players.js";
 import { playerDetailView } from "./summary-player-detail.js";
+import { teamBadge, teamLookup } from "./team-badge.js";
+import { copyWithToast, createCopyButton } from "./copy-button.js";
 import { createSearchableList } from "./search-list.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
@@ -52,11 +55,11 @@ import { createSearchableList } from "./search-list.js";
 /** @typedef {import("../core/match-report.js").PlayerCount} PlayerCount */
 /**
  * Como desenhar um card de tipo de lance: esporte e time visíveis, lista expandida e ações.
- * @typedef {{ showSport: boolean, showTeam: boolean, expanded: boolean, onToggle: () => void, handlers: CardHandlers }} CardOptions
+ * @typedef {{ showSport: boolean, showTeam: boolean, expanded: boolean, onToggle: () => void, onCopy: () => void, logoOf: (name: string) => HTMLElement, emoji: string, handlers: CardHandlers }} CardOptions
  */
 /**
  * Como desenhar o card de goleiros: time visível, lista expandida e ações.
- * @typedef {{ showTeam: boolean, expanded: boolean, onToggle: () => void, onKeeper: (name: string) => void, onAll: () => void }} KeepersOptions
+ * @typedef {{ showTeam: boolean, expanded: boolean, onToggle: () => void, onKeeper: (name: string) => void, onAll: () => void, onCopy: () => void, logoOf: (name: string) => HTMLElement }} KeepersOptions
  */
 /**
  * Totais por tipo de lance: a seção e, para o índice, cada card com o rótulo e o elemento.
@@ -68,6 +71,7 @@ import { createSearchableList } from "./search-list.js";
  * Contexto que o resumo usa: o link público não tem gatilhos, então só vem o que o resumo lê.
  * @typedef {Pick<AppContext, "getSettings" | "updateSettings" | "events" | "showToast">} SummaryContext
  */
+/** @typedef {import("./summary-players.js").CardLabels} CardLabels */
 /** @typedef {import("./summary-play-dialog.js").PlayListScope} PlayListScope */
 /** @typedef {import("./summary-play-dialog.js").PlayListState} PlayListState */
 /** @typedef {import("./summary-play-dialog.js").PlayListActions} PlayListActions */
@@ -372,11 +376,12 @@ function viewAllButton(onClick) {
  * @param {number} index
  * @param {number} total
  * @param {boolean} showTeam
+ * @param {(name: string) => HTMLElement} logoOf escudo de 20px do time
  * @param {(entry: RankingEntry) => void} onPick
  * @returns {HTMLElement}
  */
-function rankRow(entry, index, total, showTeam, onPick) {
-    const name = showTeam && entry.team ? [entry.name, h("span", { class: "summary-rank-team" }, [entry.team])] : [entry.name];
+function rankRow(entry, index, total, showTeam, logoOf, onPick) {
+    const name = showTeam && entry.team ? [entry.name, h("span", { class: "summary-rank-team" }, [logoOf(entry.team), entry.team])] : [entry.name];
     const fill = h("span", { class: "summary-rank-fill" });
     fill.style.width = `${Math.round((entry.count / total) * 100)}%`;
     const button = h("button", { type: "button", class: "summary-rank" }, [
@@ -450,9 +455,9 @@ function statCard(card, options) {
     if (showSport) {
         head.push(h("span", { class: "summary-card-sport" }, [sportLabel(sportOfCard(card))]));
     }
-    head.push(h("h3", { class: "summary-card-title" }, [t("summary.cardTitle", card.title, card.total)]));
-    const rows = visibleRows(card.ranking, expanded).map((entry, index) => rankRow(entry, index, card.total, showTeam, handlers.onEntry));
-    const nodes = [...head, h("ol", { class: "summary-ranking" }, rows)];
+    head.push(h("h3", { class: "summary-card-title" }, [t("summary.cardTitle", withEmoji(options.emoji, card.title), card.total)]));
+    const rows = visibleRows(card.ranking, expanded).map((entry, index) => rankRow(entry, index, card.total, showTeam, options.logoOf, handlers.onEntry));
+    const nodes = [h("div", { class: "summary-card-head-row" }, [...head, createCopyButton(t("copy.buttonLabel", card.title), options.onCopy)]), h("ol", { class: "summary-ranking" }, rows)];
     const more = moreButton(card.ranking.length, expanded, onToggle);
     if (more) {
         nodes.push(more);
@@ -466,13 +471,14 @@ function statCard(card, options) {
  * @param {KeeperStat} keeper
  * @param {number} index
  * @param {boolean} showTeam
+ * @param {(name: string) => HTMLElement} logoOf escudo de 20px do time
  * @param {(name: string) => void} onKeeper
  * @returns {HTMLElement}
  */
-function keeperRow(keeper, index, showTeam, onKeeper) {
+function keeperRow(keeper, index, showTeam, logoOf, onKeeper) {
     const nameParts = [h("span", { class: "summary-keeper-name" }, [keeper.name])];
     if (showTeam && keeper.team) {
-        nameParts.push(h("span", { class: "summary-keeper-team" }, [keeper.team]));
+        nameParts.push(h("span", { class: "summary-keeper-team" }, [logoOf(keeper.team), keeper.team]));
     }
     const body = h("button", { type: "button", class: "summary-keeper-body" }, nameParts);
     body.addEventListener("click", () => onKeeper(keeper.name));
@@ -494,16 +500,19 @@ function keeperRow(keeper, index, showTeam, onKeeper) {
  * @returns {HTMLElement}
  */
 function keepersCard(keepers, options) {
-    const { showTeam, expanded, onToggle, onKeeper, onAll } = options;
+    const { showTeam, expanded, onToggle, onKeeper, onAll, onCopy, logoOf } = options;
     const labels = [t("report.keepers.conceded"), t("report.keepers.saves"), t("report.keepers.pct")];
     const head = h("div", { class: "summary-keeper summary-keeper-head" }, [
         h("span", {}),
         h("span", {}),
         ...labels.map((label) => h("span", { class: "summary-keeper-stat" }, [label]))
     ]);
-    const rows = visibleRows(keepers, expanded).map((keeper, index) => keeperRow(keeper, index, showTeam, onKeeper));
+    const rows = visibleRows(keepers, expanded).map((keeper, index) => keeperRow(keeper, index, showTeam, logoOf, onKeeper));
     const nodes = [
-        h("h3", { class: "summary-card-title" }, [t("report.keepers.title")]),
+        h("div", { class: "summary-card-head-row" }, [
+            h("h3", { class: "summary-card-title" }, [t("report.keepers.title")]),
+            createCopyButton(t("copy.buttonLabel", t("report.keepers.title")), onCopy)
+        ]),
         h("p", { class: "summary-hint" }, [t("report.keepers.hint")]),
         h("p", { class: "summary-hint" }, [t("report.keepers.note")]),
         head,
@@ -515,6 +524,15 @@ function keepersCard(keepers, options) {
     }
     nodes.push(viewAllButton(onAll));
     return h("article", { class: "summary-card summary-card-wide" }, nodes);
+}
+
+/**
+ * Período do texto copiado: o dia formatado ou "Todos os dias".
+ * @param {Scope} scope
+ * @returns {string}
+ */
+function periodLabel(scope) {
+    return scope.day === ALL_DAYS ? t("summary.allDays") : formatDayLabel(scope.day);
 }
 
 /**
@@ -944,6 +962,41 @@ export function createSummaryView(ctx, shared = null) {
     }
 
     /**
+     * Escudo de 20px do time pelo nome; time sem cadastro (só o nome no lance) mostra as iniciais.
+     * @param {string} name
+     * @returns {HTMLElement}
+     */
+    function logoOf(name) {
+        return teamBadge(teamLookup(ctx.getSettings().teams)(name), 20);
+    }
+
+    /**
+     * Figurinha do card ou do tipo de lance, pela chave (vazio quando não tem).
+     * @param {string} key
+     * @returns {string}
+     */
+    function emojiOf(key) {
+        return emojiOfCard(key, ctx.getSettings());
+    }
+
+    /** @type {CardLabels} */
+    const labels = { logoOf, emojiOf };
+
+    /**
+     * Com um time só, o nome e o escudo dele aparecem uma vez no topo das Estatísticas (as linhas não repetem).
+     * @param {Scope} scope
+     * @returns {HTMLElement[]}
+     */
+    function singleTeamHeader(scope) {
+        const names = new Set(scope.plays.map((play) => (play.teamId ? teamNameOf(play) : play.teamName)));
+        const [name = ""] = names;
+        if (!hasOneTeam(scope.plays) || names.size !== 1 || name === "") {
+            return [];
+        }
+        return [h("div", { class: "summary-team-header" }, [logoOf(name), h("span", { class: "summary-team-header-name" }, [name])])];
+    }
+
+    /**
      * Cards de tipo de lance (e o de goleiros) com o índice. Com goleiros, o card "Gols sofridos" some: a tabela já mostra.
      * @param {Scope} scope
      * @param {Settings} settings
@@ -956,12 +1009,15 @@ export function createSummaryView(ctx, shared = null) {
         const keepers = buildKeeperStats(scope.plays);
         const cards = sortedCards(buildStats(scope.plays).cards, order).filter((card) => keepers.length === 0 || !isConcededCard(card));
         const built = cards.map((card) => ({
-            label: t("summary.cardTitle", card.title, card.total),
+            label: t("summary.cardTitle", withEmoji(emojiOf(card.key), card.title), card.total),
             element: statCard(card, {
                 showSport: showSport && !isThirdCard(card),
                 showTeam,
                 expanded: expandedCards.has(card.key),
+                logoOf,
+                emoji: emojiOf(card.key),
                 onToggle: () => toggleExpanded(card.key),
+                onCopy: () => void copyWithToast(ctx, buildCardText(card, periodLabel(scope), showTeam, ctx.getSettings())),
                 handlers: cardHandlers(card)
             })
         }));
@@ -971,9 +1027,11 @@ export function createSummaryView(ctx, shared = null) {
                 element: keepersCard(keepers, {
                     showTeam,
                     expanded: expandedCards.has(KEEPERS_KEY),
+                    logoOf,
                     onToggle: () => toggleExpanded(KEEPERS_KEY),
                     onKeeper: openKeeper,
-                    onAll: openAllKeepers
+                    onAll: openAllKeepers,
+                    onCopy: () => void copyWithToast(ctx, buildKeepersText(keepers, periodLabel(scope), showTeam))
                 })
             });
         }
@@ -993,7 +1051,7 @@ export function createSummaryView(ctx, shared = null) {
         const cardKeys = cardKeysOf(scope);
         const showTeam = !hasOneTeam(scope.plays);
         const stats = sortPlayerStats(buildPlayerStats(scope.plays, cardKeys), playerSort);
-        playersSearch.setItems(stats.map((stat) => ({ text: stat.name, node: playerRow(stat, showTeam, openDetail) })), "");
+        playersSearch.setItems(stats.map((stat) => ({ text: stat.name, node: playerRow(stat, showTeam, labels, openDetail) })), "");
         return section(t("summary.playersTitle"), h("div", { class: "summary-player-tools" }, [sortSwitch(), playersSearch.element]));
     }
 
@@ -1012,8 +1070,9 @@ export function createSummaryView(ctx, shared = null) {
         }
         const view = playerDetailView(detail, !hasOneTeam(scope.plays), {
             onStat: (stat) => openPlayerStat(detail.name, stat),
-            onAll: () => openPlayer(detail.name)
-        });
+            onAll: () => openPlayer(detail.name),
+            onCopy: () => void copyWithToast(ctx, buildPlayerText(detail, periodLabel(scope), !hasOneTeam(scope.plays), ctx.getSettings()))
+        }, labels);
         return [back, view];
     }
 
@@ -1145,7 +1204,8 @@ export function createSummaryView(ctx, shared = null) {
         if (scope.plays.length === 0) {
             return [h("p", { class: "summary-empty" }, [t("summary.filteredEmpty")])];
         }
-        const nodes = viewMode === MODE_PLAYER ? playerNodes(scope) : byPlayNodes(scope, settings);
+        const body = viewMode === MODE_PLAYER ? playerNodes(scope) : byPlayNodes(scope, settings);
+        const nodes = [...singleTeamHeader(scope), ...body];
         if (scope.untagged > 0) {
             nodes.push(h("p", { class: "summary-note" }, [t("report.untagged", scope.untagged)]));
         }

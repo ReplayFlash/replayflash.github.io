@@ -33,6 +33,7 @@ const NARROW_VIEWPORT_PX = 360;
 const EDGE_MARGIN_PX = 16;
 const DRAG_THRESHOLD_PX = 8;
 const TAG_VISIBLE_MS = 6000;
+const DONE_FLASH_MS = 400;
 const TEXT_FIELD_SELECTOR = "input, textarea, ui5-input, ui5-textarea, ui5-combobox";
 const MINIMIZE_MARK = "–";
 /** @type {BubblePosition} */
@@ -206,6 +207,7 @@ export function createReplayBubble(options) {
     let typing = false;
     let savedId = "";
     let tagTimer = 0;
+    let flashTimer = 0;
     /** Área segura medida na criação e em resize/orientationchange (medir a cada chamada força layout). */
     let safe = safeAreaRect();
     /** @type {DragState | null} */
@@ -343,6 +345,19 @@ export function createReplayBubble(options) {
     }
 
     /**
+     * Confirmação curta (400 ms) ao fim de um salvamento, ou quando o toque foi ignorado.
+     * @returns {void}
+     */
+    function flashDone() {
+        window.clearTimeout(flashTimer);
+        button.classList.add("is-done");
+        flashTimer = window.setTimeout(() => {
+            flashTimer = 0;
+            button.classList.remove("is-done");
+        }, DONE_FLASH_MS);
+    }
+
+    /**
      * Vídeo salvo com o botão visível: mostra "Anotar" por alguns segundos, se a anotação estiver ligada.
      * Foto não é anotada pelo botão.
      * @param {ReplaySummary} summary
@@ -447,8 +462,15 @@ export function createReplayBubble(options) {
             suppressClick = false;
             return;
         }
+        if (capturing) {
+            flashDone();
+            return;
+        }
+        setBusy(true);
+        emit(ctx.events, "trigger", "bubble");
         if (!capturing) {
-            emit(ctx.events, "trigger", "bubble");
+            setBusy(false);
+            flashDone();
         }
     }
 
@@ -492,6 +514,9 @@ export function createReplayBubble(options) {
     ctx.events.addEventListener("capture-state", (event) => {
         capturing = /** @type {CustomEvent<{ capturing: boolean }>} */ (event).detail.capturing;
         setBusy(capturing);
+        if (!capturing) {
+            flashDone();
+        }
     });
     ctx.events.addEventListener("replay-saved", (event) => onReplaySaved(/** @type {CustomEvent<ReplaySummary>} */ (event).detail));
     ctx.events.addEventListener("settings-changed", (event) => applyStyle(/** @type {CustomEvent<Settings>} */ (event).detail.floatingStyle));

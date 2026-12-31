@@ -4,6 +4,7 @@ import { t } from "../i18n/i18n.js";
 import { createPublicJsonFile, deleteFile, DriveError, isDriveFileId, readPublicJsonFile, renameFile, updateJsonFile } from "./drive.js";
 import { normalizePlay } from "./play-store.js";
 import { newId, normalizeSettings } from "./settings.js";
+import { shrinkPhotoForPublish } from "./team-photo.js";
 import { parseYoutubeId } from "./youtube.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
@@ -18,7 +19,9 @@ import { parseYoutubeId } from "./youtube.js";
 
 /**
  * Conteúdo do link público (o arquivo JSON no Drive).
- * @typedef {{ app: "replay-flash", format: 1, title: string, publishedAt: number, metrics: Record<Sport, MetricDef[]>, plays: Play[], videos: PublishedVideo[] }} Publication
+ * @typedef {{ app: "replay-flash", format: 1, title: string, publishedAt: number, metrics: Record<Sport, MetricDef[]>, teams: PublishedTeam[], plays: Play[], videos: PublishedVideo[] }} Publication
+ *   (teams: times dos lances, com a foto; links antigos vêm com lista vazia)
+ * @typedef {{ id: string, name: string, sport: Sport, photo: string }} PublishedTeam
  */
 
 /**
@@ -220,6 +223,7 @@ export function buildPublication({ title, plays, replays, settings, filter = ALL
         title: cleanTitle(title),
         publishedAt: now,
         metrics: settings.metrics,
+        teams: publishedTeamsOf(settings, included),
         plays: included.map((play) => normalizePlay(play)).sort((a, b) => a.createdAt - b.createdAt),
         videos: publishedVideosOf(videosFor(replays, included, filter))
     };
@@ -286,6 +290,53 @@ function readList(value, read) {
 }
 
 /**
+ * Times que aparecem nos lances publicados (como time do lance ou como 3ª pessoa), com a foto para a capa do link.
+ * @param {Settings} settings
+ * @param {Play[]} plays lances do link
+ * @returns {PublishedTeam[]}
+ */
+function publishedTeamsOf(settings, plays) {
+    return settings.teams
+        .filter((team) => plays.some((play) => play.teamId === team.id || play.thirdTeamId === team.id))
+        .map(({ id, name, sport, photo }) => ({ id, name, sport, photo }));
+}
+
+/**
+ * Times do link para a capa: os times dos lances (na ordem em que aparecem), com o nome e a foto do cadastro quando
+ * existirem. Lances sem time não entram.
+ * @param {Publication} publication
+ * @returns {PublishedTeam[]}
+ */
+export function coverTeamsOf(publication) {
+    /** @type {Map<string, PublishedTeam>} */
+    const found = new Map();
+    for (const play of publication.plays) {
+        if (play.teamId !== "" && !found.has(play.teamId)) {
+            const saved = publication.teams.find((team) => team.id === play.teamId);
+            found.set(play.teamId, {
+                id: play.teamId,
+                name: saved?.name || play.teamName,
+                sport: saved?.sport ?? play.sport,
+                photo: saved?.photo ?? ""
+            });
+        }
+    }
+    return [...found.values()];
+}
+
+/**
+ * Times do JSON do link, conferidos como as configurações (link ou foto válida, nomes limitados); lista ausente vira [].
+ * @param {unknown} value
+ * @returns {PublishedTeam[]}
+ */
+function readTeams(value) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return normalizeSettings({ teams: value }).teams.map(({ id, name, sport, photo }) => ({ id, name, sport, photo }));
+}
+
+/**
  * Confere o JSON de um link público (nunca confia nos tipos). Formato errado vira PublicationError("invalid").
  * @param {unknown} raw
  * @returns {Publication}
@@ -300,6 +351,7 @@ export function parsePublication(raw) {
         title: cleanTitle(typeof raw.title === "string" ? raw.title : ""),
         publishedAt: isFiniteNumber(raw.publishedAt) ? raw.publishedAt : 0,
         metrics: normalizeSettings({ metrics: raw.metrics }).metrics,
+        teams: readTeams(raw.teams),
         plays: readList(raw.plays, readPlay),
         videos: readList(raw.videos, readVideo)
     };
@@ -311,7 +363,7 @@ export function parsePublication(raw) {
  * @returns {Settings}
  */
 export function publicationSettings(publication) {
-    return normalizeSettings({ metrics: publication.metrics });
+    return normalizeSettings({ metrics: publication.metrics, teams: publication.teams });
 }
 
 /**
@@ -646,6 +698,16 @@ async function updateExisting(token, fileId, name, publication) {
 }
 
 /**
+ * Configurações para o link: a foto de cada time do aparelho vai reduzida (128 px); só o link público muda, o app não.
+ * @param {Settings} settings
+ * @returns {Promise<Settings>}
+ */
+async function photosForPublish(settings) {
+    const teams = await Promise.all(settings.teams.map(async (team) => ({ ...team, photo: await shrinkPhotoForPublish(team.photo) })));
+    return { ...settings, teams };
+}
+
+/**
  * Publica (ou atualiza) o link com o filtro e os dados atuais. Se o arquivo anterior sumiu, cria outro (replaced true).
  * @param {string} token
  * @param {PublishedLink} link
@@ -653,7 +715,8 @@ async function updateExisting(token, fileId, name, publication) {
  * @returns {Promise<PublishLinkOutcome>}
  */
 export async function publishLink(token, link, source) {
-    const publication = buildPublication({ ...source, title: link.title, filter: link.filter, now: Date.now() });
+    const settings = await photosForPublish(source.settings);
+    const publication = buildPublication({ ...source, settings, title: link.title, filter: link.filter, now: Date.now() });
     const name = fileNameFor(publication.title);
     const updatedId = link.fileId === null ? null : await updateExisting(token, link.fileId, name, publication);
     const created = updatedId === null;

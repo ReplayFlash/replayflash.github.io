@@ -1,11 +1,12 @@
 // @ts-check
 import { getLanguage, t } from "../i18n/i18n.js";
-import { personalName, playMetricTitle, playSecondTitle, playThirdTitle, sportLabel } from "./metric-labels.js";
+import { emojiOfCard, personalName, playMetricTitle, playSecondTitle, playThirdTitle, sportLabel } from "./metric-labels.js";
 import { countsThird } from "./play-store.js";
 import { sameName } from "./settings.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {import("./settings.js").Sport} Sport */
+/** @typedef {import("./settings.js").Settings} Settings */
 /** @typedef {{ name: string, team: string, count: number }} RankingEntry */
 /** @typedef {{ key: string, title: string, total: number, ranking: RankingEntry[] }} StatCard */
 /** @typedef {{ total: number, cards: StatCard[] }} MatchStats */
@@ -15,6 +16,7 @@ import { sameName } from "./settings.js";
 /** Pessoa na visão "Por jogador": total de créditos e os créditos não zerados, na ordem dos cards. @typedef {{ name: string, team: string, total: number, counts: PlayerCount[] }} PlayerStat */
 /** @typedef {{ name: string, teams: Map<string, number>, counts: Map<string, PlayerCount> }} PlayerBuilder */
 /** Ordem da visão "Por jogador": por nome ou por total de lances. @typedef {"name" | "plays"} PlayerSort */
+/** Tile da capa do link: figurinha, número grande, rótulo curto e o nome ("" quando é o total do tipo). @typedef {{ emoji: string, big: string, label: string, name: string }} TeamHighlight */
 /** Estatísticas de uma pessoa para a tela do jogador; keeper é o bloco de goleiro (ou null) e plays os lances dela. @typedef {{ name: string, team: string, total: number, counts: PlayerCount[], keeper: KeeperStat | null, plays: Play[] }} PlayerDetail */
 /**
  * Goleiro no ranking: gols sofridos (3ª pessoa de lances "conceded") e defesas (lances "save" dele, ou 3ª pessoa
@@ -38,6 +40,7 @@ const CSV_SEPARATOR = ";";
 const CSV_LINE_END = "\r\n";
 const MEDALS = ["🥇", "🥈", "🥉"];
 const CONCEDED_SEGMENT = "/third:conceded";
+const SECOND_SEGMENT = "/second";
 
 /**
  * @param {number} value
@@ -392,6 +395,109 @@ export function buildPlayerDetail(plays, name, cardKeys = []) {
     }
     const keeper = buildKeeperStats(plays).find((item) => sameName(item.name, name)) ?? null;
     return { name: stat.name, team: stat.team, total: stat.total, counts: stat.counts, keeper, plays: playsOfPlayer(plays, stat.name) };
+}
+
+/**
+ * Melhor goleiro para a capa: maior % de defesa entre quem tem defesas anotadas (empate: menos gols sofridos); sem
+ * nenhuma defesa anotada, quem sofreu menos gols. Null sem goleiros.
+ * @param {KeeperStat[]} keepers
+ * @returns {KeeperStat | null}
+ */
+function bestKeeperOf(keepers) {
+    const withSaves = keepers.filter((keeper) => keeper.savePct !== null);
+    if (withSaves.length > 0) {
+        return [...withSaves].sort((a, b) => (b.savePct ?? 0) - (a.savePct ?? 0) || a.conceded - b.conceded || a.name.localeCompare(b.name))[0];
+    }
+    return [...keepers].sort((a, b) => a.conceded - b.conceded || a.name.localeCompare(b.name))[0] ?? null;
+}
+
+/** Tipos padrão que ganham plural nas tiles da capa (chave i18n "shared.plural.<id>"). */
+const PLURAL_IDS = Object.freeze(["goal", "save", "chance", "foul", "missed", "other", "highlight", "attack", "ace", "block", "dig", "basket", "three", "steal"]);
+
+/**
+ * Rótulo do total de um tipo na capa: o plural traduzido quando o tipo é o padrão; senão, o título do card.
+ * @param {StatCard} card
+ * @param {Settings} settings
+ * @returns {string}
+ */
+function pluralLabelOf(card, settings) {
+    const { sport, metricId } = parseCardKey(card.key);
+    const def = (settings.metrics[sport] ?? []).find((item) => item.id === metricId);
+    return def?.label === "" && PLURAL_IDS.includes(metricId) ? t(`shared.plural.${metricId}`) : card.title;
+}
+
+/**
+ * Nomes empatados numa linha: "Hudson"; "Hudson e Ailson"; "Hudson, Ailson e +1" (a partir de 3).
+ * @param {string[]} names
+ * @returns {string}
+ */
+function namesOf(names) {
+    if (names.length <= 2) {
+        return names.length === 2 ? t("shared.cover.tie2", names[0] ?? "", names[1] ?? "") : (names[0] ?? "");
+    }
+    return t("shared.cover.tieMore", names[0] ?? "", names[1] ?? "", names.length - 2);
+}
+
+/**
+ * Quem está no topo de um ranking (todos os empatados) e a quantidade; null sem ranking.
+ * @param {RankingEntry[]} ranking
+ * @returns {{ name: string, count: number } | null}
+ */
+function topOf(ranking) {
+    const first = ranking[0];
+    if (first === undefined) {
+        return null;
+    }
+    const tied = ranking.filter((entry) => entry.count === first.count).map((entry) => entry.name);
+    return { name: namesOf(tied), count: first.count };
+}
+
+/**
+ * Tile do melhor goleiro: percentual de defesa, ou gols sofridos quando não há defesa anotada.
+ * @param {KeeperStat} keeper
+ * @param {Sport} sport
+ * @param {Settings} settings
+ * @returns {TeamHighlight}
+ */
+function keeperTile(keeper, sport, settings) {
+    const emoji = emojiOfCard(`${sport}/save`, settings);
+    if (keeper.savePct === null) {
+        return { emoji, big: String(keeper.conceded), label: t("shared.cover.keeperConceded"), name: keeper.name };
+    }
+    return { emoji, big: `${keeper.savePct}%`, label: t("shared.cover.keeper"), name: keeper.name };
+}
+
+/**
+ * Destaques de um time para a capa do link público, como tiles: total do tipo mais anotado (com o plural), artilheiro
+ * (empatados juntos), quem mais deu a assistência (só quando o tipo tem o papel de assistência) e o melhor goleiro.
+ * Só entram os que existem.
+ * @param {Play[]} plays lances do time (já filtrados)
+ * @param {Settings} settings
+ * @returns {TeamHighlight[]}
+ */
+export function buildTeamHighlights(plays, settings) {
+    const { cards } = buildStats(plays);
+    /** @type {TeamHighlight[]} */
+    const tiles = [];
+    const main = cards.filter((card) => parseCardKey(card.key).role === "metric").sort((a, b) => b.total - a.total)[0];
+    if (main) {
+        const emoji = emojiOfCard(main.key, settings);
+        tiles.push({ emoji, big: String(main.total), label: pluralLabelOf(main, settings), name: "" });
+        const scorer = topOf(main.ranking);
+        if (scorer) {
+            tiles.push({ emoji, big: String(scorer.count), label: t("shared.cover.scorer"), name: scorer.name });
+        }
+        const second = cards.find((card) => card.key === `${main.key}${SECOND_SEGMENT}`);
+        const assist = second ? topOf(second.ranking) : null;
+        if (second && assist) {
+            tiles.push({ emoji: emojiOfCard(second.key, settings), big: String(assist.count), label: t("shared.cover.assist"), name: assist.name });
+        }
+    }
+    const keeper = bestKeeperOf(buildKeeperStats(plays));
+    if (keeper) {
+        tiles.push(keeperTile(keeper, plays[0]?.sport ?? "generic", settings));
+    }
+    return tiles;
 }
 
 /**

@@ -1,0 +1,274 @@
+/* Foto e escudo do time, figurinhas do nome, botões de copiar e capa do link público. */
+
+.team-badge {
+    --badge-size: 32px;
+    --badge-color: #1d4f91;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: var(--badge-size);
+    height: var(--badge-size);
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--badge-color);
+    color: #fff;
+    font-size: calc(var(--badge-size) * 0.36);
+    font-weight: 700;
+    line-height: 1;
+}
+
+.team-badge-photo {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.team-row-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.team-photo-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.team-photo-preview {
+    flex: 0 0 auto;
+}
+
+.team-photo-field .action-row {
+    flex-wrap: wrap;
+}
+
+.metric-name-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.metric-name-row > :first-child {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+
+.metric-name-row > :last-child {
+    flex: 0 0 72px;
+}
+
+.summary-card-head-row,
+.summary-detail-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.copy-stat-button {
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.summary-rank-team .team-badge,
+.summary-keeper-team .team-badge,
+.summary-player-team .team-badge {
+    vertical-align: middle;
+    margin-right: 0.3rem;
+}
+
+.summary-team-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 0.5rem;
+    font-weight: 600;
+}
+
+.summary-team-header-name {
+    overflow-wrap: anywhere;
+}
+
+.shared-cover-host:empty {
+    display: none;
+}
+
+.shared-cover {
+    --cover-color: #1d4f91;
+    --crest: 112px;
+    margin: 0 0 1rem;
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--sapBackgroundColor, #fff);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+
+.shared-cover-banner {
+    position: relative;
+    height: 180px;
+    background: linear-gradient(160deg, var(--cover-color) 0%, #111 170%);
+}
+
+.shared-cover-banner::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px) 0 0 / 14px 14px;
+}
+
+.shared-cover-bg {
+    position: absolute;
+    inset: -20px;
+    width: calc(100% + 40px);
+    height: calc(100% + 40px);
+    object-fit: cover;
+    filter: blur(16px) brightness(0.6);
+}
+
+.shared-cover-shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(160deg, var(--cover-color) 0%, rgba(0, 0, 0, 0.5) 100%);
+    opacity: 0.75;
+}
+
+.shared-cover-crest {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--crest) / -2);
+    z-index: 1;
+    display: flex;
+    justify-content: center;
+}
+
+.shared-cover-crest .team-badge {
+    --badge-size: var(--crest);
+    box-sizing: border-box;
+    border: 4px solid #fff;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+}
+
+.shared-cover-body {
+    padding: calc(var(--crest) / 2 + 12px) 1.25rem 1.25rem;
+    text-align: center;
+}
+
+.shared-cover-name {
+    margin: 0;
+    font-size: 1.6rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.shared-cover-meta {
+    margin: 0.25rem 0 0.75rem;
+    opacity: 0.8;
+}
+
+.shared-cover-tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.shared-cover-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    min-width: 0;
+    padding: 0.75rem 0.5rem;
+    border-radius: 14px;
+    background: rgba(0, 0, 0, 0.05);
+}
+
+.shared-cover-tile-emoji {
+    font-size: 2rem;
+    line-height: 1.1;
+}
+
+.shared-cover-tile-big {
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+.shared-cover-tile-label {
+    font-size: 0.8rem;
+    opacity: 0.75;
+    overflow-wrap: anywhere;
+}
+
+.shared-cover-tile-name {
+    font-size: 0.9rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.shared-teams-strip {
+    padding: 0.75rem 1rem;
+}
+
+.shared-teams-list {
+    display: flex;
+    gap: 1rem;
+    margin: 0;
+    padding: 0.25rem 0.25rem 0.5rem;
+    overflow-x: auto;
+    list-style: none;
+}
+
+.shared-teams-item {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: 96px;
+}
+
+.shared-teams-name {
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 360px) {
+    .shared-cover {
+        --crest: 88px;
+    }
+
+    .shared-cover-banner {
+        height: 140px;
+    }
+
+    .shared-cover-name {
+        font-size: 1.35rem;
+    }
+}
+
+@media (min-width: 720px) {
+    .shared-cover-tiles {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 900px) {
+    .shared-cover {
+        max-width: 720px;
+        margin-left: auto;
+        margin-right: auto;
+    }
+}

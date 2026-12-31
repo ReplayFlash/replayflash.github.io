@@ -14,6 +14,7 @@ import "./styles/bubble.css";
 import "./styles/close-button.css";
 import "./styles/publish.css";
 import "./styles/shared.css";
+import "./styles/team.css";
 import { consumeAuthRedirect } from "./core/google-auth.js";
 import { sharedFileIdFromHash } from "./core/publication.js";
 import { loadSettings } from "./core/settings.js";

@@ -12,7 +12,7 @@ import "@ui5/webcomponents-icons/dist/navigation-up-arrow.js";
 import { DEFAULT_METRICS, MAX_METRICS_PER_SPORT, METRIC_LABEL_MAX, SECOND_ROLES, THIRD_ROLES } from "../config/constants.js";
 import { metricLabel, personalName, secondTitle, sportLabel, thirdTitle } from "../core/metric-labels.js";
 import { countMetricPlays, deleteMetricPlays, reassignMetricPlays } from "../core/play-edits.js";
-import { metricsFor, newId, sameName } from "../core/settings.js";
+import { metricsFor, newId, normalizeEmoji, sameName } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { createHelpButton } from "./help-button.js";
@@ -29,7 +29,7 @@ import { closeDialog, createSelect, fieldBlock, openDialog, settingRow } from ".
 /** @typedef {import("./play-reassign-dialog.js").ReassignChoice} ReassignChoice */
 /** @typedef {{ sport: Sport, metric: MetricDef | null }} FormTarget */
 /**
- * @typedef {{ name: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} FormValues
+ * @typedef {{ name: string, emoji: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} FormValues
  */
 /**
  * Campo de papel (2ª ou 3ª pessoa): rótulo, opções do papel, prefixo do título padrão do papel (ex.: "tag.second.title",
@@ -103,6 +103,7 @@ function buildMetric(metric, values) {
     return {
         id: metric?.id ?? newId("m"),
         label: metric !== null && keepsDefault ? metric.label : values.name,
+        emoji: values.emoji,
         askWho: values.askWho,
         second: values.second,
         secondLabel: personalName(values.second, values.secondLabel, "tag.second.title"),
@@ -187,6 +188,7 @@ function createMetricForm(ctx) {
     /** @type {FormTarget} */
     let target = { sport: "generic", metric: null };
     const nameInput = h("ui5-input", { maxlength: METRIC_LABEL_MAX, placeholder: t("metrics.form.namePlaceholder"), "accessible-name": t("metrics.form.name") });
+    const emojiInput = h("ui5-input", { maxlength: 8, placeholder: "⚽", "accessible-name": t("metrics.form.emoji") });
     const askSwitch = h("ui5-switch", { "accessible-name": t("metrics.form.askWho") });
     const second = createRolePicker({
         label: t("metrics.form.second"),
@@ -210,7 +212,10 @@ function createMetricForm(ctx) {
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const saveButton = h("ui5-button", { design: "Emphasized" }, [t("dialog.save")]);
     const body = h("div", { class: "match-dialog-body" }, [
-        fieldBlock(t("metrics.form.name"), nameInput),
+        h("div", { class: "metric-name-row" }, [
+            fieldBlock(t("metrics.form.name"), nameInput),
+            fieldBlock(t("metrics.form.emoji"), emojiInput, t("metrics.form.emojiHelp"))
+        ]),
         settingRow(t("metrics.form.askWho"), [askSwitch], t("metrics.form.askWhoHelp")),
         ...second.elements,
         ...third.elements,
@@ -228,6 +233,7 @@ function createMetricForm(ctx) {
         const thirdPick = third.read();
         return {
             name: String(asUiInput(nameInput).value).trim(),
+            emoji: normalizeEmoji(String(asUiInput(emojiInput).value), ""),
             askWho: asUiInput(askSwitch).checked,
             second: secondPick.role,
             secondLabel: secondPick.name,
@@ -243,6 +249,7 @@ function createMetricForm(ctx) {
     function fill(next) {
         const { metric } = next;
         asUiInput(nameInput).value = metric === null ? "" : metricLabel(metric);
+        asUiInput(emojiInput).value = metric?.emoji ?? "";
         asUiInput(askSwitch).checked = metric === null || metric.askWho;
         second.set(metric?.second ?? "none", metric?.secondLabel ?? "");
         third.set(metric?.third ?? "none", metric?.thirdLabel ?? "");

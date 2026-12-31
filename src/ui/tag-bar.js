@@ -3,7 +3,7 @@
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Input.js";
 import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, TAG_BAR_TIMEOUT_MS } from "../config/constants.js";
-import { metricLabel, personalName, secondQuestion, teamLabel, thirdQuestion } from "../core/metric-labels.js";
+import { metricLabel, personalName, secondQuestion, teamLabel, thirdQuestion, withEmoji } from "../core/metric-labels.js";
 import { isEmptyPersonLabel } from "../core/play-store.js";
 import { cleanName } from "../core/player-list.js";
 import { setReplayPlay } from "../core/replay-store.js";
@@ -104,7 +104,7 @@ function stepTitle(step, metric) {
  * @returns {string}
  */
 function savedLabel(metric, player) {
-    const label = metricLabel(metric);
+    const label = withEmoji(metric.emoji, metricLabel(metric));
     return player === "" ? label : `${label} — ${player}`;
 }
 
@@ -440,7 +440,7 @@ export function createTagBar(ctx) {
         resetAnswers();
         setStep();
         const settings = ctx.getSettings();
-        const chips = metricsFor(settings, settings.sport).map((def) => createChip(metricLabel(def), () => chooseMetric(def)));
+        const chips = metricsFor(settings, settings.sport).map((def) => createChip(withEmoji(def.emoji, metricLabel(def)), () => chooseMetric(def)));
         metricRow.replaceChildren(...chips, createAddChip(t("tag.bar.otherMetric"), showOtherForm));
         setVisible(metricRow, true);
         setVisible(teamRow, false);

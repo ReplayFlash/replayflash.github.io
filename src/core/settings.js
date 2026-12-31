@@ -1,12 +1,13 @@
 // @ts-check
 import {
-    DEFAULT_METRICS, DEFAULT_SETTINGS, FLOATING_STYLES, FRAME_RATES, HIGH_FPS_MEMORY_BYTES, HIGH_FRAME_RATE, LIMITS, MAX_BEFORE_SECONDS_4K,
+    DEFAULT_EMOJIS, DEFAULT_METRICS, DEFAULT_SETTINGS, FLOATING_STYLES, FRAME_RATES, HIGH_FPS_MEMORY_BYTES, HIGH_FRAME_RATE, LIMITS, MAX_BEFORE_SECONDS_4K,
     MAX_METRICS_PER_SPORT, MAX_PLAYERS, MAX_TEAMS, METRIC_LABEL_MAX, RESOLUTIONS, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS,
     TEAM_NAME_MAX, THIRD_ROLES, ZOOM_MODES
 } from "../config/constants.js";
 import { bitrateForSize } from "./bitrate.js";
 import { cleanName } from "./player-list.js";
 import { metricLabel } from "./metric-labels.js";
+import { normalizeTeamPhoto } from "./team-photo.js";
 
 /**
  * @typedef {"480p" | "720p" | "1080p" | "2160p"} Resolution
@@ -35,7 +36,7 @@ import { metricLabel } from "./metric-labels.js";
 /**
  * Tipo de lance. label "" usa o nome padrão traduzido pelo id. secondLabel e thirdLabel são o nome do papel (vale para
  * qualquer papel diferente de "none"); "" usa o nome padrão traduzido do papel.
- * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} MetricDef
+ * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string, emoji: string }} MetricDef
  */
 
 /**
@@ -44,7 +45,7 @@ import { metricLabel } from "./metric-labels.js";
 
 /**
  * Time do esporte; active = jogando hoje. name "" mostra o nome padrão do time.
- * @typedef {{ id: string, name: string, sport: Sport, active: boolean, players: Player[] }} Team
+ * Foto: link https ou data URL pequeno (JPEG/WebP); "" sem foto. @typedef {{ id: string, name: string, sport: Sport, active: boolean, players: Player[], photo: string }} Team
  */
 
 /**
@@ -162,6 +163,36 @@ function normalizeTokens(value) {
 }
 
 /**
+ * Figurinha do tipo de lance: no máximo um caractere (grafema), sem espaços. Campo ausente vale a figurinha padrão do
+ * id; "" gravado pelo usuário continua "" (sem figurinha).
+ * @param {unknown} value
+ * @param {string} id
+ * @returns {string}
+ */
+export function normalizeEmoji(value, id) {
+    if (value === undefined) {
+        return DEFAULT_EMOJIS[id] ?? "";
+    }
+    return firstGrapheme(typeof value === "string" ? value.trim() : "");
+}
+
+/**
+ * Primeiro grafema do texto (um emoji com variação ou junção conta como um só).
+ * @param {string} text
+ * @returns {string}
+ */
+function firstGrapheme(text) {
+    if (text === "") {
+        return "";
+    }
+    if (typeof Intl.Segmenter !== "function") {
+        return Array.from(text)[0] ?? "";
+    }
+    const [first] = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+    return first?.segment ?? "";
+}
+
+/**
  * @param {unknown} value
  * @returns {Player | null}
  */
@@ -222,7 +253,8 @@ function normalizeTeam(value) {
         name: cleanText(source.name, TEAM_NAME_MAX),
         sport: pickAllowed(source.sport, SPORT_KEYS, DEFAULTS.sport),
         active: asBoolean(source.active, true),
-        players: normalizePlayers(source.players)
+        players: normalizePlayers(source.players),
+        photo: normalizeTeamPhoto(source.photo)
     };
 }
 
@@ -264,7 +296,7 @@ function resolveTeams(source, sport) {
         return normalizeTeams(source.teams);
     }
     const players = normalizePlayers(source.players);
-    return players.length > 0 ? [{ id: "t-default", name: "", sport, active: true, players }] : [];
+    return players.length > 0 ? [{ id: "t-default", name: "", sport, active: true, players, photo: "" }] : [];
 }
 
 /**
@@ -314,7 +346,8 @@ function normalizeMetric(value, sport) {
         second,
         secondLabel: second === "none" ? "" : cleanText(source.secondLabel, METRIC_LABEL_MAX),
         third,
-        thirdLabel: third === "none" ? "" : cleanText(source.thirdLabel, METRIC_LABEL_MAX)
+        thirdLabel: third === "none" ? "" : cleanText(source.thirdLabel, METRIC_LABEL_MAX),
+        emoji: normalizeEmoji(source.emoji, id)
     };
 }
 
@@ -547,7 +580,7 @@ export function withMetric(settings, sport, name) {
         return { settings, metric: null };
     }
     /** @type {MetricDef} */
-    const metric = { id: newId("m"), label, askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "" };
+    const metric = { id: newId("m"), label, askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "", emoji: "" };
     return { settings: withMetricList(settings, sport, [...list, metric]), metric };
 }
 
@@ -577,7 +610,7 @@ function addActivePlayer(team, name) {
 export function withPlayer(settings, sport, teamId, name) {
     const sportTeams = teamsFor(settings, sport);
     const existing = sportTeams.find((team) => team.id === teamId) ?? sportTeams[0] ?? null;
-    const base = existing ?? { id: newId("t"), name: "", sport, active: true, players: [] };
+    const base = existing ?? { id: newId("t"), name: "", sport, active: true, players: [], photo: "" };
     const full = base.players.length >= MAX_PLAYERS && !base.players.some((player) => sameName(player.name, name));
     if (full || (existing === null && settings.teams.length >= MAX_TEAMS)) {
         return { settings, teamId: null };
@@ -694,11 +727,17 @@ export function loadSettings() {
 }
 
 /**
+ * Grava as configurações. Sem espaço no armazenamento (ou erro de gravação) não quebra: devolve saved false e as
+ * configurações normalizadas, que seguem valendo nesta sessão.
  * @param {Settings} settings
- * @returns {Settings}
+ * @returns {{ settings: Settings, saved: boolean }}
  */
 export function saveSettings(settings) {
     const normalized = normalizeSettings(settings);
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
-    return normalized;
+    try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+        return { settings: normalized, saved: true };
+    } catch {
+        return { settings: normalized, saved: false };
+    }
 }

@@ -2,6 +2,8 @@
 import { DEFAULT_METRICS } from "../config/constants.js";
 import { t, translationsOf } from "../i18n/i18n.js";
 
+/** @typedef {import("./settings.js").Settings} Settings */
+
 /** @typedef {import("./settings.js").MetricDef} MetricDef */
 /** @typedef {import("./settings.js").SecondRole} SecondRole */
 /** @typedef {import("./settings.js").ThirdRole} ThirdRole */
@@ -242,4 +244,62 @@ export function teamLabel(team) {
  */
 export function sportLabel(sport) {
     return t(`settings.sport.${sport}`);
+}
+
+/** Figurinha dos papéis: assistência, gols sofridos e defesa do goleiro (vale para o título do card do papel). */
+const ROLE_EMOJI = Object.freeze({ second: "🅰️", conceded: "🥅", saved: "🧤" });
+
+/**
+ * Figurinha do tipo de lance configurada (campo emoji); tipo que não existe nas configurações fica sem figurinha.
+ * @param {Settings} settings
+ * @param {string} sport
+ * @param {string} metricId
+ * @returns {string}
+ */
+function metricEmoji(settings, sport, metricId) {
+    const list = /** @type {Record<string, MetricDef[] | undefined>} */ (settings.metrics)[sport] ?? [];
+    return list.find((def) => def.id === metricId)?.emoji ?? "";
+}
+
+/**
+ * Figurinha da 2ª pessoa: só quando o papel configurado do tipo é assistência (outros papéis ficam sem).
+ * @param {string} sport
+ * @param {string} metricId
+ * @param {Settings} settings
+ * @returns {string}
+ */
+function secondEmoji(sport, metricId, settings) {
+    const list = /** @type {Record<string, MetricDef[] | undefined>} */ (settings.metrics)[sport] ?? [];
+    return list.find((def) => def.id === metricId)?.second === "assist" ? ROLE_EMOJI.second : "";
+}
+
+/**
+ * Figurinha de um card pela chave ("esporte/id", "esporte/id/second" ou "esporte/id/third:papel"): o papel de assistência,
+ * gols sofridos e defesa do goleiro têm figurinha fixa; o tipo usa a figurinha configurada. "" quando não há.
+ * @param {string} key chave do card
+ * @param {Settings} settings
+ * @returns {string}
+ */
+export function emojiOfCard(key, settings) {
+    const [sport = "", metricId = "", suffix = ""] = key.split("/");
+    if (suffix === "second") {
+        return secondEmoji(sport, metricId, settings);
+    }
+    if (suffix === "third:conceded") {
+        return ROLE_EMOJI.conceded;
+    }
+    if (suffix === "third:saved") {
+        return ROLE_EMOJI.saved;
+    }
+    return suffix.startsWith("third:") ? "" : metricEmoji(settings, sport, metricId);
+}
+
+/**
+ * Texto com a figurinha na frente (ex.: "⚽ Gol"); sem figurinha, o texto como está.
+ * @param {string} emoji
+ * @param {string} text
+ * @returns {string}
+ */
+export function withEmoji(emoji, text) {
+    return emoji === "" ? text : `${emoji} ${text}`;
 }

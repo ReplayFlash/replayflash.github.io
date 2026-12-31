@@ -177,7 +177,11 @@ export function mountApp(root, updates, authResult = null) {
     const ctx = {
         getSettings: () => settings,
         updateSettings(patch) {
-            settings = saveSettings({ ...settings, ...patch });
+            const result = saveSettings({ ...settings, ...patch });
+            settings = result.settings;
+            if (!result.saved) {
+                showToast(t("settings.saveQuota"));
+            }
             if (patch.theme) {
                 void setTheme(settings.theme);
                 applyTheme(settings.theme);

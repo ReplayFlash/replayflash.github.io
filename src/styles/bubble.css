@@ -118,27 +118,66 @@
     overflow: hidden;
 }
 
+/* Na mini janela o pulso é um anel no próprio botão (box-shadow não é cortado pelo overflow: hidden). */
+
 .replay-bubble--window .replay-bubble-button.is-busy::before {
-    border-radius: 18px;
+    content: none;
+}
+
+.replay-bubble--window .replay-bubble-button.is-busy,
+.replay-bubble--window .replay-bubble-button.is-done {
+    border-color: var(--rf-yellow);
+}
+
+.replay-bubble--window .replay-bubble-button.is-busy {
+    animation: replay-window-ring 1s ease-out infinite;
+}
+
+.replay-bubble--window .replay-bubble-button.is-done {
+    box-shadow: 0 0 0 4px var(--rf-yellow), 0 8px 22px rgba(0, 0, 0, 0.5);
+}
+
+@keyframes replay-window-ring {
+    from {
+        box-shadow: 0 0 0 0 var(--rf-yellow), 0 8px 22px rgba(0, 0, 0, 0.5);
+    }
+
+    to {
+        box-shadow: 0 0 0 12px transparent, 0 8px 22px rgba(0, 0, 0, 0.5);
+    }
 }
 
 .replay-bubble--window .replay-bubble-button ui5-icon {
     display: none;
 }
 
-.replay-bubble-video {
+/* Contêiner da prévia: só aparece na mini janela e corta os cantos. O <video> preenche tudo, sem limites de tamanho. */
+
+.replay-bubble-preview {
     display: none;
     position: absolute;
     inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    background: #000;
+    overflow: hidden;
+    border-radius: inherit;
     pointer-events: none;
 }
 
-.replay-bubble--window .replay-bubble-video {
+.replay-bubble--window .replay-bubble-preview {
     display: block;
+}
+
+.replay-bubble-video {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    object-fit: cover;
+    background: #000;
+    pointer-events: none;
 }
 
 /* Botões nativos de play e pause do iOS não aparecem sobre a prévia. */
@@ -254,5 +293,10 @@
 
     .replay-bubble-button.is-busy::before {
         animation: none;
+    }
+
+    .replay-bubble--window .replay-bubble-button.is-busy {
+        animation: none;
+        box-shadow: 0 0 0 4px var(--rf-yellow), 0 8px 22px rgba(0, 0, 0, 0.5);
     }
 }

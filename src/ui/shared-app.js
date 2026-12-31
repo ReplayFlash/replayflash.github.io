@@ -6,12 +6,14 @@ import "@ui5/webcomponents/dist/Toast.js";
 import "@ui5/webcomponents-icons/dist/refresh.js";
 import { DriveError } from "../core/drive.js";
 import {
-    loadSharedPublication, PublicationError, publicationReplays, publicationSettings, sharedFileIdFromHash
+    coverTeamsOf, loadSharedPublication, PublicationError, publicationReplays, publicationSettings, sharedFileIdFromHash
 } from "../core/publication.js";
+import { buildTeamHighlights, dayKey, formatDayLabel } from "../core/match-report.js";
 import { normalizeSettings } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { h, setVisible } from "./dom.js";
 import { formatDateTime } from "./format.js";
+import { createSharedCover } from "./shared-cover.js";
 import { createSharedVideoDialog } from "./shared-video-dialog.js";
 import { createSummaryView } from "./summary-view.js";
 
@@ -117,6 +119,21 @@ function createStatePanel(onRetry) {
 }
 
 /**
+ * Período dos lances para a capa: um dia ("28/12/2026") ou o intervalo entre o primeiro e o último dia; sem lances, "".
+ * @param {{ createdAt: number }[]} plays
+ * @returns {string}
+ */
+function periodOf(plays) {
+    if (plays.length === 0) {
+        return "";
+    }
+    const days = plays.map((play) => dayKey(play.createdAt)).sort();
+    const first = formatDayLabel(days[0] ?? "");
+    const last = formatDayLabel(days[days.length - 1] ?? "");
+    return first === last ? first : t("shared.cover.period", first, last);
+}
+
+/**
  * Tela do link público (#/shared/<id>): o resumo do dono em modo somente leitura, sem câmera, abas ou edição.
  * @param {HTMLElement} root
  * @param {string} fileId id do arquivo no Drive
@@ -164,8 +181,22 @@ export function mountSharedApp(root, fileId) {
         window.location.hash = "#/camera";
     });
     const footer = h("footer", { class: "shared-footer" }, [openAppButton]);
-    const main = h("main", { class: "shared-main" }, [state.element, summary.element, footer]);
+    const coverHost = h("div", { class: "shared-cover-host" });
+    const main = h("main", { class: "shared-main" }, [state.element, coverHost, summary.element, footer]);
     root.replaceChildren(h("div", { class: "shared-app" }, [header.element, main, videoDialog.element, toast]));
+
+    /**
+     * Capa do link: com um time, a capa completa com os destaques dele; com vários, a faixa de times.
+     * @param {Publication} current
+     * @returns {void}
+     */
+    function renderCover(current) {
+        const teams = coverTeamsOf(current);
+        const only = teams.length === 1 ? teams[0] : undefined;
+        const highlights = only ? buildTeamHighlights(current.plays.filter((play) => play.teamId === only.id), publicationSettings(current)) : [];
+        const cover = createSharedCover(teams, highlights, periodOf(current.plays));
+        coverHost.replaceChildren(...(cover ? [cover] : []));
+    }
 
     /**
      * Baixa a publicação, guarda para o resumo e atualiza o cabeçalho.
@@ -176,6 +207,7 @@ export function mountSharedApp(root, fileId) {
         publication = next;
         settings = publicationSettings(next);
         header.show(next);
+        renderCover(next);
         return next;
     }
 
