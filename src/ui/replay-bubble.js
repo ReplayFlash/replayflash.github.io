@@ -4,7 +4,7 @@ import "@ui5/webcomponents/dist/Icon.js";
 import "@ui5/webcomponents-icons/dist/camera.js";
 import "@ui5/webcomponents-icons/dist/history.js";
 import { BUBBLE_POSITION_KEY } from "../config/constants.js";
-import { getCameraSession } from "../core/camera-session.js";
+import { getCameraSession, onCameraSessionChange } from "../core/camera-session.js";
 import { wantsTagBar } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { emit, h, setVisible } from "./dom.js";
@@ -520,6 +520,7 @@ export function createReplayBubble(options) {
     });
     ctx.events.addEventListener("replay-saved", (event) => onReplaySaved(/** @type {CustomEvent<ReplaySummary>} */ (event).detail));
     ctx.events.addEventListener("settings-changed", (event) => applyStyle(/** @type {CustomEvent<Settings>} */ (event).detail.floatingStyle));
+    onCameraSessionChange(refresh);
     button.addEventListener("pointerdown", onPointerDown);
     button.addEventListener("pointermove", onPointerMove);
     button.addEventListener("pointerup", onPointerEnd);
