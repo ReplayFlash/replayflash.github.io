@@ -22,7 +22,7 @@ import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
 import {
     deleteReplay, deleteReplays, filterByKind, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays
 } from "../core/replay-store.js";
-import { YOUTUBE_FRAME_ALLOW, YOUTUBE_REFERRER_POLICY, youtubeEmbedUrl, youtubeWatchUrl } from "../core/youtube.js";
+import { youtubeWatchUrl } from "../core/youtube.js";
 import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration, formatTime } from "./format.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
@@ -36,6 +36,7 @@ import { ALL, matchesPlayFilter, sanitizeFilter, summaryHash } from "./replay-pl
 import { createSharePartsDialog } from "./share-parts-dialog.js";
 import { createTagEditor, playSummaryText } from "./replay-tag-editor.js";
 import { createYoutubeDialog } from "./youtube-dialog.js";
+import { createYoutubeFrame } from "./youtube-frame.js";
 import { createPlaybackSpeed } from "./playback-speed.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
@@ -181,8 +182,8 @@ function createEmptyState() {
 /**
  * Diálogo de reprodução: X no topo e ações grandes embaixo. Mostra vídeo ou foto; sem cópia no aparelho, o YouTube embutido.
  * @returns {{
- *   player: HTMLElement, playerVideo: HTMLVideoElement, playerImage: HTMLImageElement, playerFrame: HTMLIFrameElement,
- *   playerOffline: HTMLElement, playerTitle: HTMLElement, playerTag: HTMLElement, closeButton: HTMLElement,
+ *   player: HTMLElement, playerVideo: HTMLVideoElement, playerImage: HTMLImageElement, youtubeFrame: import("./youtube-frame.js").YoutubeFrame,
+ *   playerTitle: HTMLElement, playerTag: HTMLElement, closeButton: HTMLElement,
  *   playerSpeed: import("./playback-speed.js").PlaybackSpeed,
  *   shareButton: HTMLElement, tagButton: HTMLElement, youtubeButton: HTMLElement, downloadButton: HTMLElement,
  *   deleteButton: HTMLElement
@@ -191,14 +192,7 @@ function createEmptyState() {
 function createPlayer() {
     const playerVideo = /** @type {HTMLVideoElement} */ (h("video", { controls: true, playsinline: true, autoplay: true }));
     const playerImage = /** @type {HTMLImageElement} */ (h("img", { class: "player-image", alt: "" }));
-    const playerFrame = /** @type {HTMLIFrameElement} */ (h("iframe", {
-        class: "player-frame is-hidden",
-        title: t("youtube.playerTitle"),
-        allow: YOUTUBE_FRAME_ALLOW,
-        allowfullscreen: true,
-        referrerpolicy: YOUTUBE_REFERRER_POLICY
-    }));
-    const playerOffline = h("p", { class: "player-offline is-hidden" }, [t("youtube.offline")]);
+    const youtubeFrame = createYoutubeFrame(t("youtube.offline"));
     const playerTitle = h("span", { class: "player-title" });
     const playerTag = h("span", { class: "player-tag" });
     const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", class: "player-close", tooltip: t("replays.close") });
@@ -215,11 +209,11 @@ function createPlayer() {
     const playerSpeed = createPlaybackSpeed(playerVideo);
     const player = h("ui5-dialog", { class: "replay-dialog" }, [
         header,
-        h("div", { class: "replay-player" }, [playerVideo, playerImage, playerFrame, playerOffline, playerSpeed.element]),
-        actions
+        h("div", { class: "replay-player" }, [playerVideo, playerImage, youtubeFrame.element, playerSpeed.element]),
+        h("div", { class: "player-footer" }, [actions])
     ]);
     return {
-        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton, playerSpeed,
+        player, playerVideo, playerImage, youtubeFrame, playerTitle, playerTag, closeButton, playerSpeed,
         shareButton, tagButton, youtubeButton, downloadButton, deleteButton
     };
 }
@@ -305,6 +299,8 @@ export function createReplaysView(ctx) {
     let pendingFiles = null;
     /** @type {File[] | null} */
     let readyFiles = null;
+    /** Abertura mais recente do player: uma abertura antiga que termina depois não sobrescreve a atual. */
+    let openToken = 0;
 
     const {
         header, title, storageBar, storageFill, kindFilter, playFilter: playFilterBar, summaryButton, select, batch
@@ -318,7 +314,7 @@ export function createReplaysView(ctx) {
     const grid = h("div", { class: "day-list" });
     const { empty, emptyTitle, emptyAction } = createEmptyState();
     const {
-        player, playerVideo, playerImage, playerFrame, playerOffline, playerTitle, playerTag, closeButton, playerSpeed,
+        player, playerVideo, playerImage, youtubeFrame, playerTitle, playerTag, closeButton, playerSpeed,
         shareButton, tagButton, youtubeButton, downloadButton, deleteButton
     } = createPlayer();
     const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
@@ -807,9 +803,7 @@ export function createReplaysView(ctx) {
     function showLocalMedia(replay, blob) {
         playerUrl = URL.createObjectURL(blob);
         showMedia(replay, playerUrl);
-        playerFrame.removeAttribute("src");
-        setVisible(playerFrame, false);
-        setVisible(playerOffline, false);
+        youtubeFrame.release();
         setVisible(downloadButton, true);
         setVisible(shareButton, canShareFile(toReplayFile(replay, blob)));
     }
@@ -820,42 +814,12 @@ export function createReplaysView(ctx) {
      * @returns {void}
      */
     function showYoutubeMedia(replay) {
-        playerFrame.removeAttribute("src");
-        playerFrame.style.aspectRatio = frameRatio(replay);
         setVisible(playerVideo, false);
         setVisible(playerImage, false);
         playerSpeed.show(false);
         setVisible(downloadButton, false);
         setVisible(shareButton, true);
-        applyConnection(replay);
-        window.addEventListener("online", onConnectionChange);
-        window.addEventListener("offline", onConnectionChange);
-    }
-
-    /**
-     * Com internet, o iframe do YouTube; sem internet, o aviso. Ao voltar a conexão, o iframe carrega de novo.
-     * @param {ReplaySummary} replay
-     * @returns {void}
-     */
-    function applyConnection(replay) {
-        const online = navigator.onLine;
-        setVisible(playerFrame, online);
-        setVisible(playerOffline, !online);
-        if (!online) {
-            playerFrame.removeAttribute("src");
-        } else if (replay.youtubeId && !playerFrame.hasAttribute("src")) {
-            playerFrame.setAttribute("src", youtubeEmbedUrl(replay.youtubeId));
-        }
-    }
-
-    /**
-     * Conexão mudou com o player no modo YouTube (online/offline da janela).
-     * @returns {void}
-     */
-    function onConnectionChange() {
-        if (selected && !selectedBlob) {
-            applyConnection(selected);
-        }
+        youtubeFrame.show(replay.youtubeId, frameRatio(replay), t("youtube.playerTitle"));
     }
 
     /**
@@ -879,8 +843,12 @@ export function createReplaysView(ctx) {
      * @returns {Promise<void>}
      */
     async function openReplay(replay) {
+        const token = ++openToken;
         try {
             const blob = await getReplayBlob(replay.id);
+            if (token !== openToken) {
+                return;
+            }
             if (!blob && !replay.youtubeId) {
                 ctx.showToast(t("replays.loadError"));
                 returnToRequester();
@@ -1023,9 +991,7 @@ export function createReplaysView(ctx) {
         playerVideo.removeAttribute("src");
         playerVideo.load();
         playerImage.removeAttribute("src");
-        playerFrame.removeAttribute("src");
-        window.removeEventListener("online", onConnectionChange);
-        window.removeEventListener("offline", onConnectionChange);
+        youtubeFrame.release();
         revokePlayerUrl();
         selectedBlob = null;
     }

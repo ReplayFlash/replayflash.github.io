@@ -3,10 +3,11 @@
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Dialog.js";
 import { playMetricTitle } from "../core/metric-labels.js";
-import { YOUTUBE_FRAME_ALLOW, YOUTUBE_REFERRER_POLICY, youtubeEmbedUrl, youtubePageUrl } from "../core/youtube.js";
 import { t } from "../i18n/i18n.js";
-import { h, openExternal, setVisible } from "./dom.js";
+import { h } from "./dom.js";
+import { createYoutubeFrame } from "./youtube-frame.js";
 import { closeDialog, openDialog } from "./settings-controls.js";
+import { openYoutubeVideo } from "./youtube-open.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 
@@ -35,57 +36,26 @@ function ratioOf(replay) {
 }
 
 /**
- * Diálogo que toca o vídeo do YouTube por cima do resumo do link público (só leitura). O iframe só carrega com
- * internet; ao fechar, sai o src (para parar o áudio) e os listeners de conexão são removidos.
+ * Diálogo que toca o vídeo do YouTube por cima do resumo do link público (só leitura). O contêiner do YouTube
+ * mostra carregador até o vídeo aparecer; ao fechar, solta o iframe (para parar o áudio) e os listeners.
  * @returns {{ element: HTMLElement, open: (replay: ReplaySummary) => void, close: () => void }}
  */
 export function createSharedVideoDialog() {
     /** @type {string | null} */
     let videoId = null;
-    const frame = h("iframe", {
-        class: "player-frame is-hidden",
-        allow: YOUTUBE_FRAME_ALLOW,
-        allowfullscreen: true,
-        referrerpolicy: YOUTUBE_REFERRER_POLICY
-    });
-    const offline = h("div", { class: "player-offline is-hidden" }, [t("shared.videoOffline")]);
-    const body = h("div", { class: "shared-video-body" }, [frame, offline]);
+    const video = createYoutubeFrame(t("shared.videoOffline"));
+    const body = h("div", { class: "shared-video-body" }, [video.element]);
     const openButton = h("ui5-button", { design: "Transparent", class: "shared-video-open" }, [t("shared.openYoutube")]);
     const closeButton = h("ui5-button", { design: "Emphasized" }, [t("shared.close")]);
     const footer = h("div", { slot: "footer", class: "dialog-footer shared-video-footer" }, [openButton, closeButton]);
     const dialog = h("ui5-dialog", { class: "match-dialog shared-video-dialog" }, [body, footer]);
 
     /**
-     * Com internet, o iframe do YouTube; sem internet, o aviso (e sem src).
-     * @returns {void}
-     */
-    function showConnection() {
-        const online = navigator.onLine;
-        setVisible(frame, online);
-        setVisible(offline, !online);
-        if (!online) {
-            frame.removeAttribute("src");
-        } else if (videoId !== null && !frame.hasAttribute("src")) {
-            frame.setAttribute("src", youtubeEmbedUrl(videoId));
-        }
-    }
-
-    /**
-     * Solta o iframe e os listeners de conexão; chamado ao fechar (botão, Esc ou evento do diálogo).
-     * @returns {void}
-     */
-    function release() {
-        frame.removeAttribute("src");
-        window.removeEventListener("online", showConnection);
-        window.removeEventListener("offline", showConnection);
-    }
-
-    /**
      * Fecha o diálogo e libera o vídeo.
      * @returns {void}
      */
     function close() {
-        release();
+        video.release();
         closeDialog(dialog);
     }
 
@@ -101,21 +71,16 @@ export function createSharedVideoDialog() {
         videoId = replay.youtubeId;
         const title = headerOf(replay);
         dialog.setAttribute("header-text", title);
-        frame.setAttribute("title", title);
-        frame.style.aspectRatio = ratioOf(replay);
-        frame.removeAttribute("src");
-        showConnection();
-        window.addEventListener("online", showConnection);
-        window.addEventListener("offline", showConnection);
+        video.show(replay.youtubeId, ratioOf(replay), title);
         openDialog(dialog);
     }
 
     openButton.addEventListener("click", () => {
         if (videoId !== null) {
-            openExternal(youtubePageUrl(videoId));
+            openYoutubeVideo(videoId);
         }
     });
     closeButton.addEventListener("click", close);
-    dialog.addEventListener("close", release);
+    dialog.addEventListener("close", () => video.release());
     return { element: dialog, open, close };
 }

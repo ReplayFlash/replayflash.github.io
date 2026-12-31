@@ -99,6 +99,22 @@
     max-height: 100%;
 }
 
+/* Celular em modo stretch: o vídeo ocupa a altura que sobra, na proporção do replay (um 9:16 não passa da tela). */
+
+.replay-dialog[stretch] .youtube-frame {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.replay-dialog[stretch] .youtube-frame > .player-frame {
+    align-self: center;
+    width: auto;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+}
+
 .player-offline {
     display: flex;
     align-items: center;
@@ -112,6 +128,33 @@
     color: #ffffff;
     font-weight: 600;
     text-align: center;
+}
+
+/* Contêiner do YouTube: carregador sobre fundo preto, só na área do vídeo; o iframe fica invisível até carregar. */
+
+.youtube-frame {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    justify-content: center;
+    width: 100%;
+    background: #000;
+}
+
+.youtube-frame.is-loading > .player-frame {
+    visibility: hidden;
+}
+
+.youtube-frame-busy {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: #ffffff;
 }
 
 /* Selo do card: canto superior direito (o círculo de seleção fica no esquerdo). Não passa da largura do card. */

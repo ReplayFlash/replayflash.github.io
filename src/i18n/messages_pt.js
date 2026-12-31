@@ -533,6 +533,7 @@ export const MESSAGES = Object.freeze({
     "youtube.dropError": "Não foi possível apagar a cópia do aparelho.",
     "youtube.offline": "Sem internet. Este vídeo está só no YouTube.",
     "youtube.playerTitle": "Vídeo no YouTube",
+    "youtube.loading": "Carregando o vídeo…",
     "youtube.badge": "No YouTube",
     "youtube.onlyBadge": "Só no YouTube",
     "youtube.deleteNote": "O vídeo no YouTube não é apagado.",

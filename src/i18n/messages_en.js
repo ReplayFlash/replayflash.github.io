@@ -533,6 +533,7 @@ export const MESSAGES = Object.freeze({
     "youtube.dropError": "Could not delete the copy from this device.",
     "youtube.offline": "No internet. This video is only on YouTube.",
     "youtube.playerTitle": "Video on YouTube",
+    "youtube.loading": "Loading video…",
     "youtube.badge": "On YouTube",
     "youtube.onlyBadge": "Only on YouTube",
     "youtube.deleteNote": "The video on YouTube is not deleted.",

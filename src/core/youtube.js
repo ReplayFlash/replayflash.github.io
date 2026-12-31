@@ -76,6 +76,35 @@ export function youtubeEmbedUrl(id) {
     return `https://www.youtube-nocookie.com/embed/${id}?playsinline=1&rel=0`;
 }
 
+/**
+ * URL intent do Android: abre o app do YouTube e, sem o app, cai na página (browser_fallback_url), sem erro de esquema.
+ * @param {string} id
+ * @returns {string}
+ */
+function androidIntentUrl(id) {
+    const fallback = encodeURIComponent(youtubePageUrl(id));
+    return `intent://www.youtube.com/watch?v=${id}#Intent;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=${fallback};end`;
+}
+
+/**
+ * Como abrir o app do YouTube no vídeo. iPhone/iPad (iPadOS se identifica como Mac com toque): youtube://, com prazo
+ * e fallback pela página; Android: URL intent, com o fallback nativo do próprio link. Computador: null.
+ * A detecção é a mesma de isAppleMobileDevice (settings.js), repetida aqui para não puxar settings no núcleo do YouTube.
+ * @param {Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">} nav
+ * @param {string} id
+ * @returns {{ url: string, fallback: "timer" | "native" } | null}
+ */
+export function youtubeAppLink(nav, id) {
+    const apple = /iPad|iPhone|iPod/.test(nav.userAgent) || (nav.platform === "MacIntel" && nav.maxTouchPoints > 1);
+    if (apple) {
+        return { url: `youtube://www.youtube.com/watch?v=${id}`, fallback: "timer" };
+    }
+    if (/Android/.test(nav.userAgent)) {
+        return { url: androidIntentUrl(id), fallback: "native" };
+    }
+    return null;
+}
+
 /** Permissões do iframe do YouTube (autoplay, DRM, picture-in-picture e tela cheia). */
 export const YOUTUBE_FRAME_ALLOW = "autoplay; encrypted-media; picture-in-picture; fullscreen";
 

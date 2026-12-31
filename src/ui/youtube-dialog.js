@@ -11,15 +11,16 @@ import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/paste.js";
 import "@ui5/webcomponents-icons/dist/upload.js";
 import "@ui5/webcomponents-icons/dist/video.js";
-import { parseYoutubeId, youtubePageUrl, youtubeWatchUrl } from "../core/youtube.js";
+import { parseYoutubeId, youtubeWatchUrl } from "../core/youtube.js";
 import { removeLocalVideo, setReplayYoutube } from "../core/replay-store.js";
 import { canShareFile, copyText, downloadBlob, shareFile, toReplayFile } from "../core/share.js";
 import { getLanguage, t } from "../i18n/i18n.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
-import { asUiInput, h, openExternal } from "./dom.js";
+import { asUiInput, h } from "./dom.js";
 import { formatBytes, formatTime } from "./format.js";
 import { playSummaryText } from "./replay-tag-editor.js";
 import { closeDialog, openDialog } from "./settings-controls.js";
+import { openYoutubeVideo } from "./youtube-open.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
@@ -386,7 +387,7 @@ export function createYoutubeDialog(ctx, { onChanged, releaseLocalMedia }) {
         const rows = [
             h("p", { class: "youtube-link-text" }, [watchUrl.replace("https://", "")]),
             h("div", { class: "youtube-actions" }, [
-                createActionButton("video", t("youtube.open"), () => openExternal(youtubePageUrl(youtubeId)), "Emphasized"),
+                createActionButton("video", t("youtube.open"), () => openYoutubeVideo(youtubeId), "Emphasized"),
                 createActionButton("copy", t("youtube.copyLink"), () => void copyWithToast(ctx, watchUrl, "youtube.linkCopied"), "Default"),
                 createActionButton("chain-link", t("youtube.changeLink"), startChangingLink, "Transparent")
             ])
