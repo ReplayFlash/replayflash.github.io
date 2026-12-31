@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * @typedef {{ stream: MediaStream, engine: "webcodecs" | "mediarecorder", zoom: { readonly mode: "native" | "digital" } }} CameraSession
+ * @typedef {{ stream: MediaStream, engine: "webcodecs" | "mediarecorder", zoom: { readonly mode: "native" | "digital", getStats(): import("./zoom.js").ZoomStats } }} CameraSession
  */
 
 /** @type {CameraSession | null} */

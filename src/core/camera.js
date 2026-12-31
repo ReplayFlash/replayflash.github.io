@@ -201,19 +201,22 @@ function deviceCandidates({ videoDeviceId, audioDeviceId }) {
 }
 
 const CONTINUOUS_ADJUSTMENTS = Object.freeze(["focusMode", "exposureMode", "whiteBalanceMode"]);
+/** Só foco e exposição: no iPhone o balanço de branco reconfigurava a câmera a cada passo de zoom. */
+const ZOOM_ADJUSTMENTS = Object.freeze(["focusMode", "exposureMode"]);
 
 /**
- * Só os modos "continuous" de foco, exposição e balanço de branco que o aparelho lista; vazio se não houver nenhum.
+ * Só os modos "continuous" dos ajustes pedidos que o aparelho lista; vazio se não houver nenhum.
  * Falha ao ler as capacidades vira vazio (ajuste opcional).
  * @param {MediaStreamTrack | undefined} track
+ * @param {readonly string[]} [names] ajustes a considerar (padrão: foco, exposição e balanço de branco)
  * @returns {MediaTrackConstraintSet}
  */
-export function continuousAdjustments(track) {
+function continuousAdjustments(track, names = CONTINUOUS_ADJUSTMENTS) {
     /** @type {Record<string, string>} */
     const adjustments = {};
     try {
         const capabilities = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (track?.getCapabilities?.() ?? {}));
-        for (const name of CONTINUOUS_ADJUSTMENTS) {
+        for (const name of names) {
             const modes = capabilities[name];
             if (Array.isArray(modes) && modes.includes("continuous")) {
                 adjustments[name] = "continuous";
@@ -223,6 +226,15 @@ export function continuousAdjustments(track) {
         return {};
     }
     return /** @type {MediaTrackConstraintSet} */ (/** @type {unknown} */ (adjustments));
+}
+
+/**
+ * Foco e exposição contínuos que o aparelho lista; enviados junto de cada passo de zoom (sem balanço de branco).
+ * @param {MediaStreamTrack | undefined} track
+ * @returns {MediaTrackConstraintSet}
+ */
+export function zoomAdjustments(track) {
+    return continuousAdjustments(track, ZOOM_ADJUSTMENTS);
 }
 
 /**

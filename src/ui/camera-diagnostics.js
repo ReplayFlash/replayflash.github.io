@@ -15,7 +15,8 @@ import { closeDialog, openDialog } from "./settings-controls.js";
 /** @typedef {{ element: HTMLElement, open: () => void }} CameraDiagnostics */
 
 /**
- * Linhas de um grupo; o nome do campo é o nome da API (ex.: frameRate), só os rótulos de grupo são traduzidos.
+ * Linhas de um grupo. Os rótulos das linhas são nomes técnicos (da API ou das métricas do app), sem tradução;
+ * só os rótulos de grupo são traduzidos.
  * @param {ReportRow[]} rows
  * @returns {string[]}
  */
@@ -42,7 +43,10 @@ export function formatReport(report) {
         ...rowLines(report.applied),
         "",
         `${t("diagnostics.label.capabilities")}:`,
-        ...rowLines(report.capabilities)
+        ...rowLines(report.capabilities),
+        "",
+        `${t("diagnostics.label.zoomStats")}:`,
+        ...rowLines(report.zoomStats)
     ].join("\n");
 }
 

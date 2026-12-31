@@ -1,25 +1,27 @@
 // @ts-check
 import { DIGITAL_ZOOM_MAX, NATIVE_ZOOM_CAP, ZOOM_STEP } from "../config/constants.js";
-import { continuousAdjustments } from "./camera.js";
+import { zoomAdjustments } from "./camera.js";
 
 /** @typedef {import("./settings.js").ZoomPreference} ZoomPreference */
 /** @typedef {"native" | "digital"} ZoomMode */
 /** @typedef {{ mode: ZoomMode, min: number, max: number, step: number }} ZoomRange */
+/** @typedef {{ applies: number, averageMs: number, maxMs: number }} ZoomStats */
 /**
  * Controlador usado pela tela. `mode` e `range` mudam quando o nativo cai para o digital (onModeChange avisa).
- * @typedef {{ range: ZoomRange, mode: ZoomMode, getValue(): number, setZoom(value: number): Promise<number>, getDigitalFactor(): number }} ZoomController
+ * `getStats` mede as mudanças de zoom nativo (ms por applyConstraints); no digital tudo é zero.
+ * @typedef {{ range: ZoomRange, mode: ZoomMode, getValue(): number, setZoom(value: number): Promise<number>, getDigitalFactor(): number, getStats(): ZoomStats }} ZoomController
  */
 /** @typedef {Omit<ZoomController, "mode">} ZoomCore */
 /** @typedef {{ min?: number, max?: number, step?: number }} NativeZoomCapability */
 
 const ZOOM_DECIMALS = 4;
 const DEFAULT_MIN_ZOOM = 1;
-const MISMATCHES_TO_FALLBACK = 3;
-/** Tempo para a câmera assentar o zoom antes de ler getSettings(). */
+/** Tempo para a câmera assentar o zoom antes de ler getSettings() na sonda. */
 const READ_SETTLE_MS = 150;
 /** Limite de espera do reset do zoom nativo antes de passar o controle ao digital. */
 const RESET_TIMEOUT_MS = 200;
-const TOLERANCE_RATIO = 0.05;
+/** No máximo ~20 mudanças de zoom por segundo; o último valor pedido sempre é aplicado. */
+const ZOOM_MIN_INTERVAL_MS = 50;
 
 /** @returns {void} */
 function noop() {}
@@ -93,19 +95,10 @@ function normalize(value, range) {
 }
 
 /**
- * Tolerância para dar um alvo como atingido: meio passo, ou 5% do alvo quando ele é maior.
- * @param {number} target
- * @param {ZoomRange} range
- * @returns {number}
- */
-function toleranceOf(target, range) {
-    return Math.max(range.step / 2, target * TOLERANCE_RATIO);
-}
-
-/**
- * O zoom vai num conjunto advanced próprio e os ajustes contínuos (foco, exposição, balanço) em outro. Um conjunto
- * advanced é aplicado inteiro ou ignorado; juntos, um item sem suporte (ex.: zoom em 1080p) derrubava o zoom.
- * As constraints atuais (resolução, fps, dispositivo) são reenviadas sem o advanced antigo.
+ * Constraints para o zoom: as atuais (resolução, fps, dispositivo) sem o advanced antigo, mais o conjunto do zoom.
+ * applyConstraints substitui tudo, por isso as atuais são repetidas (senão a resolução se perderia). Foco e exposição
+ * contínuos (quando o aparelho os lista) vão em todo envio, em conjunto próprio. O balanço de branco não é reenviado:
+ * no iPhone ele é o único ajuste listado e reenviá-lo a cada passo engasgava a câmera.
  * @param {MediaStreamTrack} track
  * @param {number} zoom
  * @param {MediaTrackConstraintSet} adjustments
@@ -145,6 +138,7 @@ function createDigitalController() {
         range,
         getValue: () => value,
         getDigitalFactor: () => value,
+        getStats: () => ({ applies: 0, averageMs: 0, maxMs: 0 }),
         setZoom(next) {
             value = normalize(next, range);
             return Promise.resolve(value);
@@ -175,8 +169,8 @@ async function probeNativeZoom(track, range, adjustments) {
 
 /**
  * Zoom nativo: o último valor pedido é o único aplicado; chamadas em sequência (pinça) não enfileiram.
- * Cada aplicação é conferida após uma espera; só leituras aceitas mudam `applied`. Se a câmera recusar ou ignorar o zoom
- * MISMATCHES_TO_FALLBACK vezes seguidas, zera o nativo e entrega o pedido a `onFallback`.
+ * Cada envio é medido (getStats). Se a câmera recusar o conjunto, zera o nativo e entrega o pedido a `onFallback`.
+ * Entre dois envios espera o que faltar para ZOOM_MIN_INTERVAL_MS.
  * @param {MediaStreamTrack} track
  * @param {ZoomRange} range
  * @param {MediaTrackConstraintSet} adjustments
@@ -186,17 +180,21 @@ async function probeNativeZoom(track, range, adjustments) {
 function createNativeController(track, range, adjustments, onFallback) {
     let applied = range.min;
     let requested = range.min;
-    let mismatches = 0;
+    let count = 0;
+    let totalMs = 0;
+    let maxMs = 0;
+    let running = false;
     /** @type {Promise<number> | null} */
     let inFlight = null;
 
     /**
-     * @param {boolean} matches
-     * @returns {boolean} false quando já são zooms ignorados demais seguidos
+     * @param {number} ms
+     * @returns {void}
      */
-    function acceptsZoom(matches) {
-        mismatches = matches ? 0 : mismatches + 1;
-        return mismatches < MISMATCHES_TO_FALLBACK;
+    function record(ms) {
+        count += 1;
+        totalMs += ms;
+        maxMs = Math.max(maxMs, ms);
     }
 
     /**
@@ -214,49 +212,35 @@ function createNativeController(track, range, adjustments, onFallback) {
     }
 
     /**
-     * Lê o zoom depois da espera e compara com o alvo final.
-     * @param {number} target
-     * @returns {{ matches: boolean, value: number }}
-     */
-    function readSettled(target) {
-        const reported = readZoomSetting(track);
-        if (reported === undefined) {
-            return { matches: true, value: target };
-        }
-        const matches = target <= range.min || Math.abs(reported - target) <= toleranceOf(target, range);
-        return { matches, value: normalize(reported, range) };
-    }
-
-    /**
-     * Passos intermediários só enviam o alvo (applied mostra o último enviado). Quando o laço termina, espera e confere
-     * uma vez: a leitura aceita corrige applied; uma divergência conta. Pedido novo durante a espera reabre o laço.
+     * Envia o pedido mais recente até não haver outro; respeita o intervalo mínimo entre envios.
+     * `running` cai de forma síncrona no mesmo passo em que o laço decide parar, então nenhum pedido se perde.
+     * Se algo lançar aqui, o laço é encerrado sem travar as próximas chamadas.
      * @returns {Promise<number>}
      */
     async function drain() {
-        let accepted = applied;
-        for (;;) {
-            const target = requested;
-            if (!(await sendTarget(target))) {
-                await resetNativeZoom(track, range, adjustments);
-                return onFallback(requested);
+        try {
+            for (;;) {
+                const target = requested;
+                const startedAt = performance.now();
+                const ok = await sendTarget(target);
+                record(performance.now() - startedAt);
+                if (!ok) {
+                    await resetNativeZoom(track, range, adjustments);
+                    running = false;
+                    return onFallback(requested);
+                }
+                applied = target;
+                if (target === requested) {
+                    running = false;
+                    return applied;
+                }
+                const wait = ZOOM_MIN_INTERVAL_MS - (performance.now() - startedAt);
+                if (wait > 0) {
+                    await delay(wait);
+                }
             }
-            applied = target;
-            if (target !== requested) {
-                continue;
-            }
-            await delay(READ_SETTLE_MS);
-            if (target !== requested) {
-                continue;
-            }
-            const reading = readSettled(target);
-            if (!acceptsZoom(reading.matches)) {
-                await resetNativeZoom(track, range, adjustments);
-                return onFallback(requested);
-            }
-            if (reading.matches) {
-                accepted = reading.value;
-            }
-            applied = accepted;
+        } catch {
+            running = false;
             return applied;
         }
     }
@@ -265,17 +249,17 @@ function createNativeController(track, range, adjustments, onFallback) {
         range,
         getValue: () => applied,
         getDigitalFactor: () => 1,
+        getStats: () => ({ applies: count, averageMs: count > 0 ? totalMs / count : 0, maxMs }),
         setZoom(value) {
             requested = normalize(value, range);
-            if (inFlight) {
+            if (running && inFlight) {
                 return inFlight;
             }
             if (requested === applied) {
                 return Promise.resolve(applied);
             }
-            inFlight = drain().finally(() => {
-                inFlight = null;
-            });
+            running = true;
+            inFlight = drain();
             return inFlight;
         }
     };
@@ -283,7 +267,7 @@ function createNativeController(track, range, adjustments, onFallback) {
 
 /**
  * Controlador de zoom da câmera. Usa o zoom nativo quando o aparelho expõe o intervalo e uma sonda confirma que ele
- * responde; caso contrário (ou se a câmera recusar/ignorar o zoom depois), usa o digital (recorte) e chama onModeChange.
+ * responde; caso contrário (ou se a câmera recusar o zoom depois), usa o digital (recorte) e chama onModeChange.
  * Com "digital" o nativo nem é tentado. Assíncrono por causa da sonda.
  * @param {MediaStream} stream
  * @param {ZoomPreference} [preference] "auto" (padrão) ou "digital"
@@ -293,17 +277,20 @@ function createNativeController(track, range, adjustments, onFallback) {
 export async function createZoomController(stream, preference = "auto", onModeChange = noop) {
     const track = stream.getVideoTracks()[0];
     const nativeRange = track && preference === "auto" ? nativeRangeOf(readZoomCapability(track)) : null;
-    const adjustments = continuousAdjustments(track);
+    const adjustments = zoomAdjustments(track);
     const digital = createDigitalController();
     /** @type {ZoomCore} */
     let current = digital;
+    /** @type {ZoomCore | null} */
+    let native = null;
     if (track && nativeRange && await probeNativeZoom(track, nativeRange, adjustments)) {
-        current = createNativeController(track, nativeRange, adjustments, (value) => {
+        native = createNativeController(track, nativeRange, adjustments, (value) => {
             current = digital;
             const result = digital.setZoom(value);
             onModeChange();
             return result;
         });
+        current = native;
     }
     return {
         get range() {
@@ -314,6 +301,8 @@ export async function createZoomController(stream, preference = "auto", onModeCh
         },
         getValue: () => current.getValue(),
         getDigitalFactor: () => current.getDigitalFactor(),
+        // Depois de um fallback as estatísticas do nativo ficam congeladas de propósito: mostram como o nativo se comportou.
+        getStats: () => (native ?? current).getStats(),
         setZoom: (value) => current.setZoom(value)
     };
 }

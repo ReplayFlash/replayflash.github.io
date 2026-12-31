@@ -591,8 +591,9 @@ export const MESSAGES = Object.freeze({
     "settings.zoom": "Zoom",
     "settings.zoom.auto": "Automático (nativo; recorte se falhar)",
     "settings.zoom.digital": "Recorte (digital)",
-    "settings.zoom.help": "Automático usa o zoom da câmera e passa para o recorte se ela não aplicar o zoom.",
+    "settings.zoom.help": "Automático usa o zoom da câmera e passa para o recorte se ela não aceitar o zoom.",
     "settings.fps.help120": "120 fps: o tempo antes do botão fica limitado a {0} s para não usar memória demais. Se a câmera entregar menos, o app grava no que ela oferecer.",
+    "settings.fps.zoomNote": "Em alguns celulares, como o iPhone, 60 fps deixa a imagem menos nítida no zoom. Para usar zoom, prefira 30 fps.",
     "settings.diagnostics": "Diagnóstico da câmera",
     "diagnostics.title": "Diagnóstico da câmera",
     "diagnostics.copy": "Copiar",
@@ -607,5 +608,6 @@ export const MESSAGES = Object.freeze({
     "diagnostics.label.zoomInUse": "Zoom em uso",
     "diagnostics.label.requested": "Pedido nas configurações",
     "diagnostics.label.applied": "getSettings()",
-    "diagnostics.label.capabilities": "getCapabilities()"
+    "diagnostics.label.capabilities": "getCapabilities()",
+    "diagnostics.label.zoomStats": "Zoom (tempo de cada mudança, ms)"
 });

@@ -7,7 +7,7 @@
  * Dados do diagnóstico, sem texto de tela: a UI rotula cada parte com t().
  * @typedef {{
  *   device: string, userAgent: string, engine: string, zoomInUse: string,
- *   requested: ReportRow[], applied: ReportRow[], capabilities: ReportRow[]
+ *   requested: ReportRow[], applied: ReportRow[], capabilities: ReportRow[], zoomStats: ReportRow[]
  * }} CameraReport
  */
 
@@ -54,6 +54,19 @@ function shortId(deviceId) {
 }
 
 /**
+ * Medidas das mudanças de zoom nativo: quantas, média e máximo em ms (uma linha por campo).
+ * @param {import("./zoom.js").ZoomStats} stats
+ * @returns {ReportRow[]}
+ */
+function zoomStatsRows(stats) {
+    return [
+        { label: "zoomChanges", value: String(stats.applies) },
+        { label: "averageMs", value: stats.averageMs.toFixed(1) },
+        { label: "maxMs", value: stats.maxMs.toFixed(1) }
+    ];
+}
+
+/**
  * @param {Record<string, unknown>} record
  * @param {string[]} names
  * @returns {ReportRow[]}
@@ -86,6 +99,7 @@ export function buildCameraReport(session, settings, nav) {
             { label: "zoomMode", value: settings.zoomMode }
         ],
         applied: [...rowsOf(applied, SETTING_NAMES), { label: "deviceId", value: shortId(applied.deviceId) }],
-        capabilities: rowsOf(capabilities, CAPABILITY_NAMES)
+        capabilities: rowsOf(capabilities, CAPABILITY_NAMES),
+        zoomStats: zoomStatsRows(session.zoom.getStats())
     };
 }

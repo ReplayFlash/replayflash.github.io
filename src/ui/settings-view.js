@@ -38,6 +38,8 @@ import { createSelect, createSwitch, setOptions, settingRow, settingsCard } from
 
 const DEVICE_PREFIX = "device:";
 const FACING_PREFIX = "facing:";
+/** A partir deste fps o aviso de zoom aparece: 60 fps no iPhone deixa o zoom menos nítido. */
+const FPS_ZOOM_NOTE_FROM = 60;
 const PROBE_MAX_LINES = 20;
 
 /**
@@ -423,6 +425,7 @@ export function createSettingsView(ctx) {
         `${t("settings.resolution.help")} ${t("settings.resolution.beforeLimit", maxBeforeSeconds("2160p"))}`
     ]);
     const fpsHelp = h("p", { class: "card-note" });
+    const fpsZoomNote = h("p", { class: "card-note" }, [t("settings.fps.zoomNote")]);
     /** @type {string} */
     let frameRateKey = "";
     /** @type {DeviceLists} */
@@ -471,6 +474,7 @@ export function createSettingsView(ctx) {
         const highFpsLimit = maxBeforeSeconds(settings.resolution, HIGH_FRAME_RATE, settings.afterSeconds);
         setVisible(fpsHelp, settings.frameRate >= HIGH_FRAME_RATE && highFpsLimit < LIMITS.beforeSeconds.max);
         fpsHelp.textContent = t("settings.fps.help120", highFpsLimit);
+        setVisible(fpsZoomNote, settings.frameRate >= FPS_ZOOM_NOTE_FROM);
         zoomSelect.setAttribute("value", settings.zoomMode);
         capture.cameraSelect.setAttribute("value", cameraSelectValue(settings, devices.videoInputs));
         capture.micSelect.setAttribute("value", settings.audioDeviceId);
@@ -614,6 +618,7 @@ export function createSettingsView(ctx) {
         resolutionHelp,
         settingRow(t("settings.fps"), [capture.frameRateSelect]),
         fpsHelp,
+        fpsZoomNote,
         settingRow(t("settings.facing"), [capture.cameraSelect]),
         settingRow(t("settings.audio"), [capture.audioSwitch], t("settings.audio.help")),
         settingRow(t("settings.monitor"), [capture.monitorSwitch], t("settings.monitor.help")),
