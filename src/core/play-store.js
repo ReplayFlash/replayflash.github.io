@@ -1,5 +1,6 @@
 // @ts-check
 import { SECOND_ROLES, SPORTS, STORE_PLAYS, STORE_REPLAYS, THIRD_ROLES } from "../config/constants.js";
+import { translationsOf } from "../i18n/i18n.js";
 import { openTransaction } from "./db.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
 
@@ -8,6 +9,36 @@ import { awaitRequest, awaitTransaction } from "./idb.js";
 /** @typedef {import("./settings.js").Sport} Sport */
 
 const SPORT_KEYS = /** @type {readonly Sport[]} */ (SPORTS);
+
+/**
+ * Chaves cujos textos (em todos os idiomas) são rótulos de opção vazia: "Sem jogador", "Ninguém", "(sem nome)".
+ * Versões antigas gravaram esses rótulos por engano como nome de pessoa.
+ */
+const EMPTY_PERSON_KEYS = ["tag.bar.noPlayer", "tag.bar.nobody", "tag.thirdRole.none", "report.noName"];
+
+/** @type {string[]} */
+const EMPTY_PERSON_LABELS = EMPTY_PERSON_KEYS.flatMap((key) => translationsOf(key));
+
+/**
+ * Nome é rótulo de opção vazia (sem diferenciar maiúsculas nem espaços nas pontas, em qualquer idioma). Usado para não
+ * cadastrar "Sem jogador" como jogador.
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function isEmptyPersonLabel(name) {
+    const lowered = name.trim().toLocaleLowerCase();
+    return EMPTY_PERSON_LABELS.some((label) => label.trim().toLocaleLowerCase() === lowered);
+}
+
+/**
+ * Nome de pessoa aparado; um rótulo de opção vazia gravado por engano vira "".
+ * @param {string | undefined} name
+ * @returns {string}
+ */
+function personName(name) {
+    const trimmed = (name ?? "").trim();
+    return isEmptyPersonLabel(trimmed) ? "" : trimmed;
+}
 
 /**
  * Lance anotado: quem fez, o que fez, a 2ª pessoa e a 3ª pessoa (ex.: goleiro que sofreu o gol). Os nomes ficam
@@ -53,13 +84,13 @@ export function normalizePlay(play) {
         metricLabel: (play.metricLabel ?? "").trim(),
         teamId: play.teamId ?? "",
         teamName: (play.teamName ?? "").trim(),
-        player: (play.player ?? "").trim(),
+        player: personName(play.player),
         secondRole,
         secondLabel: hasSecond ? (play.secondLabel ?? "").trim() : "",
-        second: hasSecond ? (play.second ?? "").trim() : "",
+        second: hasSecond ? personName(play.second) : "",
         thirdRole,
         thirdLabel: hasThird ? (play.thirdLabel ?? "").trim() : "",
-        third: hasThird ? (play.third ?? "").trim() : "",
+        third: hasThird ? personName(play.third) : "",
         thirdTeamId: hasThird ? (play.thirdTeamId ?? "") : "",
         thirdTeamName: hasThird ? (play.thirdTeamName ?? "").trim() : "",
         note: (play.note ?? "").trim()
@@ -159,6 +190,23 @@ export async function savePlay(input, id) {
 }
 
 /**
+ * Tira o vínculo do lance com o vídeo do replay (o replay continua, sem anotação). Não faz nada sem vídeo.
+ * @param {IDBTransaction} transaction precisa incluir STORE_REPLAYS
+ * @param {Play} play lance que está sendo apagado
+ * @returns {Promise<void>}
+ */
+export async function clearReplayLink(transaction, play) {
+    if (play.replayId === null) {
+        return;
+    }
+    const replays = transaction.objectStore(STORE_REPLAYS);
+    const record = /** @type {{ playId?: string | null } | undefined} */ (await awaitRequest(replays.get(play.replayId)));
+    if (record && record.playId === play.id) {
+        replays.put({ ...record, playId: null });
+    }
+}
+
+/**
  * Apaga um lance do histórico e tira o vínculo do vídeo (o replay continua, sem lance).
  * @param {string} id
  * @returns {Promise<void>}
@@ -167,12 +215,8 @@ export async function deletePlay(id) {
     const transaction = await openTransaction([STORE_PLAYS, STORE_REPLAYS], "readwrite");
     const play = await getStoredPlay(transaction, id);
     transaction.objectStore(STORE_PLAYS).delete(id);
-    if (play?.replayId) {
-        const replays = transaction.objectStore(STORE_REPLAYS);
-        const record = /** @type {{ playId?: string | null } | undefined} */ (await awaitRequest(replays.get(play.replayId)));
-        if (record && record.playId === id) {
-            replays.put({ ...record, playId: null });
-        }
+    if (play) {
+        await clearReplayLink(transaction, play);
     }
     await awaitTransaction(transaction);
 }

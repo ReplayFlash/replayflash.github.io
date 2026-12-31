@@ -334,6 +334,47 @@ html[data-theme="light"] .tag-editor .tag-editor-date {
     color: var(--sapNegativeTextColor, #ff6b6b);
 }
 
+/* Vídeo do lance sem vídeo: botão de escolher, nome do arquivo com "Remover" (quebra em telas de 320px). */
+
+.tag-editor .tag-editor-video,
+.tag-editor-video-row {
+    min-width: 0;
+}
+
+/* Input de arquivo fora da vista, mas ainda "visível" para o Safari do iPhone abrir o seletor no .click(). */
+
+.tag-editor .tag-editor-video {
+    position: relative;
+}
+
+.tag-editor .tag-editor-file-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.tag-editor-video-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.tag-editor-video-name {
+    flex: 1 1 160px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--sapTextColor);
+    font-size: 0.9rem;
+}
+
+.tag-editor .tag-editor-youtube {
+    width: 100%;
+}
+
 /* Paisagem baixa (568x320, 932x430 e similares): campos mais juntos para o conteúdo rolar menos. */
 
 @media (orientation: landscape) and (max-height: 500px) {

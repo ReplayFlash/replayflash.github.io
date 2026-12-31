@@ -2,6 +2,7 @@
 
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Dialog.js";
+import { playMetricTitle } from "../core/metric-labels.js";
 import { youtubeEmbedUrl, youtubeWatchUrl } from "../core/youtube.js";
 import { t } from "../i18n/i18n.js";
 import { h, setVisible } from "./dom.js";
@@ -21,7 +22,7 @@ function headerOf(replay) {
     if (replay.play === null) {
         return t("shared.videoTitle");
     }
-    const text = [replay.play.metricLabel, replay.play.player].filter((part) => part.length > 0).join(" · ");
+    const text = [playMetricTitle(replay.play), replay.play.player].filter((part) => part.length > 0).join(" · ");
     return text === "" ? t("shared.videoTitle") : text;
 }
 

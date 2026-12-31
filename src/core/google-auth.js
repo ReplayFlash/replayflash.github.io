@@ -1,11 +1,11 @@
 // @ts-check
 import { DRIVE_SCOPE, GOOGLE_CLIENT_ID } from "../config/google.js";
 
-/** @typedef {"publish" | "unpublish"} AuthAction */
+/** @typedef {"publish" | "unpublish" | "syncUpload" | "syncDownload"} AuthAction */
 
 /**
  * Resultado do retorno do Google. returnHash é para onde voltar (ex.: "#/settings").
- * @typedef {{ ok: true, action: AuthAction, returnHash: string } | { ok: false, error: "denied" | "invalid", returnHash: string }} AuthRedirectResult
+ * @typedef {{ ok: true, action: AuthAction, returnHash: string } | { ok: false, error: "denied" | "invalid", action: AuthAction | null, returnHash: string }} AuthRedirectResult
  */
 
 /**
@@ -24,6 +24,7 @@ const EXPIRY_MARGIN_MS = 60 * 1000;
 const DEFAULT_RETURN_HASH = "#/settings";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+const AUTH_ACTIONS = /** @type {readonly AuthAction[]} */ (["publish", "unpublish", "syncUpload", "syncDownload"]);
 
 /**
  * @param {unknown} value
@@ -77,8 +78,17 @@ function removeSession(key) {
  * @returns {value is AuthRequest}
  */
 function isAuthRequest(value) {
-    return isRecord(value) && typeof value.state === "string" && (value.action === "publish" || value.action === "unpublish")
+    return isRecord(value) && typeof value.state === "string" && AUTH_ACTIONS.some((action) => action === value.action)
         && typeof value.returnHash === "string" && typeof value.createdAt === "number" && Number.isFinite(value.createdAt);
+}
+
+/**
+ * Ação de sincronização com o Drive (não é publicação de link).
+ * @param {AuthAction} action
+ * @returns {action is "syncUpload" | "syncDownload"}
+ */
+export function isSyncAction(action) {
+    return action === "syncUpload" || action === "syncDownload";
 }
 
 /**
@@ -137,16 +147,17 @@ export function startGoogleLogin(action, returnHash) {
  * @returns {AuthRedirectResult}
  */
 function outcomeOf(params, request, returnHash) {
+    const action = request?.action ?? null;
     if (request === null || request.state !== params.get("state") || Date.now() - request.createdAt > REQUEST_MAX_AGE_MS) {
-        return { ok: false, error: "invalid", returnHash };
+        return { ok: false, error: "invalid", action, returnHash };
     }
     if (params.has("error")) {
-        return { ok: false, error: "denied", returnHash };
+        return { ok: false, error: "denied", action, returnHash };
     }
     const accessToken = params.get("access_token") ?? "";
     const expiresIn = Number(params.get("expires_in"));
     if (accessToken === "" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
-        return { ok: false, error: "invalid", returnHash };
+        return { ok: false, error: "invalid", action, returnHash };
     }
     writeSession(TOKEN_KEY, { accessToken, expiresAt: Date.now() + expiresIn * 1000 });
     return { ok: true, action: request.action, returnHash };

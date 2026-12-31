@@ -1,4 +1,6 @@
 // @ts-check
+import { playMetricTitle } from "./metric-labels.js";
+
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
 
@@ -54,7 +56,7 @@ function buildPlaySuffix(play) {
     if (play === null) {
         return "";
     }
-    const parts = [slugify(play.metricLabel), slugify(play.player)].filter((part) => part.length > 0);
+    const parts = [slugify(playMetricTitle(play)), slugify(play.player)].filter((part) => part.length > 0);
     return parts.length > 0 ? `_${parts.join("_")}` : "";
 }
 

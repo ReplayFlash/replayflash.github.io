@@ -381,12 +381,12 @@ function describeSettings(settings) {
  * @returns {string}
  */
 function describeVideos(replays) {
+    const count = countText(replays.length, "backup.videos.one", "backup.videos.many");
     const bytes = replays.reduce((total, item) => total + (item.blob?.size ?? 0), 0);
-    return t(
-        "backup.videosPart",
-        countText(replays.length, "backup.videos.one", "backup.videos.many"),
-        t("backup.sizeMb", Math.round(bytes / BYTES_PER_MB))
-    );
+    if (bytes === 0) {
+        return count;
+    }
+    return t("backup.videosPart", count, t("backup.sizeMb", Math.round(bytes / BYTES_PER_MB)));
 }
 
 /**
@@ -482,19 +482,21 @@ function toBackupMeta(summary, hasBlob) {
 /**
  * Backup completo em ZIP (sem compressão): backup.json, media/<id>.<ext> e thumbs/<id>.jpg.
  * Vídeo sem blob e sem youtubeId fica de fora; vídeo só no YouTube entra com os metadados, a miniatura e sem arquivo de mídia.
+ * Com includeMedia false não lê nem grava blob de mídia: só backup.json e as miniaturas (vídeos do YouTube).
  * Propaga Error("archiveTooLarge") se não couber num ZIP.
  * @param {ReplaySummary[]} summaries
  * @param {Play[]} plays
  * @param {Settings} settings
+ * @param {{ includeMedia?: boolean }} [options]
  * @returns {Promise<Blob>}
  */
-export async function buildFullBackup(summaries, plays, settings) {
+export async function buildFullBackup(summaries, plays, settings, { includeMedia = true } = {}) {
     /** @type {ZipEntry[]} */
     const mediaEntries = [];
     /** @type {BackupReplayMeta[]} */
     const replays = [];
     for (const summary of summaries) {
-        const blob = await getReplayBlob(summary.id);
+        const blob = includeMedia ? await getReplayBlob(summary.id) : null;
         if (blob === null && summary.youtubeId === null) {
             continue;
         }

@@ -6,13 +6,16 @@ import "@ui5/webcomponents/dist/Input.js";
 import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
 import "@ui5/webcomponents/dist/TextArea.js";
-import { metricLabel, playRolesText, secondQuestion, secondTitle, sportLabel, teamLabel, thirdQuestion, thirdTitle } from "../core/metric-labels.js";
-import { metricsFor, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
-import { deletePlay, savePlay } from "../core/play-store.js";
+import "@ui5/webcomponents-icons/dist/video.js";
+import { metricLabel, personalName, playMetricTitle, playRolesText, secondQuestion, sportLabel, teamLabel, thirdQuestion } from "../core/metric-labels.js";
+import { metricsFor, opponentTeamId, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
+import { deletePlay, isEmptyPersonLabel, savePlay } from "../core/play-store.js";
 import { cleanName } from "../core/player-list.js";
 import { dayKey, withDay } from "../core/match-report.js";
 import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, SPORTS } from "../config/constants.js";
 import { setReplayPlay } from "../core/replay-store.js";
+import { parseYoutubeId } from "../core/youtube.js";
+import { saveVideoPlay } from "../core/play-video.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
@@ -25,6 +28,7 @@ import { createConfirmDialog } from "./confirm-dialog.js";
 /** @typedef {import("../core/settings.js").Sport} Sport */
 /** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
+/** @typedef {import("../core/play-video.js").PlayVideo} PlayVideo */
 /**
  * Valores iniciais de um lance novo (sem vídeo), vindos da tela do jogador ou do card. sport null = esporte das
  * configurações. Campos vazios ficam vazios; a 2ª e a 3ª pessoa só valem quando o tipo de lance tem essa função.
@@ -42,11 +46,18 @@ import { createConfirmDialog } from "./confirm-dialog.js";
 /**
  * Resultado de cadastrar as pessoas novas: configurações novas, um texto por pessoa cadastrada ("Marcos (Azul)") e
  * os nomes que ficaram de fora por não ter time conhecido.
- * @typedef {{ settings: Settings, added: string[], skipped: string[] }} NewPeople
+ * `input` é o lance com o time que recebeu os nomes (null quando o lance é apagado).
+ * @typedef {{ settings: Settings, input: PlayInput | null, added: string[], skipped: string[] }} NewPeople
  */
+/** @typedef {NewPeople & { input: PlayInput }} PeopleStep */
 
 const NEW_METRIC = "__new__";
 const NEW_PERSON = "__new_person__";
+/**
+ * Valor da opção vazia nos ui5-select. O ui5-select não casa value "" (cai no texto da opção), então a opção vazia usa
+ * este valor e volta a ser "" na leitura (selectValue).
+ */
+const EMPTY_OPTION = "__none__";
 
 /**
  * Texto curto do lance: "Gol — Ailson (assist. James · goleiro Lucas)". Vazio quando o replay não tem lance.
@@ -57,7 +68,7 @@ export function playSummaryText(play) {
     if (play === null) {
         return "";
     }
-    const main = [play.metricLabel, play.player].filter((part) => part.length > 0).join(" — ");
+    const main = [playMetricTitle(play), play.player].filter((part) => part.length > 0).join(" — ");
     const roles = playRolesText(play);
     return roles === "" ? main : `${main} ${roles}`;
 }
@@ -115,15 +126,39 @@ function teamWithPlayer(teams, name) {
  * @param {Team[]} teams
  * @param {Play | null} previous lance salvo antes desta edição
  * @param {string} third nome da 3ª pessoa escolhido agora ("" quando não há)
+ * @param {string | null} chosenTeamId time escolhido para a 3ª pessoa nova ("" = Sem time); null quando ela não é nova
  * @returns {{ id: string, name: string }}
  */
-function thirdTeamOf(teams, previous, third) {
+function thirdTeamOf(teams, previous, third, chosenTeamId) {
     const team = third === "" ? null : teamWithPlayer(teams, third);
     if (team) {
         return { id: team.id, name: teamLabel(team) };
     }
+    if (chosenTeamId !== null) {
+        return teamRef(teams, chosenTeamId);
+    }
     const kept = previous !== null && third !== "" && sameName(previous.third, third);
     return kept ? { id: previous.thirdTeamId, name: previous.thirdTeamName } : { id: "", name: "" };
+}
+
+/**
+ * Id e nome de exibição de um time do esporte; vazio quando o id não está entre os times.
+ * @param {Team[]} teams
+ * @param {string} teamId
+ * @returns {{ id: string, name: string }}
+ */
+function teamRef(teams, teamId) {
+    const team = teams.find((item) => item.id === teamId);
+    return team ? { id: team.id, name: teamLabel(team) } : { id: "", name: "" };
+}
+
+/**
+ * Opções de time: "Sem time" primeiro, depois os times do esporte.
+ * @param {Team[]} teams
+ * @returns {{ value: string, label: string }[]}
+ */
+function teamOptionsOf(teams) {
+    return [{ value: "", label: t("tag.editor.noTeam") }, ...teams.map((team) => ({ value: team.id, label: teamLabel(team) }))];
 }
 
 /**
@@ -132,6 +167,35 @@ function thirdTeamOf(teams, previous, third) {
  */
 function textOf(element) {
     return String(asUiInput(element).value ?? "");
+}
+
+/**
+ * Valor escolhido num ui5-select: a opção vazia (EMPTY_OPTION) volta a ser "".
+ * @param {HTMLElement} select
+ * @returns {string}
+ */
+function selectValue(select) {
+    const value = textOf(select);
+    return value === EMPTY_OPTION ? "" : value;
+}
+
+/**
+ * Valor da ui5-option: "" vira EMPTY_OPTION.
+ * @param {string} value
+ * @returns {string}
+ */
+function optionValue(value) {
+    return value === "" ? EMPTY_OPTION : value;
+}
+
+/**
+ * Ordem alfabética dos nomes nos seletores: sem diferenciar maiúsculas nem acentos.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function compareNames(a, b) {
+    return a.localeCompare(b, undefined, { sensitivity: "base" });
 }
 
 /**
@@ -167,7 +231,7 @@ function metricChoices(settings, sport, play) {
     const defs = [...metricsFor(settings, sport)];
     if (play && !defs.some((def) => def.id === play.metricId)) {
         defs.push({
-            id: play.metricId, label: play.metricLabel, askWho: true, second: play.secondRole, secondLabel: play.secondLabel,
+            id: play.metricId, label: playMetricTitle(play), askWho: true, second: play.secondRole, secondLabel: play.secondLabel,
             third: play.thirdRole, thirdLabel: play.thirdLabel
         });
     }
@@ -197,12 +261,9 @@ function teamChoices(settings, sport, play) {
  * @returns {void}
  */
 function renderOptions(select, options, current) {
-    const items = options.map((option) => h("ui5-option", { value: option.value }, [option.label]));
+    const items = options.map((option) => h("ui5-option", { value: optionValue(option.value) }, [option.label]));
     select.replaceChildren(...items);
-    options.forEach((option, index) => {
-        /** @type {HTMLElement & { selected: boolean }} */ (items[index]).selected = option.value === current;
-    });
-    asUiInput(select).value = current;
+    asUiInput(select).value = optionValue(current);
 }
 
 /**
@@ -230,38 +291,77 @@ function registeredText(settings, sport, teamId, name) {
 }
 
 /**
- * Cadastra no time do lance os nomes que ainda não estão em nenhum time: jogador e 2ª pessoa vão para o time escolhido;
- * a 3ª pessoa só entra no time dela (o do goleiro) quando ele já é conhecido. Nome sem time conhecido não é cadastrado
- * e vai para skipped (o lance grava mesmo assim).
+ * Quem fez e a 2ª pessoa que ainda não estão em time nenhum entram num time, como na barra de lances. Se o time do lance
+ * é conhecido, entram nele; senão entram no primeiro time do esporte (ou criam o padrão) e o lance passa a ser desse time.
+ * A 3ª pessoa só entra no time dela (o do goleiro) quando ele já é conhecido; sem isso, fica só no lance (skipped).
  * @param {Settings} settings
  * @param {PlayInput} input
  * @returns {NewPeople | null} null quando o limite de times ou jogadores foi atingido
  */
 function withNewPeople(settings, input) {
-    /** @type {[string, string][]} */
-    const pairs = [[input.teamId, input.player], [input.teamId, input.second], [input.thirdTeamId, input.third]];
-    let next = settings;
-    /** @type {string[]} */
-    const added = [];
-    /** @type {string[]} */
-    const skipped = [];
-    for (const [teamId, name] of pairs) {
-        const knownTeam = teamsFor(next, input.sport).some((team) => team.id === teamId);
-        if (name === "" || isRegistered(next, input.sport, name)) {
-            continue;
-        }
-        if (!knownTeam) {
-            skipped.push(name);
-            continue;
-        }
-        const result = withPlayer(next, input.sport, teamId, name);
-        if (result.teamId === null) {
-            return null;
-        }
-        added.push(registeredText(result.settings, input.sport, result.teamId, name));
-        next = result.settings;
+    /** @type {PeopleStep} */
+    const start = { settings, input, added: [], skipped: [] };
+    const afterPlayer = addOwnPerson(start, input.player);
+    if (afterPlayer === null) {
+        return null;
     }
-    return { settings: next, added, skipped };
+    const afterSecond = addOwnPerson(afterPlayer, afterPlayer.input.second);
+    if (afterSecond === null) {
+        return null;
+    }
+    return addThirdPerson(afterSecond);
+}
+
+/**
+ * Cadastra quem fez ou a 2ª pessoa, se ainda não está em time nenhum. Sem time conhecido no lance, usa o primeiro time
+ * do esporte e o lance passa a ser desse time (teamId e teamName).
+ * @param {PeopleStep} people
+ * @param {string} name
+ * @returns {PeopleStep | null} null quando o limite foi atingido
+ */
+function addOwnPerson(people, name) {
+    const { settings, input } = people;
+    if (name === "" || isRegistered(settings, input.sport, name)) {
+        return people;
+    }
+    const known = teamsFor(settings, input.sport).some((team) => team.id === input.teamId);
+    const result = withPlayer(settings, input.sport, known ? input.teamId : "", name);
+    if (result.teamId === null) {
+        return null;
+    }
+    const team = teamsFor(result.settings, input.sport).find((item) => item.id === result.teamId);
+    return {
+        settings: result.settings,
+        input: { ...input, teamId: result.teamId, teamName: team ? teamLabel(team) : "" },
+        added: [...people.added, registeredText(result.settings, input.sport, result.teamId, name)],
+        skipped: people.skipped
+    };
+}
+
+/**
+ * Cadastra a 3ª pessoa no time dela quando ele é conhecido; sem time conhecido, só fica no lance (skipped).
+ * @param {PeopleStep} people
+ * @returns {NewPeople | null} null quando o limite foi atingido
+ */
+function addThirdPerson(people) {
+    const { settings, input } = people;
+    const name = input.third;
+    if (name === "" || isRegistered(settings, input.sport, name)) {
+        return people;
+    }
+    const known = teamsFor(settings, input.sport).some((team) => team.id === input.thirdTeamId);
+    if (!known) {
+        return { ...people, skipped: [...people.skipped, name] };
+    }
+    const result = withPlayer(settings, input.sport, input.thirdTeamId, name);
+    if (result.teamId === null) {
+        return null;
+    }
+    return {
+        ...people,
+        settings: result.settings,
+        added: [...people.added, registeredText(result.settings, input.sport, result.teamId, name)]
+    };
 }
 
 /**
@@ -281,15 +381,19 @@ function peopleMessage(people) {
 }
 
 /**
- * Grava o alvo: lance de replay usa setReplayPlay (devolve o resumo do replay); lance sem vídeo usa savePlay ou
- * deletePlay. input null remove o lance.
+ * Grava o alvo: lance de replay usa setReplayPlay; lance sem vídeo usa savePlay ou deletePlay. Com vídeo escolhido, o
+ * lance sem vídeo ganha o replay (saveVideoPlay, mesmo id do lance). input null remove o lance.
  * @param {EditTarget} target
  * @param {PlayInput | null} input
- * @returns {Promise<ReplaySummary | null>} resumo do replay quando o lance tinha vídeo, senão null
+ * @param {PlayVideo | null} video vídeo escolhido para um lance sem vídeo
+ * @returns {Promise<ReplaySummary | null>} resumo do replay quando o lance tem ou ganhou vídeo, senão null
  */
-async function writeTarget(target, input) {
+async function writeTarget(target, input, video) {
     if (target.replayId !== null) {
         return setReplayPlay(target.replayId, input);
+    }
+    if (input !== null && video !== null) {
+        return saveVideoPlay(video, input, target.play ?? undefined);
     }
     if (input !== null) {
         await savePlay(input, target.play?.id);
@@ -297,6 +401,15 @@ async function writeTarget(target, input) {
         await deletePlay(target.play.id);
     }
     return null;
+}
+
+/**
+ * Toast do erro ao gravar: arquivo que o aparelho não consegue ler tem texto próprio; o resto é erro de gravação.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function saveErrorText(error) {
+    return error instanceof Error && error.message === "mediaError" ? t("tag.editor.videoReadError") : t("tag.saveError");
 }
 
 /**
@@ -324,11 +437,14 @@ function personRole(labelText) {
  * @returns {string}
  */
 function personName(role, names) {
-    const value = textOf(role.select);
+    const value = selectValue(role.select);
     if (value !== NEW_PERSON) {
         return value;
     }
     const typed = cleanName(textOf(role.newInput));
+    if (isEmptyPersonLabel(typed)) {
+        return "";
+    }
     return names.find((name) => sameName(name, typed)) ?? typed;
 }
 
@@ -342,8 +458,8 @@ function isShown(role) {
 }
 
 /**
- * Refaz as opções da lista. O nome atual continua selecionado; se não está na lista (outro time, nome antigo), entra
- * como opção extra no fim, para não se perder.
+ * Refaz as opções da lista, em ordem alfabética: "Sem jogador" primeiro e "+ Novo jogador" no fim. O nome atual continua
+ * selecionado; se não está na lista (outro time, nome antigo), entra como opção extra, para não se perder.
  * @param {PersonRole} role
  * @param {string[]} names
  * @param {string} current nome, "" (sem jogador) ou NEW_PERSON
@@ -354,7 +470,7 @@ function renderPersonOptions(role, names, current) {
     const extra = current === "" || current === NEW_PERSON || listed !== null ? [] : [current];
     const options = [
         { value: "", label: t("tag.bar.noPlayer") },
-        ...[...names, ...extra].map((name) => ({ value: name, label: name })),
+        ...[...names, ...extra].sort(compareNames).map((name) => ({ value: name, label: name })),
         { value: NEW_PERSON, label: t("tag.editor.newPlayer") }
     ];
     renderOptions(role.select, options, listed ?? current);
@@ -368,7 +484,7 @@ function renderPersonOptions(role, names, current) {
  * @returns {void}
  */
 function refreshPersonRole(role, noTeam) {
-    const creating = textOf(role.select) === NEW_PERSON;
+    const creating = selectValue(role.select) === NEW_PERSON;
     const hint = creating && noTeam;
     setVisible(role.newInput, creating);
     role.help.textContent = hint ? t("tag.editor.pickTeamForName") : "";
@@ -437,6 +553,9 @@ export function createTagEditor(ctx, onClose) {
     /** @type {Team[]} */
     let teams = [];
     let busy = false;
+    let thirdTeamPicked = false;
+    /** @type {File | null} */
+    let videoFile = null;
 
     const sportSelect = h("ui5-select", { "accessible-name": t("settings.sport") });
     const sportField = field(t("settings.sport"), sportSelect);
@@ -455,14 +574,29 @@ export function createTagEditor(ctx, onClose) {
     const playerRole = personRole(t("tag.player"));
     const secondRole = personRole("");
     const thirdRole = personRole("");
+    const thirdTeamSelect = h("ui5-select", { "accessible-name": t("tag.editor.newPlayerTeam") });
+    const thirdTeamField = field(t("tag.editor.newPlayerTeam"), thirdTeamSelect);
+    thirdRole.element.insertBefore(thirdTeamField.element, thirdRole.help);
     const roles = [playerRole, secondRole, thirdRole];
     const noteInput = h("ui5-textarea", { "accessible-name": t("tag.note"), rows: 3 });
     const saveButton = h("ui5-button", { design: "Emphasized" }, [t("tag.save")]);
     const removeButton = h("ui5-button", { design: "Transparent" }, [t("tag.remove")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
+    const videoPicker = /** @type {HTMLInputElement} */ (h("input", { type: "file", accept: "video/*", class: "tag-editor-file-input", tabindex: "-1", "aria-hidden": "true" }));
+    const chooseVideoButton = h("ui5-button", { design: "Default", icon: "video" }, [t("tag.editor.chooseVideo")]);
+    const videoName = h("span", { class: "tag-editor-video-name" });
+    const removeVideoButton = h("ui5-button", { design: "Transparent" }, [t("tag.editor.videoRemove")]);
+    const videoFileRow = h("div", { class: "tag-editor-video-row" }, [videoName, removeVideoButton]);
+    const youtubeInput = h("ui5-input", { class: "tag-editor-youtube", "accessible-name": t("tag.editor.youtubeLink") });
+    const youtubeField = field(t("tag.editor.youtubeLink"), youtubeInput);
+    const videoHelp = h("span", { class: "tag-editor-help", "aria-live": "polite" }, [t("tag.editor.videoHelp")]);
+    const videoSection = h("div", { class: "tag-editor-field tag-editor-video" }, [
+        h("span", { class: "tag-editor-label", "aria-hidden": "true" }, [t("tag.editor.videoTitle")]),
+        videoPicker, chooseVideoButton, videoFileRow, youtubeField.element, videoHelp
+    ]);
     const body = h("div", { class: "tag-editor-body" }, [
         sportField.element, dateField.element, metricField.element, metricNameField.element, teamField.element,
-        playerRole.element, secondRole.element, thirdRole.element, field(t("tag.note"), noteInput).element
+        playerRole.element, secondRole.element, thirdRole.element, videoSection, field(t("tag.note"), noteInput).element
     ]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [saveButton, removeButton, cancelButton]);
     const dialog = h("ui5-dialog", { class: "tag-editor", "header-text": t("tag.edit") }, [body, footer]);
@@ -473,7 +607,7 @@ export function createTagEditor(ctx, onClose) {
      * @returns {MetricDef | null}
      */
     function selectedDef() {
-        const id = textOf(metricSelect);
+        const id = selectValue(metricSelect);
         return defs.find((def) => def.id === id) ?? null;
     }
 
@@ -481,7 +615,7 @@ export function createTagEditor(ctx, onClose) {
      * @returns {Team | null}
      */
     function selectedTeam() {
-        const id = textOf(teamSelect);
+        const id = selectValue(teamSelect);
         return teams.find((team) => team.id === id) ?? null;
     }
 
@@ -489,18 +623,61 @@ export function createTagEditor(ctx, onClose) {
      * @returns {boolean} true quando o lance escolhido é "+ Novo lance" (nome digitado)
      */
     function isNewMetric() {
-        return textOf(metricSelect) === NEW_METRIC;
+        return selectValue(metricSelect) === NEW_METRIC;
     }
 
     /**
-     * Ajuda e campo do nome novo das pessoas (o time vale para jogador e 2ª pessoa; a 3ª entra no time dela).
+     * Ajuda e campo do nome novo das pessoas (o time vale para jogador e 2ª pessoa; a 3ª usa o time escolhido quando é nova).
      * @returns {void}
      */
     function refreshPersonRoles() {
-        const noTeam = textOf(teamSelect) === "";
+        const noTeam = selectValue(teamSelect) === "";
         refreshPersonRole(playerRole, noTeam);
         refreshPersonRole(secondRole, noTeam);
         refreshPersonRole(thirdRole, false);
+        refreshThirdTeam();
+    }
+
+    /**
+     * Time padrão da 3ª pessoa nova: o adversário entre os times que jogam (o do lance fica de fora); sem adversário, o
+     * primeiro time do esporte que não é o do lance. "" quando não há outro time.
+     * @returns {string}
+     */
+    function defaultThirdTeamId() {
+        const authorTeamId = selectValue(teamSelect);
+        const playing = teams.filter((team) => team.active);
+        return opponentTeamId(playing, authorTeamId) || (teams.find((team) => team.id !== authorTeamId)?.id ?? "");
+    }
+
+    /**
+     * Select do time da 3ª pessoa nova. Enquanto o usuário não escolheu, mostra o padrão (recalculado ao trocar o time do
+     * lance); depois de escolher, mantém a escolha enquanto o time existe no esporte.
+     * @returns {void}
+     */
+    function renderThirdTeam() {
+        const current = selectValue(thirdTeamSelect);
+        const kept = thirdTeamPicked && (current === "" || teams.some((team) => team.id === current));
+        renderOptions(thirdTeamSelect, teamOptionsOf(teams), kept ? current : defaultThirdTeamId());
+    }
+
+    /**
+     * Mostra o select do time quando "+ Novo jogador" está escolhido na 3ª pessoa, e o preenche.
+     * @returns {void}
+     */
+    function refreshThirdTeam() {
+        const creating = selectValue(thirdRole.select) === NEW_PERSON;
+        setVisible(thirdTeamField.element, creating);
+        if (creating) {
+            renderThirdTeam();
+        }
+    }
+
+    /**
+     * Time escolhido para a 3ª pessoa nova; null quando ela não é nova (está na lista ou não existe).
+     * @returns {string | null}
+     */
+    function newThirdTeamId() {
+        return selectValue(thirdRole.select) === NEW_PERSON ? selectValue(thirdTeamSelect) : null;
     }
 
     /**
@@ -544,7 +721,7 @@ export function createTagEditor(ctx, onClose) {
      * @returns {void}
      */
     function refreshPersonLists() {
-        fillPersonLists(textOf(playerRole.select), textOf(secondRole.select), textOf(thirdRole.select));
+        fillPersonLists(selectValue(playerRole.select), selectValue(secondRole.select), selectValue(thirdRole.select));
     }
 
     /**
@@ -560,7 +737,7 @@ export function createTagEditor(ctx, onClose) {
         const hasThird = def.third !== "none";
         const names = allPlayerNames(teams);
         const third = hasThird ? personName(thirdRole, names) : "";
-        const thirdTeam = thirdTeamOf(teams, playInSport(current.play, sport), third);
+        const thirdTeam = thirdTeamOf(teams, playInSport(current.play, sport), third, hasThird ? newThirdTeamId() : null);
         return {
             replayId: current.replayId,
             createdAt: withDay(current.createdAt, textOf(dateInput)),
@@ -571,10 +748,10 @@ export function createTagEditor(ctx, onClose) {
             teamName: team ? teamLabel(team) : "",
             player: personName(playerRole, names),
             secondRole: def.second,
-            secondLabel: hasSecond ? secondTitle(def.second, def.secondLabel) : "",
+            secondLabel: hasSecond ? personalName(def.second, def.secondLabel, "tag.second.title") : "",
             second: hasSecond ? personName(secondRole, names) : "",
             thirdRole: def.third,
-            thirdLabel: hasThird ? thirdTitle(def.third, def.thirdLabel) : "",
+            thirdLabel: hasThird ? personalName(def.third, def.thirdLabel, "tag.third.title") : "",
             third,
             thirdTeamId: thirdTeam.id,
             thirdTeamName: thirdTeam.name,
@@ -600,7 +777,7 @@ export function createTagEditor(ctx, onClose) {
             text: t("replays.deleteConfirm.text"),
             confirmText: t("tag.remove"),
             negative: true,
-            onConfirm: () => void persist(null, ctx.getSettings())
+            onConfirm: () => void persist(null, ctx.getSettings(), null)
         });
     }
 
@@ -651,6 +828,109 @@ export function createTagEditor(ctx, onClose) {
     }
 
     /**
+     * Mostra o arquivo escolhido com o botão "Remover". Escolher um arquivo limpa o link do YouTube (só um por vez).
+     * @param {File} file
+     * @returns {void}
+     */
+    function setVideoFile(file) {
+        videoFile = file;
+        asUiInput(youtubeInput).value = "";
+        clearVideoError();
+        videoName.textContent = file.name;
+        setVisible(videoFileRow, true);
+    }
+
+    /**
+     * Limpa a escolha de vídeo (arquivo e link do YouTube), por exemplo depois de gravar ou ao abrir o editor.
+     * @returns {void}
+     */
+    function clearVideoInput() {
+        clearVideoFile();
+        asUiInput(youtubeInput).value = "";
+        clearVideoError();
+    }
+
+    /**
+     * Tira o arquivo escolhido; o link do YouTube não muda.
+     * @returns {void}
+     */
+    function clearVideoFile() {
+        videoFile = null;
+        videoName.textContent = "";
+        setVisible(videoFileRow, false);
+    }
+
+    /**
+     * Erro do link do YouTube (value-state Negative) com o texto embaixo.
+     * @param {string} message
+     * @returns {void}
+     */
+    function showVideoError(message) {
+        youtubeInput.setAttribute("value-state", "Negative");
+        videoHelp.textContent = message;
+        videoHelp.classList.add("is-negative");
+    }
+
+    /**
+     * Tira o erro do link do YouTube e volta a ajuda do vídeo.
+     * @returns {void}
+     */
+    function clearVideoError() {
+        youtubeInput.setAttribute("value-state", "None");
+        videoHelp.textContent = t("tag.editor.videoHelp");
+        videoHelp.classList.remove("is-negative");
+    }
+
+    /**
+     * Link do YouTube digitado: com texto, o arquivo escolhido sai (só um vídeo por vez).
+     * @returns {void}
+     */
+    function onYoutubeTyped() {
+        if (textOf(youtubeInput) !== "") {
+            clearVideoFile();
+        }
+        clearVideoError();
+    }
+
+    /**
+     * Arquivo escolhido no seletor do aparelho (o mesmo arquivo pode ser escolhido de novo).
+     * @returns {void}
+     */
+    function onVideoPicked() {
+        const file = videoPicker.files?.[0] ?? null;
+        videoPicker.value = "";
+        if (file) {
+            setVideoFile(file);
+        }
+    }
+
+    /**
+     * Confere o link do YouTube: vazio ou válido. Inválido mostra o erro no campo e não grava.
+     * @returns {boolean}
+     */
+    function videoIsValid() {
+        const text = textOf(youtubeInput).trim();
+        if (text === "" || parseYoutubeId(text) !== null) {
+            clearVideoError();
+            return true;
+        }
+        showVideoError(t("tag.editor.youtubeInvalid"));
+        return false;
+    }
+
+    /**
+     * Vídeo escolhido: o arquivo, ou o link do YouTube (já validado). null quando não há vídeo.
+     * @returns {PlayVideo | null}
+     */
+    function chosenVideo() {
+        if (videoFile) {
+            return { kind: "file", file: videoFile };
+        }
+        const youtubeId = parseYoutubeId(textOf(youtubeInput));
+        return youtubeId === null ? null : { kind: "youtube", youtubeId };
+    }
+
+    /**
      * @returns {boolean} true quando há dia escolhido e ele não é depois de hoje (vazio ou futuro não grava)
      */
     function dateIsValid() {
@@ -665,7 +945,7 @@ export function createTagEditor(ctx, onClose) {
      * @returns {boolean} true quando pode gravar
      */
     function peopleAreValid(input) {
-        const empty = roles.find((role) => isShown(role) && textOf(role.select) === NEW_PERSON && cleanName(textOf(role.newInput)) === "");
+        const empty = roles.find((role) => isShown(role) && selectValue(role.select) === NEW_PERSON && cleanName(textOf(role.newInput)) === "");
         if (empty) {
             showPersonError(empty, t("tag.editor.newPlayerEmpty"));
             return false;
@@ -679,26 +959,33 @@ export function createTagEditor(ctx, onClose) {
     }
 
     /**
-     * Grava (ou remove, com null) o alvo atual e avisa "replay-updated" quando o lance tinha vídeo. Antes de gravar,
-     * salva no esporte o tipo novo e as pessoas que ainda não estão em time nenhum (só depois do lance gravar).
+     * Grava (ou remove, com null) o alvo atual e avisa "replay-updated" quando o lance tinha vídeo; lance que ganhou
+     * vídeo agora avisa "plays-changed" (a lista de replays recarrega). Antes de gravar, salva no esporte o tipo novo e
+     * as pessoas que ainda não estão em time nenhum (só depois do lance gravar).
      * @param {PlayInput | null} input
      * @param {Settings} settings configurações já com o tipo novo (se houver)
+     * @param {PlayVideo | null} video vídeo escolhido para um lance sem vídeo
      * @returns {Promise<void>}
      */
-    async function persist(input, settings) {
+    async function persist(input, settings, video) {
         if (target === null || busy) {
             return;
         }
         const current = target;
         busy = true;
+        saveButton.toggleAttribute("disabled", true);
         try {
             /** @type {NewPeople | null} */
-            const people = input === null ? { settings, added: [], skipped: [] } : withNewPeople(settings, input);
+            const people = input === null ? { settings, input: null, added: [], skipped: [] } : withNewPeople(settings, input);
             if (people === null) {
                 ctx.showToast(t("tag.bar.limit"));
                 return;
             }
-            const summary = await writeTarget(current, input);
+            const summary = await writeTarget(current, people.input, video);
+            if (summary !== null && current.replayId === null) {
+                target = { replayId: summary.id, play: summary.play, createdAt: summary.createdAt };
+                clearVideoInput();
+            }
             if (people.settings !== ctx.getSettings()) {
                 ctx.updateSettings({ metrics: people.settings.metrics, teams: people.settings.teams });
             }
@@ -707,15 +994,16 @@ export function createTagEditor(ctx, onClose) {
             if (message !== "") {
                 ctx.showToast(message);
             }
-            if (summary) {
+            if (summary !== null && current.replayId !== null) {
                 emit(ctx.events, "replay-updated", summary);
             } else {
                 emit(ctx.events, "plays-changed", null);
             }
-        } catch {
-            ctx.showToast(t("tag.saveError"));
+        } catch (error) {
+            ctx.showToast(saveErrorText(error));
         } finally {
             busy = false;
+            saveButton.toggleAttribute("disabled", false);
         }
     }
 
@@ -732,13 +1020,16 @@ export function createTagEditor(ctx, onClose) {
             ctx.showToast(t("tag.editor.dateInvalid"));
             return;
         }
+        if (!videoIsValid()) {
+            return;
+        }
         const choice = resolveMetric();
         if (choice === null) {
             return;
         }
         const input = buildInput(choice.def, target);
         if (peopleAreValid(input)) {
-            void persist(input, choice.settings);
+            void persist(input, choice.settings, target.replayId === null ? chosenVideo() : null);
         }
     }
 
@@ -760,8 +1051,7 @@ export function createTagEditor(ctx, onClose) {
      * @returns {void}
      */
     function renderTeams(teamId) {
-        const teamOptions = teams.map((team) => ({ value: team.id, label: teamLabel(team) }));
-        renderOptions(teamSelect, [{ value: "", label: t("tag.editor.noTeam") }, ...teamOptions], teamId);
+        renderOptions(teamSelect, teamOptionsOf(teams), teamId);
     }
 
     /**
@@ -781,9 +1071,9 @@ export function createTagEditor(ctx, onClose) {
             return;
         }
         const settings = ctx.getSettings();
-        const metricId = textOf(metricSelect);
-        const teamId = textOf(teamSelect);
-        sport = /** @type {Sport} */ (textOf(sportSelect));
+        const metricId = selectValue(metricSelect);
+        const teamId = selectValue(teamSelect);
+        sport = /** @type {Sport} */ (selectValue(sportSelect));
         const play = playInSport(target.play, sport);
         defs = metricChoices(settings, sport, play);
         teams = teamChoices(settings, sport, play);
@@ -814,11 +1104,14 @@ export function createTagEditor(ctx, onClose) {
         asUiInput(noteInput).value = play?.note ?? "";
         dateInput.max = dayKey(Date.now());
         dateInput.value = dayKey(next.createdAt);
+        thirdTeamPicked = false;
         fillPersonLists(play?.player ?? preset?.player ?? "", play?.second ?? preset?.second ?? "", play?.third ?? preset?.third ?? "");
         for (const role of roles) {
             asUiInput(role.newInput).value = "";
         }
         setVisible(removeButton, play !== null);
+        setVisible(videoSection, next.replayId === null);
+        clearVideoInput();
     }
 
     /**
@@ -874,11 +1167,19 @@ export function createTagEditor(ctx, onClose) {
     for (const role of roles) {
         role.select.addEventListener("change", refreshPersonRoles);
     }
+    thirdTeamSelect.addEventListener("change", () => {
+        thirdTeamPicked = true;
+    });
+    chooseVideoButton.addEventListener("click", () => videoPicker.click());
+    videoPicker.addEventListener("change", onVideoPicked);
+    removeVideoButton.addEventListener("click", clearVideoFile);
+    youtubeInput.addEventListener("input", onYoutubeTyped);
     saveButton.addEventListener("click", onSave);
     removeButton.addEventListener("click", askRemove);
     cancelButton.addEventListener("click", close);
     dialog.addEventListener("close", () => {
         target = null;
+        clearVideoFile();
         onClose?.();
     });
 

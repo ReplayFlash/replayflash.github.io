@@ -3,10 +3,11 @@
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Input.js";
 import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, TAG_BAR_TIMEOUT_MS } from "../config/constants.js";
-import { metricLabel, secondQuestion, secondTitle, teamLabel, thirdQuestion, thirdTitle } from "../core/metric-labels.js";
+import { metricLabel, personalName, secondQuestion, teamLabel, thirdQuestion } from "../core/metric-labels.js";
+import { isEmptyPersonLabel } from "../core/play-store.js";
 import { cleanName } from "../core/player-list.js";
 import { setReplayPlay } from "../core/replay-store.js";
-import { activePlayersOf, metricsFor, playingTeams, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
+import { activePlayersOf, metricsFor, opponentTeamId, playingTeams, registeredName, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 
@@ -128,16 +129,6 @@ function namesOfTeam(settings, teamId) {
  */
 function othersThan(names, name) {
     return names.filter((item) => !sameName(item, name));
-}
-
-/**
- * Time padrão da 3ª pessoa: o primeiro que joga e não é o do autor (o adversário); "" quando não há outro time jogando.
- * @param {Team[]} playing
- * @param {string} authorTeamId
- * @returns {string}
- */
-function opponentTeamId(playing, authorTeamId) {
-    return playing.find((team) => team.id !== authorTeamId)?.id ?? "";
 }
 
 /**
@@ -383,10 +374,10 @@ export function createTagBar(ctx) {
             teamName: team ? teamLabel(team) : "",
             player: answers.player,
             secondRole: metric.second,
-            secondLabel: hasSecond ? secondTitle(metric.second, metric.secondLabel) : "",
+            secondLabel: hasSecond ? personalName(metric.second, metric.secondLabel, "tag.second.title") : "",
             second: hasSecond ? answers.second : "",
             thirdRole: metric.third,
-            thirdLabel: hasThird ? thirdTitle(metric.third, metric.thirdLabel) : "",
+            thirdLabel: hasThird ? personalName(metric.third, metric.thirdLabel, "tag.third.title") : "",
             third: hasThird ? answers.third : "",
             thirdTeamId: thirdTeam?.id ?? "",
             thirdTeamName: thirdTeam ? teamLabel(thirdTeam) : "",
@@ -768,17 +759,36 @@ export function createTagBar(ctx) {
     }
 
     /**
+     * Nome digitado que é rótulo de opção vazia ("Sem jogador", "Ninguém") vale como escolher a opção vazia do passo.
+     * @returns {void}
+     */
+    function chooseEmptyPerson() {
+        if (state.step === "who") {
+            chooseNoPlayer();
+            return;
+        }
+        pickName("");
+    }
+
+    /**
      * Confirma o nome digitado (botão OK ou Enter). Nome vazio não faz nada.
      * Tipo: cadastra o lance. Jogador, 2ª ou 3ª pessoa: cadastra no time e segue. Quem fez não pode ser a 2ª ou 3ª pessoa.
      * @returns {void}
      */
     function confirmOther() {
         const input = asUiInput(otherInput);
-        const name = cleanName(String(input.value));
-        if (name === "") {
+        const typed = cleanName(String(input.value));
+        if (typed === "") {
             return;
         }
         input.value = "";
+        if (state.step !== "metric" && isEmptyPersonLabel(typed)) {
+            hideOtherForm();
+            chooseEmptyPerson();
+            return;
+        }
+        const settings = ctx.getSettings();
+        const name = state.step === "metric" ? typed : registeredName(settings, settings.sport, typed);
         if (isTakenName(name)) {
             return;
         }

@@ -10,7 +10,7 @@ import { listPlays } from "../core/play-store.js";
 import { listReplays } from "../core/replay-store.js";
 import { canShareFile, downloadBlob, shareFile } from "../core/share.js";
 import { t } from "../i18n/i18n.js";
-import { asUiInput, h, setVisible } from "./dom.js";
+import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { formatBytes } from "./format.js";
 import { closeDialog, openDialog, settingRow, settingsCard } from "./settings-controls.js";
 
@@ -157,10 +157,15 @@ async function askFullBackup(ctx, confirm, prepareFull) {
 
 /**
  * Diálogo de importação: mostra o que tem no arquivo, opção de trocar as configurações e Importar.
+ * Usado pelo backup e pela sincronização com o Drive. onImported roda depois de uma importação concluída. Em options,
+ * title troca o título (padrão: importar backup) e onClose roda uma vez quando o diálogo termina (importou, cancelou ou
+ * foi fechado).
  * @param {AppContext} ctx
+ * @param {() => void} [onImported]
+ * @param {{ title?: string, onClose?: () => void }} [options]
  * @returns {{ element: HTMLElement, open: (contents: BackupContents) => void }}
  */
-function createImportDialog(ctx) {
+export function createImportDialog(ctx, onImported = () => undefined, options = {}) {
     /** @type {BackupContents | null} */
     let pending = null;
     const description = h("p", { class: "backup-summary" });
@@ -170,7 +175,7 @@ function createImportDialog(ctx) {
     const importButton = h("ui5-button", { design: "Emphasized", icon: "upload" }, [t("backup.importConfirm")]);
     const body = h("div", { class: "match-dialog-body" }, [description, replaceCheck, addsNote]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [cancelButton, importButton]);
-    const dialog = h("ui5-dialog", { class: "match-dialog backup-import-dialog", "header-text": t("backup.importTitle") }, [body, footer]);
+    const dialog = h("ui5-dialog", { class: "match-dialog backup-import-dialog", "header-text": options.title ?? t("backup.importTitle") }, [body, footer]);
 
     /**
      * @param {BackupContents} contents
@@ -202,15 +207,28 @@ function createImportDialog(ctx) {
             if (replace && contents.settings !== null) {
                 ctx.updateSettings(contents.settings);
             }
+            if (result.plays + result.replays > 0) {
+                emit(ctx.events, "plays-changed", null);
+            }
+            onImported();
             ctx.showToast(t("backup.imported", result.plays, result.replays));
         } catch (error) {
             ctx.showToast(backupErrorText(error));
+        } finally {
+            options.onClose?.();
         }
     }
 
     cancelButton.addEventListener("click", () => {
         pending = null;
         closeDialog(dialog);
+        options.onClose?.();
+    });
+    dialog.addEventListener("close", () => {
+        if (pending !== null) {
+            pending = null;
+            options.onClose?.();
+        }
     });
     importButton.addEventListener("click", () => void importPending());
     return { element: dialog, open };

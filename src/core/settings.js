@@ -32,8 +32,8 @@ import { metricLabel } from "./metric-labels.js";
  */
 
 /**
- * Tipo de lance. label "" usa o nome padrão traduzido pelo id; secondLabel só vale quando second é "custom";
- * thirdLabel só vale quando third é "custom".
+ * Tipo de lance. label "" usa o nome padrão traduzido pelo id. secondLabel e thirdLabel são o nome do papel (vale para
+ * qualquer papel diferente de "none"); "" usa o nome padrão traduzido do papel.
  * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} MetricDef
  */
 
@@ -309,9 +309,9 @@ function normalizeMetric(value, sport) {
         label: cleanText(source.label, METRIC_LABEL_MAX),
         askWho: asBoolean(source.askWho, true),
         second,
-        secondLabel: second === "custom" ? cleanText(source.secondLabel, METRIC_LABEL_MAX) : "",
+        secondLabel: second === "none" ? "" : cleanText(source.secondLabel, METRIC_LABEL_MAX),
         third,
-        thirdLabel: third === "custom" ? cleanText(source.thirdLabel, METRIC_LABEL_MAX) : ""
+        thirdLabel: third === "none" ? "" : cleanText(source.thirdLabel, METRIC_LABEL_MAX)
     };
 }
 
@@ -465,6 +465,16 @@ export function playingTeams(settings) {
 }
 
 /**
+ * Time padrão da 3ª pessoa: o primeiro que joga e não é o do autor (o adversário); "" quando não há outro time jogando.
+ * @param {Team[]} playing
+ * @param {string} authorTeamId
+ * @returns {string}
+ */
+export function opponentTeamId(playing, authorTeamId) {
+    return playing.find((team) => team.id !== authorTeamId)?.id ?? "";
+}
+
+/**
  * Nomes dos jogadores marcados como jogando hoje no time, na ordem cadastrada.
  * @param {Team} team
  * @returns {string[]}
@@ -481,6 +491,25 @@ export function activePlayersOf(team) {
  */
 export function sameName(a, b) {
     return a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+}
+
+/**
+ * Grafia cadastrada do nome em algum time do esporte (sem diferenciar maiúsculas). Se o nome não está em time nenhum,
+ * devolve o nome limpo como foi digitado.
+ * @param {Settings} settings
+ * @param {Sport} sport
+ * @param {string} name
+ * @returns {string}
+ */
+export function registeredName(settings, sport, name) {
+    const clean = cleanName(name);
+    for (const team of teamsFor(settings, sport)) {
+        const player = team.players.find((item) => sameName(item.name, clean));
+        if (player) {
+            return player.name;
+        }
+    }
+    return clean;
 }
 
 /**

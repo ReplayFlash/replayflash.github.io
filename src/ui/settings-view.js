@@ -14,6 +14,7 @@ import { availableResolutions, maxBeforeSeconds, metricsFor, newId, teamsFor } f
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
 import { createBackupSection } from "./backup-section.js";
+import { createSyncSection } from "./sync-section.js";
 import { createCameraDiagnostics } from "./camera-diagnostics.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
 import { createMetricsEditorDialog, metricsCountText } from "./metrics-editor-dialog.js";
@@ -420,6 +421,7 @@ export function createSettingsView(ctx) {
     const match = createMatchControls(ctx, teamEditor.open, metricsEditor.open);
     const publish = createPublishSection(ctx);
     const backup = createBackupSection(ctx, confirm);
+    const sync = createSyncSection(ctx, confirm);
     const deviceHelp = h("p", { class: "card-note" }, [t("settings.devices.help")]);
     const resolutionHelp = h("p", { class: "card-note" }, [
         `${t("settings.resolution.help")} ${t("settings.resolution.beforeLimit", maxBeforeSeconds("2160p"))}`
@@ -658,6 +660,7 @@ export function createSettingsView(ctx) {
         advancedCard,
         publish.element,
         backup.element,
+        sync.element,
         dialogs
     ]);
 

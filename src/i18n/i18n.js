@@ -16,6 +16,23 @@ export function getLanguage() {
 }
 
 /**
+ * Texto da chave em cada idioma, sem substituir marcadores. Serve para reconhecer um texto padrão gravado em outro idioma.
+ * @param {string} key
+ * @returns {string[]}
+ */
+export function translationsOf(key) {
+    /** @type {string[]} */
+    const texts = [];
+    for (const dictionary of Object.values(DICTIONARIES)) {
+        const text = dictionary[key];
+        if (text !== undefined) {
+            texts.push(text);
+        }
+    }
+    return texts;
+}
+
+/**
  * Traduz uma chave e substitui os marcadores {0}, {1}... pelos argumentos.
  * Chave ausente devolve a própria chave.
  * @param {string} key

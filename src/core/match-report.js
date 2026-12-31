@@ -1,6 +1,6 @@
 // @ts-check
 import { getLanguage, t } from "../i18n/i18n.js";
-import { sportLabel } from "./metric-labels.js";
+import { personalName, playMetricTitle, playSecondTitle, playThirdTitle, sportLabel } from "./metric-labels.js";
 import { sameName } from "./settings.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
@@ -118,7 +118,7 @@ function metricCardKey(play) {
  * @returns {string}
  */
 function thirdCardKey(play) {
-    const role = play.thirdRole === "custom" ? `custom:${play.thirdLabel}` : play.thirdRole;
+    const role = play.thirdRole === "custom" ? `custom:${personalName(play.thirdRole, play.thirdLabel, "tag.third.title")}` : play.thirdRole;
     return `${metricCardKey(play)}/third:${role}`;
 }
 
@@ -153,12 +153,12 @@ function displayName(name) {
  */
 function contributionsOf(play) {
     /** @type {Contribution[]} */
-    const items = [{ key: metricCardKey(play), title: play.metricLabel, name: play.player, team: play.teamName }];
+    const items = [{ key: metricCardKey(play), title: playMetricTitle(play), name: play.player, team: play.teamName }];
     if (hasSecondPerson(play)) {
-        items.push({ key: `${metricCardKey(play)}/second`, title: play.secondLabel, name: play.second, team: play.teamName });
+        items.push({ key: `${metricCardKey(play)}/second`, title: playSecondTitle(play), name: play.second, team: play.teamName });
     }
     if (hasThirdPerson(play)) {
-        items.push({ key: thirdCardKey(play), title: play.thirdLabel, name: play.third, team: play.thirdTeamName });
+        items.push({ key: thirdCardKey(play), title: playThirdTitle(play), name: play.third, team: play.thirdTeamName });
     }
     return items;
 }
@@ -267,10 +267,9 @@ export function playsOfKeepers(plays) {
  * @returns {Play[]}
  */
 export function playsOfKeeper(plays, name) {
-    const lower = name.toLowerCase();
     return playsOfKeepers(plays).filter((play) => (
-        (play.thirdRole === "conceded" && play.third.toLowerCase() === lower)
-        || (play.metricId === "save" && play.player.toLowerCase() === lower)
+        (play.thirdRole === "conceded" && sameName(play.third, name))
+        || (play.metricId === "save" && sameName(play.player, name))
     ));
 }
 
@@ -298,19 +297,20 @@ export function buildKeeperStats(plays) {
 
 /**
  * Contagem do goleiro pelo nome sem diferenciar maiúsculas (grafia da primeira ocorrência). O time é o primeiro
- * não vazio encontrado, então o mesmo nome com e sem time continua numa única linha.
+ * não vazio encontrado, então o mesmo nome com e sem time continua numa única linha. A chave do mapa é a grafia da
+ * primeira ocorrência.
  * @param {Map<string, KeeperCount>} keepers
  * @param {string} name
  * @param {string} team
  * @returns {KeeperCount}
  */
 function keeperCount(keepers, name, team) {
-    const key = name.toLowerCase();
-    const count = keepers.get(key) ?? { name, team: "", conceded: 0, saves: 0 };
+    const existing = [...keepers.values()].find((item) => sameName(item.name, name));
+    const count = existing ?? { name, team: "", conceded: 0, saves: 0 };
     if (count.team === "" && team !== "") {
         count.team = team;
     }
-    keepers.set(key, count);
+    keepers.set(count.name, count);
     return count;
 }
 
@@ -437,11 +437,11 @@ function buildCsvRow(play) {
         formatTime(play.createdAt, true),
         sportLabel(play.sport),
         guardFormula(play.teamName),
-        guardFormula(play.metricLabel),
+        guardFormula(playMetricTitle(play)),
         guardFormula(play.player),
-        guardFormula(play.secondLabel),
+        guardFormula(playSecondTitle(play)),
         guardFormula(play.second),
-        guardFormula(play.thirdLabel),
+        guardFormula(playThirdTitle(play)),
         guardFormula(play.third),
         guardFormula(play.note)
     ];

@@ -96,10 +96,10 @@
 
             <h2>2. Dados no seu aparelho</h2>
             <ul>
-                <li>A câmera e o microfone são usados somente para manter o buffer de replay no seu aparelho. Nada é enviado para fora dele, exceto quando você publica um Link público (item 5).</li>
+                <li>A câmera e o microfone são usados somente para manter o buffer de replay no seu aparelho. Nada é enviado para fora dele, exceto quando você publica um Link público (item 5) ou quando você sincroniza com o Google Drive (item 5).</li>
                 <li>
                     Vídeos, fotos, lances, jogadores, times e configurações ficam no armazenamento do navegador do seu aparelho
-                    (IndexedDB e localStorage).
+                    (IndexedDB e localStorage). Se você usar "Sincronizar com o Google Drive", uma cópia opcional também fica no seu próprio Google Drive (item 5).
                 </li>
                 <li>Você pode apagar esses dados quando quiser, pelo próprio app ou limpando os dados do site no navegador.</li>
                 <li>O backup é um arquivo que você mesmo baixa para o seu aparelho.</li>
@@ -121,11 +121,15 @@
                 <a href="https://www.youtube.com/t/terms">Termos do YouTube</a>.
             </p>
 
-            <h2>5. Login com Google e Google Drive (opcional, somente para o "Link público")</h2>
+            <h2>5. Login com Google e Google Drive (opcional, para o "Link público" e para "Sincronizar com o Google Drive")</h2>
             <p>
-                Esse recurso só é usado se você escolher publicar um resumo. Ele pede o escopo
+                Esse recurso só é usado se você escolher publicar um resumo ou sincronizar seus dados. Ele pede o escopo
                 <code>https://www.googleapis.com/auth/drive.file</code>, que permite acessar somente os arquivos que o próprio app cria
                 no seu Google Drive. O app não consegue ver seus outros arquivos.
+            </p>
+            <p>
+                Ao usar "Sincronizar com o Google Drive", o app cria no seu Google Drive um arquivo privado, sem compartilhamento
+                (replay-flash-sync.zip), com suas configurações, lances e links do YouTube. Só o app e você acessam esse arquivo.
             </p>
             <ul>
                 <li>
@@ -214,10 +218,10 @@
 
                 <h2>2. Data on your device</h2>
                 <ul>
-                    <li>The camera and microphone are used only to keep the replay buffer on your device. Nothing is sent outside it, except when you publish a Public link (item 5).</li>
+                    <li>The camera and microphone are used only to keep the replay buffer on your device. Nothing is sent outside it, except when you publish a Public link (item 5) or when you sync with Google Drive (item 5).</li>
                     <li>
                         Videos, photos, plays, players, teams and settings are stored in your browser's storage on your device
-                        (IndexedDB and localStorage).
+                        (IndexedDB and localStorage). If you use sync, an optional copy is also kept in your own Google Drive (item 5).
                     </li>
                     <li>You can delete this data whenever you want, inside the app or by clearing the site data in your browser.</li>
                     <li>The backup is a file that you download yourself to your device.</li>
@@ -239,11 +243,15 @@
                     <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>.
                 </p>
 
-                <h2>5. Google sign-in and Google Drive (optional, only for the "Public link")</h2>
+                <h2>5. Google sign-in and Google Drive (optional, for the "Public link" and "Sync with Google Drive")</h2>
                 <p>
-                    This feature is used only if you choose to publish a summary. It requests the scope
+                    This feature is used only if you choose to publish a summary or sync your data. It requests the scope
                     <code>https://www.googleapis.com/auth/drive.file</code>, which allows access only to the files the app itself creates
                     in your Google Drive. The app cannot see your other files.
+                </p>
+                <p>
+                    When you use "Sync with Google Drive", the app creates in your Google Drive a private file, not shared
+                    (replay-flash-sync.zip), with your settings, plays and YouTube links. Only the app and you can access this file.
                 </p>
                 <ul>
                     <li>

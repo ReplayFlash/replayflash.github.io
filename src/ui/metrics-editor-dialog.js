@@ -10,10 +10,12 @@ import "@ui5/webcomponents-icons/dist/edit.js";
 import "@ui5/webcomponents-icons/dist/navigation-down-arrow.js";
 import "@ui5/webcomponents-icons/dist/navigation-up-arrow.js";
 import { DEFAULT_METRICS, MAX_METRICS_PER_SPORT, METRIC_LABEL_MAX, SECOND_ROLES, THIRD_ROLES } from "../config/constants.js";
-import { metricLabel, secondTitle, sportLabel, thirdTitle } from "../core/metric-labels.js";
-import { metricsFor, newId } from "../core/settings.js";
+import { metricLabel, personalName, secondTitle, sportLabel, thirdTitle } from "../core/metric-labels.js";
+import { countMetricPlays, deleteMetricPlays, reassignMetricPlays } from "../core/play-edits.js";
+import { metricsFor, newId, sameName } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
-import { asUiInput, h, setVisible } from "./dom.js";
+import { asUiInput, emit, h, setVisible } from "./dom.js";
+import { createPlayReassignDialog } from "./play-reassign-dialog.js";
 import { closeDialog, createSelect, fieldBlock, openDialog, settingRow } from "./settings-controls.js";
 
 /** @typedef {import("../core/settings.js").MetricDef} MetricDef */
@@ -23,14 +25,16 @@ import { closeDialog, createSelect, fieldBlock, openDialog, settingRow } from ".
 /** @typedef {import("../core/settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {import("./confirm-dialog.js").ConfirmDialog} ConfirmDialog */
+/** @typedef {import("./play-reassign-dialog.js").ReassignChoice} ReassignChoice */
 /** @typedef {{ sport: Sport, metric: MetricDef | null }} FormTarget */
 /**
  * @typedef {{ name: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} FormValues
  */
 /**
- * Campo de papel (2ª ou 3ª pessoa): rótulo, opções do papel e rótulo do campo de nome (usado só com "custom").
+ * Campo de papel (2ª ou 3ª pessoa): rótulo, opções do papel, prefixo do título padrão do papel (ex.: "tag.second.title",
+ * usado como nome padrão do campo), rótulo e placeholder do campo de nome.
  * @template {string} R
- * @typedef {{ label: string, help: string, roles: readonly R[], optionKey: string, nameLabel: string, placeholder: string }} RoleFieldConfig
+ * @typedef {{ label: string, help: string, roles: readonly R[], optionKey: string, titlePrefix: "tag.second.title" | "tag.third.title", nameLabel: string, placeholder: string }} RoleFieldConfig
  */
 /**
  * @template {string} R
@@ -83,12 +87,12 @@ function withMetrics(settings, sport, list) {
  * @returns {boolean}
  */
 function isNameTaken(list, name, ignoreId) {
-    const key = name.toLowerCase();
-    return list.some((item) => item.id !== ignoreId && metricLabel(item).toLowerCase() === key);
+    return list.some((item) => item.id !== ignoreId && sameName(metricLabel(item), name));
 }
 
 /**
  * Monta o tipo de lance. Se o nome continua igual ao padrão mostrado, mantém o padrão (label ""); senão grava o nome.
+ * Nome de papel que é o padrão (ou vazio) grava ""; papel "none" também grava "".
  * @param {MetricDef | null} metric null para um lance novo
  * @param {FormValues} values
  * @returns {MetricDef}
@@ -100,9 +104,9 @@ function buildMetric(metric, values) {
         label: metric !== null && keepsDefault ? metric.label : values.name,
         askWho: values.askWho,
         second: values.second,
-        secondLabel: values.second === "custom" ? values.secondLabel : "",
+        secondLabel: personalName(values.second, values.secondLabel, "tag.second.title"),
         third: values.third,
-        thirdLabel: values.third === "custom" ? values.thirdLabel : ""
+        thirdLabel: personalName(values.third, values.thirdLabel, "tag.third.title")
     };
 }
 
@@ -121,7 +125,19 @@ function iconButton(icon, name, disabled, onClick) {
 }
 
 /**
- * Papel de uma pessoa do lance (2ª ou 3ª): select e, só com "custom", o campo do nome.
+ * Nome padrão do campo para o papel: o título traduzido (ex.: "Assistências"); "" para "none" e "custom".
+ * @template {string} R
+ * @param {RoleFieldConfig<R>} config
+ * @param {R} role
+ * @returns {string}
+ */
+function defaultNameOf(config, role) {
+    return role === "none" || role === "custom" ? "" : t(`${config.titlePrefix}.${role}`);
+}
+
+/**
+ * Papel de uma pessoa do lance (2ª ou 3ª): select e o campo do nome (fica escondido com "none"). O nome vem preenchido
+ * com o padrão do papel; se ainda é o padrão (ou vazio) ao trocar o papel, acompanha o papel novo.
  * @template {string} R
  * @param {RoleFieldConfig<R>} config
  * @returns {RolePicker<R>}
@@ -130,18 +146,32 @@ function createRolePicker(config) {
     /** @type {R} */
     let role = config.roles[0];
     const nameInput = h("ui5-input", { maxlength: METRIC_LABEL_MAX, placeholder: config.placeholder, "accessible-name": config.nameLabel });
-    const nameBlock = fieldBlock(config.nameLabel, nameInput);
+    const nameBlock = fieldBlock(config.nameLabel, nameInput, t("metrics.form.nameHelp"));
+
+    /**
+     * @param {R} next
+     * @returns {void}
+     */
+    function syncDefaultName(next) {
+        const current = String(asUiInput(nameInput).value).trim();
+        if (current === "" || current === defaultNameOf(config, role)) {
+            asUiInput(nameInput).value = defaultNameOf(config, next);
+        }
+    }
+
     const select = createSelect(config.label, config.roles.map((value) => ({ value, text: t(`${config.optionKey}.${value}`) })), (value) => {
-        role = config.roles.find((candidate) => candidate === value) ?? config.roles[0];
-        setVisible(nameBlock, role === "custom");
+        const next = config.roles.find((candidate) => candidate === value) ?? config.roles[0];
+        syncDefaultName(next);
+        role = next;
+        setVisible(nameBlock, role !== "none");
     });
     return {
         elements: [fieldBlock(config.label, select, config.help), nameBlock],
         set(next, name) {
             role = next;
             select.setAttribute("value", next);
-            asUiInput(nameInput).value = name;
-            setVisible(nameBlock, next === "custom");
+            asUiInput(nameInput).value = name || defaultNameOf(config, next);
+            setVisible(nameBlock, next !== "none");
         },
         read: () => ({ role, name: String(asUiInput(nameInput).value).trim() })
     };
@@ -162,10 +192,19 @@ function createMetricForm(ctx) {
         help: t("metrics.form.secondHelp"),
         roles: SECOND_ROLES,
         optionKey: "tag.secondRole",
-        nameLabel: t("metrics.form.customName"),
+        titlePrefix: "tag.second.title",
+        nameLabel: t("metrics.form.name"),
         placeholder: t("metrics.form.customPlaceholder")
     });
-    const third = createRolePicker({ label: t("metrics.third"), help: "", roles: THIRD_ROLES, optionKey: "tag.thirdRole", nameLabel: t("metrics.thirdLabel"), placeholder: "" });
+    const third = createRolePicker({
+        label: t("metrics.third"),
+        help: "",
+        roles: THIRD_ROLES,
+        optionKey: "tag.thirdRole",
+        titlePrefix: "tag.third.title",
+        nameLabel: t("metrics.form.name"),
+        placeholder: ""
+    });
     const deleteButton = h("ui5-button", { design: "Negative", icon: "delete" }, [t("metrics.form.delete")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
     const saveButton = h("ui5-button", { design: "Emphasized" }, [t("dialog.save")]);
@@ -178,6 +217,7 @@ function createMetricForm(ctx) {
     ]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [cancelButton, saveButton]);
     const dialog = h("ui5-dialog", { class: "match-dialog metric-form-dialog" }, [body, footer]);
+    const reassign = createPlayReassignDialog();
 
     /**
      * @returns {FormValues}
@@ -248,28 +288,77 @@ function createMetricForm(ctx) {
     }
 
     /**
-     * Exclui o tipo de lance. Os lances já anotados continuam no histórico.
+     * Tira o tipo da lista do esporte e fecha o formulário.
+     * @param {Sport} sport
+     * @param {string} metricId
      * @returns {void}
      */
-    function remove() {
-        const { sport, metric } = target;
+    function dropMetric(sport, metricId) {
         const settings = ctx.getSettings();
-        if (metric === null) {
-            return;
-        }
-        const list = metricsFor(settings, sport).filter((item) => item.id !== metric.id);
-        if (list.length === 0) {
-            ctx.showToast(t("metrics.minOne"));
-            return;
-        }
+        const list = metricsFor(settings, sport).filter((item) => item.id !== metricId);
         ctx.updateSettings({ metrics: withMetrics(settings, sport, list) });
         closeDialog(dialog);
     }
 
+    /**
+     * Pergunta o que fazer com os lances do tipo: mudar para outro tipo do esporte ou apagar.
+     * @param {number} count
+     * @param {MetricDef} metric
+     * @param {MetricDef[]} others
+     * @returns {Promise<ReassignChoice | null>}
+     */
+    function askPlays(count, metric, others) {
+        const name = metricLabel(metric);
+        return reassign.ask({
+            title: t("reassign.metricTitle"),
+            message: count === 1 ? t("reassign.textOne", name) : t("reassign.textMany", count, name),
+            options: others.map((item) => ({ value: item.id, label: metricLabel(item) })),
+            reassignLabel: t("reassign.moveAndDelete"),
+            deleteLabel: t("reassign.deleteAll")
+        });
+    }
+
+    /**
+     * Exclui o tipo de lance. Sem lances, segue direto. Com lances, pergunta: mudar para outro tipo, apagar os lances
+     * ou cancelar (nada muda).
+     * @returns {Promise<void>}
+     */
+    async function remove() {
+        const { sport, metric } = target;
+        if (metric === null) {
+            return;
+        }
+        const others = metricsFor(ctx.getSettings(), sport).filter((item) => item.id !== metric.id);
+        if (others.length === 0) {
+            ctx.showToast(t("metrics.minOne"));
+            return;
+        }
+        const count = await countMetricPlays(sport, metric.id);
+        if (count === 0) {
+            dropMetric(sport, metric.id);
+            return;
+        }
+        const choice = await askPlays(count, metric, others);
+        if (choice === null) {
+            return;
+        }
+        const destination = choice.action === "reassign" ? others.find((item) => item.id === choice.to) : undefined;
+        if (choice.action === "reassign" && destination === undefined) {
+            ctx.showToast(t("metrics.reassignMissing"));
+            return;
+        }
+        const moved = destination === undefined
+            ? await deleteMetricPlays(sport, metric.id)
+            : await reassignMetricPlays(sport, metric.id, destination);
+        dropMetric(sport, metric.id);
+        emit(ctx.events, "plays-changed", null);
+        ctx.showToast(destination === undefined ? t("metrics.deletedErased", moved) : t("metrics.deletedMoved", moved, metricLabel(destination)));
+    }
+
     saveButton.addEventListener("click", save);
-    deleteButton.addEventListener("click", remove);
+    deleteButton.addEventListener("click", () => void remove());
     cancelButton.addEventListener("click", () => closeDialog(dialog));
-    return { element: dialog, open };
+    return { element: h("div", {}, [dialog, reassign.element]), open };
 }
 
 /**

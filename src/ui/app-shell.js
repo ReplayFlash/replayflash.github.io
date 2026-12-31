@@ -9,6 +9,7 @@ import { setTheme } from "@ui5/webcomponents-base/dist/config/Theme.js";
 import { createTriggerController } from "../core/triggers.js";
 import { loadSettings, saveSettings } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
+import { isSyncAction } from "../core/google-auth.js";
 import { setPendingLink, sharedFileIdFromHash } from "../core/publication.js";
 import { createCameraView } from "./camera-view.js";
 import { emit, h, setVisible } from "./dom.js";
@@ -97,21 +98,29 @@ function showView(name, element, active) {
 }
 
 /**
- * Volta do login do Google: abre o diálogo para concluir a ação, ou avisa que o login não aconteceu.
+ * Volta do login do Google: publicação abre o diálogo para concluir a ação; sincronização avisa a seção de
+ * Configurações para rodar. Login negado ou falho vira aviso.
  * @param {AuthRedirectResult | null} authResult
  * @param {PublishDialog} publishDialog
+ * @param {EventTarget} events
  * @param {(text: string) => void} showToast
  * @returns {void}
  */
-function resumePublish(authResult, publishDialog, showToast) {
+function resumePublish(authResult, publishDialog, events, showToast) {
     if (authResult === null) {
         return;
     }
     if (authResult.ok) {
+        if (isSyncAction(authResult.action)) {
+            emit(events, "sync-resume", authResult.action);
+            return;
+        }
         publishDialog.open({ resume: authResult.action });
         return;
     }
-    setPendingLink(null);
+    if (authResult.action === null || !isSyncAction(authResult.action)) {
+        setPendingLink(null);
+    }
     showToast(t(authResult.error === "denied" ? "publish.loginCancelled" : "publish.loginFailed"));
 }
 
@@ -245,5 +254,5 @@ export function mountApp(root, updates, authResult = null) {
     root.append(shell);
     window.addEventListener("hashchange", onHashChange);
     showRoute();
-    resumePublish(authResult, publishDialog, showToast);
+    resumePublish(authResult, publishDialog, events, showToast);
 }

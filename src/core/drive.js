@@ -104,6 +104,19 @@ function multipartBody(boundary, name, data) {
 }
 
 /**
+ * Id do arquivo criado; resposta sem id válido vira "failed".
+ * @param {Response} response
+ * @returns {Promise<string>}
+ */
+async function readCreatedId(response) {
+    const file = /** @type {{ id?: unknown } | null} */ (await readJson(response));
+    if (!isDriveFileId(file?.id)) {
+        throw new DriveError("failed", "invalid file id");
+    }
+    return /** @type {string} */ (file?.id);
+}
+
+/**
  * Cria o arquivo com o nome e o conteúdo; devolve o id.
  * @param {string} token
  * @param {string} name
@@ -117,11 +130,109 @@ async function uploadJsonFile(token, name, data) {
         headers: authHeaders(token, { "Content-Type": `multipart/related; boundary=${boundary}` }),
         body: multipartBody(boundary, name, data)
     });
-    const file = /** @type {{ id?: unknown } | null} */ (await readJson(response));
-    if (!isDriveFileId(file?.id)) {
-        throw new DriveError("failed", "invalid file id");
+    return readCreatedId(response);
+}
+
+/**
+ * Tipo do conteúdo binário; blob sem tipo vira application/octet-stream.
+ * @param {Blob} blob
+ * @returns {string}
+ */
+function blobContentType(blob) {
+    return blob.type || "application/octet-stream";
+}
+
+/**
+ * Corpo multipart/related com os metadados (nome e tipo) e o conteúdo binário. Montado com Blob, sem copiar o conteúdo para texto.
+ * @param {string} boundary
+ * @param {string} name
+ * @param {Blob} blob
+ * @returns {Blob}
+ */
+function multipartBlobBody(boundary, name, blob) {
+    const contentType = blobContentType(blob);
+    return new Blob([
+        `--${boundary}\r\nContent-Type: ${JSON_TYPE}; charset=UTF-8\r\n\r\n`,
+        JSON.stringify({ name, mimeType: contentType }),
+        `\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`,
+        blob,
+        `\r\n--${boundary}--\r\n`
+    ]);
+}
+
+/**
+ * Texto entre aspas simples para a consulta do Drive, com \ e ' escapados.
+ * @param {string} value
+ * @returns {string}
+ */
+function quoteQueryValue(value) {
+    return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+}
+
+/**
+ * Arquivo mais recente do app com esse nome (só arquivos criados pelo app, escopo drive.file); null se não há.
+ * @param {string} token
+ * @param {string} name
+ * @returns {Promise<{ id: string, modifiedTime: string } | null>}
+ */
+export async function findAppFile(token, name) {
+    const params = new URLSearchParams({
+        q: `name=${quoteQueryValue(name)} and trashed=false`,
+        orderBy: "modifiedTime desc",
+        pageSize: "1",
+        fields: "files(id,modifiedTime)",
+        spaces: "drive"
+    });
+    const response = await request(`${FILES_URL}?${params.toString()}`, { headers: authHeaders(token) });
+    const body = /** @type {{ files?: { id?: unknown, modifiedTime?: unknown }[] } | null} */ (await readJson(response));
+    const file = body?.files?.[0];
+    if (!file || !isDriveFileId(file.id) || typeof file.modifiedTime !== "string") {
+        return null;
     }
-    return /** @type {string} */ (file?.id);
+    return { id: /** @type {string} */ (file.id), modifiedTime: file.modifiedTime };
+}
+
+/**
+ * Cria um arquivo privado (sem permissão para ninguém além do dono) com o conteúdo binário; devolve o id.
+ * @param {string} token
+ * @param {string} name
+ * @param {Blob} blob
+ * @returns {Promise<string>} id do arquivo
+ */
+export async function createPrivateFile(token, name, blob) {
+    const boundary = `replay-flash-${crypto.randomUUID()}`;
+    const response = await request(`${UPLOAD_URL}?uploadType=multipart&fields=id`, {
+        method: "POST",
+        headers: authHeaders(token, { "Content-Type": `multipart/related; boundary=${boundary}` }),
+        body: multipartBlobBody(boundary, name, blob)
+    });
+    return readCreatedId(response);
+}
+
+/**
+ * Troca o conteúdo binário do arquivo existente.
+ * @param {string} token
+ * @param {string} fileId
+ * @param {Blob} blob
+ * @returns {Promise<void>}
+ */
+export async function updateFileContent(token, fileId, blob) {
+    await request(`${UPLOAD_URL}/${encodeURIComponent(fileId)}?uploadType=media`, {
+        method: "PATCH",
+        headers: authHeaders(token, { "Content-Type": blobContentType(blob) }),
+        body: blob
+    });
+}
+
+/**
+ * Conteúdo binário do arquivo.
+ * @param {string} token
+ * @param {string} fileId
+ * @returns {Promise<Blob>}
+ */
+export async function downloadFile(token, fileId) {
+    const response = await request(`${FILES_URL}/${encodeURIComponent(fileId)}?alt=media`, { headers: authHeaders(token) });
+    return response.blob();
 }
 
 /**

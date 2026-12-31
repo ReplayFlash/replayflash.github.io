@@ -2,7 +2,7 @@
 
 import "@ui5/webcomponents/dist/Icon.js";
 import "@ui5/webcomponents-icons/dist/video.js";
-import { playRolesText } from "../core/metric-labels.js";
+import { playMetricTitle, playRolesText } from "../core/metric-labels.js";
 import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
 
@@ -46,7 +46,7 @@ function playLines(play) {
     const who = [play.player || t("report.noName"), playRolesText(play)].filter((part) => part.length > 0).join(" ");
     const meta = [teamNameOf(play), play.note].filter((part) => part.length > 0).join(" · ");
     const lines = [
-        h("span", { class: "summary-play-title" }, [play.metricLabel]),
+        h("span", { class: "summary-play-title" }, [playMetricTitle(play)]),
         h("span", { class: "summary-play-who" }, [who])
     ];
     if (meta) {

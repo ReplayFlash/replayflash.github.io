@@ -6,7 +6,8 @@ import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
 
 /**
- * @typedef {{ title: string, text: string, confirmText: string, negative?: boolean, onConfirm: () => void }} ConfirmOptions
+ * onCancel roda quando o diálogo é fechado sem confirmar (Cancelar, Esc ou fechamento).
+ * @typedef {{ title: string, text: string, confirmText: string, negative?: boolean, onConfirm: () => void, onCancel?: () => void }} ConfirmOptions
  */
 
 /**
@@ -18,7 +19,7 @@ import { h } from "./dom.js";
  * @returns {ConfirmDialog}
  */
 export function createConfirmDialog() {
-    /** @type {(() => void) | null} */
+    /** @type {ConfirmOptions | null} */
     let pending = null;
     const text = h("p", { class: "confirm-text" });
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
@@ -37,8 +38,20 @@ export function createConfirmDialog() {
      * @returns {void}
      */
     function cancel() {
+        const current = pending;
         pending = null;
         close();
+        current?.onCancel?.();
+    }
+
+    /**
+     * Fechamento sem confirmar (Esc ou fechamento pelo sistema) também conta como cancelar.
+     * @returns {void}
+     */
+    function dismiss() {
+        const current = pending;
+        pending = null;
+        current?.onCancel?.();
     }
 
     /**
@@ -48,7 +61,7 @@ export function createConfirmDialog() {
         const action = pending;
         pending = null;
         close();
-        action?.();
+        action?.onConfirm();
     }
 
     /**
@@ -60,11 +73,12 @@ export function createConfirmDialog() {
         text.textContent = options.text;
         confirmButton.textContent = options.confirmText;
         confirmButton.setAttribute("design", options.negative ? "Negative" : "Emphasized");
-        pending = options.onConfirm;
+        pending = options;
         dialog.setAttribute("open", "");
     }
 
     cancelButton.addEventListener("click", cancel);
+    dialog.addEventListener("close", dismiss);
     confirmButton.addEventListener("click", confirm);
     return { element: dialog, open };
 }
