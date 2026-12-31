@@ -10,7 +10,7 @@ import { listReplays } from "../core/replay-store.js";
 import { copyText, shareLink } from "../core/share.js";
 import { t } from "../i18n/i18n.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
-import { emit, h } from "./dom.js";
+import { emit, h, openExternal } from "./dom.js";
 import { createLinkEditor } from "./publish-editor.js";
 import { listNodes } from "./publish-list.js";
 import { publishedText } from "./publish-format.js";
@@ -292,7 +292,7 @@ export function createPublishDialog(ctx) {
      * @returns {void}
      */
     function openUrl(url) {
-        window.open(url, "_blank", "noopener");
+        openExternal(url);
     }
 
     /**

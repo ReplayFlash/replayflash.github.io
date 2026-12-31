@@ -45,6 +45,19 @@ export function emit(target, name, detail) {
 }
 
 /**
+ * Abre um link externo em nova aba. No PWA instalado do iPhone, window.open deixa a tela branca;
+ * um <a> clicado e removido em seguida abre o navegador.
+ * @param {string} url
+ * @returns {void}
+ */
+export function openExternal(url) {
+    const link = h("a", { href: url, target: "_blank", rel: "noopener noreferrer" });
+    document.body.append(link);
+    link.click();
+    link.remove();
+}
+
+/**
  * Acesso tipado aos atributos-propriedade de componentes UI5 (valor, marcado).
  * @param {HTMLElement} element
  * @returns {HTMLElement & { value: string | number, checked: boolean }}

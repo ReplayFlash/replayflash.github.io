@@ -59,6 +59,15 @@ export function youtubeWatchUrl(id) {
 }
 
 /**
+ * Página completa do vídeo, para abrir no app ou no navegador (o link curto youtu.be fica para copiar e compartilhar).
+ * @param {string} id
+ * @returns {string}
+ */
+export function youtubePageUrl(id) {
+    return `https://www.youtube.com/watch?v=${id}`;
+}
+
+/**
  * Endereço de incorporação (sem cookies de rastreio), com reprodução embutida no celular.
  * @param {string} id
  * @returns {string}
@@ -66,3 +75,9 @@ export function youtubeWatchUrl(id) {
 export function youtubeEmbedUrl(id) {
     return `https://www.youtube-nocookie.com/embed/${id}?playsinline=1&rel=0`;
 }
+
+/** Permissões do iframe do YouTube (autoplay, DRM, picture-in-picture e tela cheia). */
+export const YOUTUBE_FRAME_ALLOW = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+
+/** O YouTube exige o Referer no embed: sem ele o player falha com o erro 153. */
+export const YOUTUBE_REFERRER_POLICY = "strict-origin-when-cross-origin";

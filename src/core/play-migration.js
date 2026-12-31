@@ -63,6 +63,7 @@ function playFromLegacyTag(record, preferred) {
         third: "",
         thirdTeamId: "",
         thirdTeamName: "",
+        outcome: "",
         note: tag.note
     };
 }

@@ -154,11 +154,14 @@ export function thirdTitle(role, thirdLabel) {
 }
 
 /**
- * Título da 3ª pessoa de um lance (ver thirdTitle).
+ * Título da 3ª pessoa de um lance (ver thirdTitle). Defesa do goleiro sem resultado "saved" não tem 3ª pessoa: vazio.
  * @param {Play} play
  * @returns {string}
  */
 export function playThirdTitle(play) {
+    if (play.thirdRole === "saved" && play.outcome !== "saved") {
+        return "";
+    }
     return thirdTitle(play.thirdRole, play.thirdLabel);
 }
 
@@ -176,8 +179,39 @@ function thirdShort(role, thirdLabel) {
 }
 
 /**
+ * Texto do goleiro num lance de defesa: "defesa de Isaías", "defesa do goleiro" (sem nome) ou "para fora". Sem
+ * resultado, vazio.
+ * @param {Pick<Play, "outcome" | "third">} play
+ * @returns {string}
+ */
+function saveOutcomeText(play) {
+    if (play.outcome === "off") {
+        return t("report.outcome.off");
+    }
+    if (play.outcome !== "saved") {
+        return "";
+    }
+    return play.third === "" ? t("report.outcome.savedNoName") : t("report.outcome.saved", play.third);
+}
+
+/**
+ * Texto da 3ª pessoa no lance: "goleiro Lucas", ou o resultado de defesa. Vazio quando não há.
+ * @param {Pick<Play, "thirdRole" | "thirdLabel" | "third" | "outcome">} play
+ * @returns {string}
+ */
+function thirdRoleText(play) {
+    if (play.thirdRole === "saved") {
+        return saveOutcomeText(play);
+    }
+    if (play.thirdRole !== "none" && play.third !== "") {
+        return `${thirdShort(play.thirdRole, play.thirdLabel)} ${play.third}`;
+    }
+    return "";
+}
+
+/**
  * Papéis do lance (2ª e 3ª pessoa) num único parêntese, ex.: "(assist. Pedro · goleiro Lucas)". Vazio sem papéis.
- * @param {{ secondRole: SecondRole, secondLabel: string, second: string, thirdRole: ThirdRole, thirdLabel: string, third: string }} play
+ * @param {Pick<Play, "secondRole" | "secondLabel" | "second" | "thirdRole" | "thirdLabel" | "third" | "outcome">} play
  * @returns {string}
  */
 export function playRolesText(play) {
@@ -186,8 +220,9 @@ export function playRolesText(play) {
     if (play.secondRole !== "none" && play.second !== "") {
         parts.push(`${secondShort(play.secondRole, play.secondLabel)} ${play.second}`);
     }
-    if (play.thirdRole !== "none" && play.third !== "") {
-        parts.push(`${thirdShort(play.thirdRole, play.thirdLabel)} ${play.third}`);
+    const third = thirdRoleText(play);
+    if (third !== "") {
+        parts.push(third);
     }
     return parts.length > 0 ? t("report.playRoles", parts.join(" · ")) : "";
 }

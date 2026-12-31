@@ -1,6 +1,7 @@
 // @ts-check
 import { getLanguage, t } from "../i18n/i18n.js";
 import { personalName, playMetricTitle, playSecondTitle, playThirdTitle, sportLabel } from "./metric-labels.js";
+import { countsThird } from "./play-store.js";
 import { sameName } from "./settings.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
@@ -10,11 +11,16 @@ import { sameName } from "./settings.js";
 /** Pessoa dentro de um card: nome (grafia da primeira ocorrência), quantidade e contagem de cada time. @typedef {{ name: string, count: number, teams: Map<string, number> }} PersonCount */
 /** @typedef {{ key: string, title: string, total: number, entries: Map<string, PersonCount> }} CardBuilder */
 /**
- * Goleiro no ranking: gols sofridos (3ª pessoa de lances "conceded") e defesas (lances "save" dele).
+ * Goleiro no ranking: gols sofridos (3ª pessoa de lances "conceded") e defesas (lances "save" dele, ou 3ª pessoa
+ * "saved" com resultado de defesa).
  * faced = sofridos + defesas; savePct = defesas ÷ enfrentados, em porcentagem arredondada (0 sem chutes).
  * @typedef {{ name: string, team: string, conceded: number, saves: number, faced: number, savePct: number }} KeeperStat
  */
 /** @typedef {{ name: string, team: string, conceded: number, saves: number }} KeeperCount */
+/**
+ * O que um lance credita a um goleiro: sofreu gol ("conceded") ou fez defesa ("saves"). Nome e time são os do goleiro.
+ * @typedef {{ name: string, team: string, kind: "conceded" | "saves" }} KeeperCredit
+ */
 /**
  * Uma contagem que um lance faz num card: a chave do card, o título dele, a pessoa e o time dela.
  * @typedef {{ key: string, title: string, name: string, team: string }} Contribution
@@ -131,14 +137,6 @@ function hasSecondPerson(play) {
 }
 
 /**
- * @param {Play} play
- * @returns {boolean}
- */
-function hasThirdPerson(play) {
-    return play.thirdRole !== "none" && play.third !== "";
-}
-
-/**
  * @param {string} name
  * @returns {string}
  */
@@ -147,18 +145,53 @@ function displayName(name) {
 }
 
 /**
- * Todas as contagens de um lance: o próprio tipo de lance, a 2ª pessoa (se houver) e a 3ª pessoa (se houver).
+ * Título do card de defesa ("save") dos dados: o nome do tipo nos lances "save"; sem nenhum, o padrão traduzido.
+ * @param {Play[]} plays
+ * @returns {string}
+ */
+function saveCardTitleOf(plays) {
+    const save = plays.find((play) => play.metricId === "save");
+    return save ? playMetricTitle(save) : t("tag.action.save");
+}
+
+/**
+ * A defesa da 3ª pessoa do lance conta nos cards? Num lance do tipo "save" a defesa já é o próprio lance (pela pessoa
+ * que fez), então a 3ª pessoa não conta de novo.
  * @param {Play} play
+ * @returns {boolean}
+ */
+function thirdCountsInCards(play) {
+    return countsThird(play) && !(play.metricId === "save" && play.thirdRole === "saved");
+}
+
+/**
+ * Contagem da 3ª pessoa de um lance. Defesa do goleiro ("saved") sempre entra no card de defesa do esporte
+ * (`${sport}/save`), creditada ao goleiro; os demais papéis seguem o card da 3ª pessoa.
+ * @param {Play} play
+ * @param {string} saveTitle título do card de defesa (ver saveCardTitleOf)
+ * @returns {Contribution}
+ */
+function thirdContributionOf(play, saveTitle) {
+    if (play.thirdRole === "saved") {
+        return { key: `${play.sport}/save`, title: saveTitle, name: play.third, team: play.thirdTeamName };
+    }
+    return { key: thirdCardKey(play), title: playThirdTitle(play), name: play.third, team: play.thirdTeamName };
+}
+
+/**
+ * Todas as contagens de um lance: o próprio tipo de lance, a 2ª pessoa (se houver) e a 3ª pessoa (se houver e conta).
+ * @param {Play} play
+ * @param {string} saveTitle título do card de defesa (ver saveCardTitleOf)
  * @returns {Contribution[]}
  */
-function contributionsOf(play) {
+function contributionsOf(play, saveTitle) {
     /** @type {Contribution[]} */
     const items = [{ key: metricCardKey(play), title: playMetricTitle(play), name: play.player, team: play.teamName }];
     if (hasSecondPerson(play)) {
         items.push({ key: `${metricCardKey(play)}/second`, title: playSecondTitle(play), name: play.second, team: play.teamName });
     }
-    if (hasThirdPerson(play)) {
-        items.push({ key: thirdCardKey(play), title: playThirdTitle(play), name: play.third, team: play.thirdTeamName });
+    if (thirdCountsInCards(play)) {
+        items.push(thirdContributionOf(play, saveTitle));
     }
     return items;
 }
@@ -220,8 +253,9 @@ function toStatCard({ key, title, total, entries }) {
 export function buildStats(plays) {
     /** @type {Map<string, CardBuilder>} */
     const cards = new Map();
+    const saveTitle = saveCardTitleOf(plays);
     for (const play of plays) {
-        for (const item of contributionsOf(play)) {
+        for (const item of contributionsOf(play, saveTitle)) {
             addEntry(cards, item);
         }
     }
@@ -235,7 +269,8 @@ export function buildStats(plays) {
  * @returns {Play[]}
  */
 export function playsOfCard(plays, cardKey) {
-    return plays.filter((play) => contributionsOf(play).some((item) => item.key === cardKey));
+    const saveTitle = saveCardTitleOf(plays);
+    return plays.filter((play) => contributionsOf(play, saveTitle).some((item) => item.key === cardKey));
 }
 
 /**
@@ -246,18 +281,42 @@ export function playsOfCard(plays, cardKey) {
  * @returns {Play[]}
  */
 export function playsOfEntry(plays, cardKey, entry) {
-    return plays.filter((play) => contributionsOf(play).some((item) => (
+    const saveTitle = saveCardTitleOf(plays);
+    return plays.filter((play) => contributionsOf(play, saveTitle).some((item) => (
         item.key === cardKey && sameName(displayName(item.name), entry.name)
     )));
 }
 
 /**
- * Lances de goleiro: gols sofridos (3ª pessoa "conceded") e defesas (lances "save" com jogador).
+ * O que o lance credita a goleiros, com nome: gol sofrido (3ª pessoa "conceded") e uma defesa. A defesa é o próprio
+ * lance do tipo "save" (com quem fez) ou, nos outros tipos, a 3ª pessoa "saved" com resultado "saved". Num lance "save"
+ * a 3ª pessoa não credita de novo, então cada defesa conta uma vez. Sem nome, não credita.
+ * @param {Play} play
+ * @returns {KeeperCredit[]}
+ */
+function keeperCredits(play) {
+    /** @type {KeeperCredit[]} */
+    const credits = [];
+    if (play.thirdRole === "conceded" && play.third !== "") {
+        credits.push({ name: play.third, team: play.thirdTeamName, kind: "conceded" });
+    }
+    if (play.metricId === "save") {
+        if (play.player !== "") {
+            credits.push({ name: play.player, team: play.teamName, kind: "saves" });
+        }
+    } else if (play.thirdRole === "saved" && countsThird(play) && play.third !== "") {
+        credits.push({ name: play.third, team: play.thirdTeamName, kind: "saves" });
+    }
+    return credits;
+}
+
+/**
+ * Lances de goleiro: gols sofridos, defesas de goleiro (resultado "saved") e defesas de lances "save" com jogador.
  * @param {Play[]} plays
  * @returns {Play[]}
  */
 export function playsOfKeepers(plays) {
-    return plays.filter((play) => (play.thirdRole === "conceded" && play.third !== "") || (play.metricId === "save" && play.player !== ""));
+    return plays.filter((play) => keeperCredits(play).length > 0);
 }
 
 /**
@@ -267,15 +326,12 @@ export function playsOfKeepers(plays) {
  * @returns {Play[]}
  */
 export function playsOfKeeper(plays, name) {
-    return playsOfKeepers(plays).filter((play) => (
-        (play.thirdRole === "conceded" && sameName(play.third, name))
-        || (play.metricId === "save" && sameName(play.player, name))
-    ));
+    return playsOfKeepers(plays).filter((play) => keeperCredits(play).some((credit) => sameName(credit.name, name)));
 }
 
 /**
- * Ranking de goleiros: gols sofridos (3ª pessoa "conceded") e defesas (lances "save" com o goleiro). Agrupa pelo nome
- * sem diferenciar maiúsculas. Mais vazado primeiro; empate: mais enfrentados e depois nome. Sem dados: [].
+ * Ranking de goleiros: gols sofridos, defesas de goleiro e defesas de lances "save". Agrupa pelo nome sem diferenciar
+ * maiúsculas. Mais vazado primeiro; empate: mais enfrentados e depois nome. Sem dados: [].
  * @param {Play[]} plays
  * @returns {KeeperStat[]}
  */
@@ -283,11 +339,13 @@ export function buildKeeperStats(plays) {
     /** @type {Map<string, KeeperCount>} */
     const keepers = new Map();
     for (const play of plays) {
-        if (play.thirdRole === "conceded" && play.third !== "") {
-            keeperCount(keepers, play.third, play.thirdTeamName).conceded += 1;
-        }
-        if (play.metricId === "save" && play.player !== "") {
-            keeperCount(keepers, play.player, play.teamName).saves += 1;
+        for (const credit of keeperCredits(play)) {
+            const count = keeperCount(keepers, credit.name, credit.team);
+            if (credit.kind === "conceded") {
+                count.conceded += 1;
+            } else {
+                count.saves += 1;
+            }
         }
     }
     return [...keepers.values()]
@@ -428,6 +486,18 @@ function guardFormula(value) {
 }
 
 /**
+ * Resultado do lance de goleiro no CSV: "Defesa do goleiro", "Para fora" ou vazio (sem resultado).
+ * @param {Play} play
+ * @returns {string}
+ */
+function outcomeLabel(play) {
+    if (play.outcome === "saved") {
+        return t("tag.outcome.saved");
+    }
+    return play.outcome === "off" ? t("tag.outcome.off") : "";
+}
+
+/**
  * @param {Play} play
  * @returns {string[]}
  */
@@ -443,6 +513,7 @@ function buildCsvRow(play) {
         guardFormula(play.second),
         guardFormula(playThirdTitle(play)),
         guardFormula(play.third),
+        guardFormula(outcomeLabel(play)),
         guardFormula(play.note)
     ];
 }
@@ -464,6 +535,7 @@ export function buildCsv(plays) {
         t("report.csv.second"),
         t("report.csv.thirdRole"),
         t("report.csv.third"),
+        t("report.csv.outcome"),
         t("report.csv.note")
     ];
     const rows = [...plays].sort((a, b) => a.createdAt - b.createdAt).map(buildCsvRow);

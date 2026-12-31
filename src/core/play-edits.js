@@ -67,8 +67,24 @@ export async function countMetricPlays(sport, metricId) {
 }
 
 /**
+ * Resultado do lance depois da troca de tipo. Para o tipo com 3ª pessoa "saved" (defesa do goleiro), o resultado é
+ * "saved" quando o lance já era "saved" ou quando tem goleiro (que é mantido); sem nenhum dos dois, "". Para os demais
+ * tipos o resultado fica como estava (normalizePlay zera o que não se aplica).
+ * @param {Play} play lance antes da troca
+ * @param {MetricDef} to tipo que recebe o lance
+ * @returns {Play["outcome"]}
+ */
+function outcomeAfterReassign(play, to) {
+    if (to.third !== "saved") {
+        return play.outcome;
+    }
+    return play.outcome === "saved" || play.third !== "" ? "saved" : "";
+}
+
+/**
  * Troca o tipo dos lances pelo tipo `to`: nome do tipo e os papéis de 2ª e 3ª pessoa passam a ser os dele (sem 2ª ou
- * 3ª pessoa no tipo novo, os nomes desse papel são limpos).
+ * 3ª pessoa no tipo novo, os nomes desse papel são limpos). O goleiro (3ª pessoa) é mantido ao trocar entre "conceded"
+ * e "saved"; ao passar para "saved", o resultado é "saved" (ver outcomeAfterReassign).
  * @param {Sport} sport
  * @param {string} metricId tipo de lance que está sendo excluído
  * @param {MetricDef} to tipo que recebe os lances
@@ -82,7 +98,8 @@ export function reassignMetricPlays(sport, metricId, to) {
         secondRole: to.second,
         secondLabel: secondTitle(to.second, to.secondLabel),
         thirdRole: to.third,
-        thirdLabel: thirdTitle(to.third, to.thirdLabel)
+        thirdLabel: thirdTitle(to.third, to.thirdLabel),
+        outcome: outcomeAfterReassign(play, to)
     }));
 }
 

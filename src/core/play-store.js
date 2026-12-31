@@ -7,6 +7,11 @@ import { awaitRequest, awaitTransaction } from "./idb.js";
 /** @typedef {import("./settings.js").SecondRole} SecondRole */
 /** @typedef {import("./settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("./settings.js").Sport} Sport */
+/**
+ * Resultado do lance de goleiro: "" sem resultado, "saved" defesa do goleiro, "off" para fora. Só vale com a 3ª pessoa
+ * "saved"; nos demais papéis fica "".
+ * @typedef {"" | "saved" | "off"} PlayOutcome
+ */
 
 const SPORT_KEYS = /** @type {readonly Sport[]} */ (SPORTS);
 
@@ -44,7 +49,8 @@ function personName(name) {
  * Lance anotado: quem fez, o que fez, a 2ª pessoa e a 3ª pessoa (ex.: goleiro que sofreu o gol). Os nomes ficam
  * gravados no momento da anotação, então o histórico não muda se o tipo ou o time forem renomeados depois.
  * replayId é null quando o vídeo foi apagado (o lance continua no histórico).
- * thirdTeamId/thirdTeamName dizem de qual time é a 3ª pessoa (ex.: o goleiro adversário).
+ * thirdTeamId/thirdTeamName dizem de qual time é a 3ª pessoa (ex.: o goleiro adversário). outcome é o resultado do lance
+ * de goleiro (ver PlayOutcome).
  * @typedef {{
  *  id: string, replayId: string | null, createdAt: number, sport: Sport,
  *  metricId: string, metricLabel: string,
@@ -55,6 +61,7 @@ function personName(name) {
  *  thirdRole: ThirdRole, thirdLabel: string,
  *  third: string,
  *  thirdTeamId: string, thirdTeamName: string,
+ *  outcome: PlayOutcome,
  *  note: string
  * }} Play
  */
@@ -65,8 +72,39 @@ function personName(name) {
  */
 
 /**
+ * Resultado do lance de goleiro. Só vale com a 3ª pessoa "saved". Sem resultado gravado (lance antigo ou backup sem o
+ * campo), vira "saved" quando já há goleiro e "" quando não há.
+ * @param {Partial<Play>} play
+ * @param {ThirdRole} thirdRole papel já validado
+ * @returns {PlayOutcome}
+ */
+function outcomeOf(play, thirdRole) {
+    if (thirdRole !== "saved") {
+        return "";
+    }
+    if (play.outcome === "saved" || play.outcome === "off" || play.outcome === "") {
+        return play.outcome;
+    }
+    return personName(play.third) === "" ? "" : "saved";
+}
+
+/**
+ * A 3ª pessoa entra nos cards e no ranking: papel com nome, ou defesa do goleiro (papel "saved" com resultado "saved"),
+ * mesmo sem goleiro nomeado (aparece como "(sem nome)").
+ * @param {Play} play
+ * @returns {boolean}
+ */
+export function countsThird(play) {
+    if (play.thirdRole === "saved") {
+        return play.outcome === "saved";
+    }
+    return play.thirdRole !== "none" && play.third !== "";
+}
+
+/**
  * Apara os textos e completa campos ausentes (lances antigos, sem 2ª ou 3ª pessoa): papel inválido ou ausente
- * vira "none"; sem 2ª ou 3ª pessoa, os nomes desse papel ficam vazios.
+ * vira "none"; sem 2ª ou 3ª pessoa, os nomes desse papel ficam vazios. Papel "saved" sem resultado "saved" também
+ * não guarda o goleiro.
  * @param {Partial<Play>} play
  * @returns {Play}
  */
@@ -75,6 +113,8 @@ export function normalizePlay(play) {
     const thirdRole = THIRD_ROLES.find((role) => role === play.thirdRole) ?? "none";
     const hasSecond = secondRole !== "none";
     const hasThird = thirdRole !== "none";
+    const outcome = outcomeOf(play, thirdRole);
+    const hasThirdPerson = hasThird && (thirdRole !== "saved" || outcome === "saved");
     return {
         id: play.id ?? "",
         replayId: play.replayId ?? null,
@@ -90,9 +130,10 @@ export function normalizePlay(play) {
         second: hasSecond ? personName(play.second) : "",
         thirdRole,
         thirdLabel: hasThird ? (play.thirdLabel ?? "").trim() : "",
-        third: hasThird ? personName(play.third) : "",
-        thirdTeamId: hasThird ? (play.thirdTeamId ?? "") : "",
-        thirdTeamName: hasThird ? (play.thirdTeamName ?? "").trim() : "",
+        third: hasThirdPerson ? personName(play.third) : "",
+        thirdTeamId: hasThirdPerson ? (play.thirdTeamId ?? "") : "",
+        thirdTeamName: hasThirdPerson ? (play.thirdTeamName ?? "").trim() : "",
+        outcome,
         note: (play.note ?? "").trim()
     };
 }

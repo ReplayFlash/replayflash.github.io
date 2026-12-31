@@ -11,12 +11,12 @@ import "@ui5/webcomponents-icons/dist/download.js";
 import "@ui5/webcomponents-icons/dist/paste.js";
 import "@ui5/webcomponents-icons/dist/upload.js";
 import "@ui5/webcomponents-icons/dist/video.js";
-import { parseYoutubeId, youtubeWatchUrl } from "../core/youtube.js";
+import { parseYoutubeId, youtubePageUrl, youtubeWatchUrl } from "../core/youtube.js";
 import { removeLocalVideo, setReplayYoutube } from "../core/replay-store.js";
 import { canShareFile, copyText, downloadBlob, shareFile, toReplayFile } from "../core/share.js";
 import { getLanguage, t } from "../i18n/i18n.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
-import { asUiInput, h } from "./dom.js";
+import { asUiInput, h, openExternal } from "./dom.js";
 import { formatBytes, formatTime } from "./format.js";
 import { playSummaryText } from "./replay-tag-editor.js";
 import { closeDialog, openDialog } from "./settings-controls.js";
@@ -24,11 +24,53 @@ import { closeDialog, openDialog } from "./settings-controls.js";
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ element: HTMLElement, open: (replay: ReplaySummary, blob: Blob | null) => void }} YoutubeDialog */
-/** @typedef {{ onChanged: (summary: ReplaySummary) => void }} YoutubeDialogOptions */
+/**
+ * onChanged avisa a tela de Replays; releaseLocalMedia pede ao player para soltar a mídia local (blob) antes de apagá-la.
+ * @typedef {{ onChanged: (summary: ReplaySummary) => void, releaseLocalMedia?: (replayId: string) => void }} YoutubeDialogOptions
+ */
 /** @typedef {{ title: string, children: HTMLElement[] }} SendStep */
 /** @typedef {"Default" | "Emphasized" | "Transparent" | "Negative"} ButtonDesign */
 
 const YOUTUBE_TITLE_MAX = 100;
+const DROP_WAIT_MS = 150;
+const DROP_RETRY_MS = 300;
+const DETERMINISTIC_DROP_ERRORS = ["notFound", "noYoutube"];
+
+/**
+ * Espera o tempo dado (0 cede a vez ao navegador, para o Safari soltar o blob).
+ * @param {number} ms
+ * @returns {Promise<void>}
+ */
+function sleep(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/**
+ * Erro que vai se repetir igual (replay sumiu ou não tem link): não adianta tentar de novo.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isDeterministicDropError(error) {
+    return error instanceof Error && DETERMINISTIC_DROP_ERRORS.includes(error.message);
+}
+
+/**
+ * Apaga a cópia local; uma falha passível de repetir (o Safari pode segurar o blob um instante) tenta de novo
+ * depois de um intervalo. Erros determinísticos saem direto.
+ * @param {string} id
+ * @returns {Promise<ReplaySummary>}
+ */
+async function removeLocalWithRetry(id) {
+    try {
+        return await removeLocalVideo(id);
+    } catch (error) {
+        if (isDeterministicDropError(error)) {
+            throw error;
+        }
+        await sleep(DROP_RETRY_MS);
+        return removeLocalVideo(id);
+    }
+}
 
 /**
  * Data curta no idioma atual (ex.: 30/12/2026).
@@ -189,13 +231,15 @@ async function saveLink(ctx, replayId, input, onSaved) {
         input.setAttribute("value-state", "Negative");
         return;
     }
+    let summary;
     try {
-        const summary = await setReplayYoutube(replayId, youtubeId);
-        ctx.showToast(t("youtube.saved"));
-        onSaved(summary);
+        summary = await setReplayYoutube(replayId, youtubeId);
     } catch {
         ctx.showToast(t("youtube.saveError"));
+        return;
     }
+    ctx.showToast(t("youtube.saved"));
+    onSaved(summary);
 }
 
 /**
@@ -227,7 +271,7 @@ function linkChildren(ctx, replay, prefill, onSaved) {
  * @param {YoutubeDialogOptions} options
  * @returns {YoutubeDialog}
  */
-export function createYoutubeDialog(ctx, { onChanged }) {
+export function createYoutubeDialog(ctx, { onChanged, releaseLocalMedia }) {
     /** @type {ReplaySummary | null} */
     let current = null;
     /** @type {Blob | null} */
@@ -243,15 +287,16 @@ export function createYoutubeDialog(ctx, { onChanged }) {
     const element = h("div", { class: "dialog-host" }, [dialog, confirm.element]);
 
     /**
-     * Gravou algo: guarda o resumo, avisa a tela de Replays e refaz o painel.
+     * Gravou algo: guarda o resumo e refaz o painel; depois avisa a tela de Replays. O painel vem antes,
+     * para continuar certo mesmo que a tela de Replays falhe ao reagir.
      * @param {ReplaySummary} summary
      * @returns {void}
      */
     function applySummary(summary) {
         current = summary;
         changingLink = false;
-        onChanged(summary);
         render();
+        onChanged(summary);
     }
 
     /**
@@ -267,28 +312,38 @@ export function createYoutubeDialog(ctx, { onChanged }) {
      * @returns {Promise<void>}
      */
     async function removeLink(summary) {
+        let updated;
         try {
-            const updated = await setReplayYoutube(summary.id, null);
-            ctx.showToast(t("youtube.removed"));
-            applySummary(updated);
+            updated = await setReplayYoutube(summary.id, null);
         } catch {
             ctx.showToast(t("youtube.removeError"));
+            return;
         }
+        ctx.showToast(t("youtube.removed"));
+        applySummary(updated);
     }
 
     /**
-     * @param {ReplaySummary} summary
+     * Apaga a cópia do aparelho. Antes, solta o blob (dialog e player). Só a falha do banco (depois de tentar de novo)
+     * mostra erro; nesse caso o resumo é reaplicado e o player volta a carregar a mídia local.
+     * Com o banco feito, o aviso é de sucesso e a tela atualiza fora do try.
+     * @param {ReplaySummary} summary resumo atual (o painel refaz os botões a cada gravação)
      * @returns {Promise<void>}
      */
     async function dropLocal(summary) {
+        releaseLocalMedia?.(summary.id);
+        await sleep(DROP_WAIT_MS);
+        let updated;
         try {
-            const updated = await removeLocalVideo(summary.id);
-            blob = null;
-            ctx.showToast(t("youtube.droppedLocal"));
-            applySummary(updated);
+            updated = await removeLocalWithRetry(summary.id);
         } catch {
             ctx.showToast(t("youtube.dropError"));
+            applySummary(summary);
+            return;
         }
+        blob = null;
+        ctx.showToast(t("youtube.droppedLocal"));
+        applySummary(updated);
     }
 
     /**
@@ -331,7 +386,7 @@ export function createYoutubeDialog(ctx, { onChanged }) {
         const rows = [
             h("p", { class: "youtube-link-text" }, [watchUrl.replace("https://", "")]),
             h("div", { class: "youtube-actions" }, [
-                createActionButton("video", t("youtube.open"), () => void window.open(watchUrl, "_blank", "noopener"), "Emphasized"),
+                createActionButton("video", t("youtube.open"), () => openExternal(youtubePageUrl(youtubeId)), "Emphasized"),
                 createActionButton("copy", t("youtube.copyLink"), () => void copyWithToast(ctx, watchUrl, "youtube.linkCopied"), "Default"),
                 createActionButton("chain-link", t("youtube.changeLink"), startChangingLink, "Transparent")
             ])

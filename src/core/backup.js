@@ -12,6 +12,7 @@ import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
 /** @typedef {import("./settings.js").SecondRole} SecondRole */
 /** @typedef {import("./settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("./play-store.js").Play} Play */
+/** @typedef {import("./play-store.js").PlayOutcome} PlayOutcome */
 /** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("./zip.js").ZipEntry} ZipEntry */
 
@@ -117,6 +118,15 @@ function toThirdRole(value) {
 }
 
 /**
+ * Resultado do lance de goleiro; o que não for um resultado válido vira undefined (normalizePlay deduz pelo goleiro).
+ * @param {unknown} value
+ * @returns {PlayOutcome | undefined}
+ */
+function toOutcome(value) {
+    return value === "saved" || value === "off" || value === "" ? value : undefined;
+}
+
+/**
  * Lance com os campos validados e normalizados como na store (lances antigos sem 3ª pessoa ganham "none");
  * sem id, data, esporte ou tipo de lance válidos ele é descartado.
  * @param {unknown} value
@@ -148,6 +158,7 @@ function toPlay(value) {
         third: textOf(value.third, PLAYER_NAME_MAX),
         thirdTeamId: textOf(value.thirdTeamId, ID_MAX),
         thirdTeamName: textOf(value.thirdTeamName, TEAM_NAME_MAX),
+        outcome: toOutcome(value.outcome),
         note: textOf(value.note, NOTE_MAX)
     });
 }

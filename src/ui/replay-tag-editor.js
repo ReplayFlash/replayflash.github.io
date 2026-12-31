@@ -5,6 +5,8 @@ import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents/dist/Input.js";
 import "@ui5/webcomponents/dist/Option.js";
 import "@ui5/webcomponents/dist/Select.js";
+import "@ui5/webcomponents/dist/SegmentedButton.js";
+import "@ui5/webcomponents/dist/SegmentedButtonItem.js";
 import "@ui5/webcomponents/dist/TextArea.js";
 import "@ui5/webcomponents-icons/dist/video.js";
 import { metricLabel, personalName, playMetricTitle, playRolesText, secondQuestion, sportLabel, teamLabel, thirdQuestion } from "../core/metric-labels.js";
@@ -23,6 +25,7 @@ import { createConfirmDialog } from "./confirm-dialog.js";
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/play-store.js").Play} Play */
 /** @typedef {import("../core/play-store.js").PlayInput} PlayInput */
+/** @typedef {import("../core/play-store.js").PlayOutcome} PlayOutcome */
 /** @typedef {import("../core/settings.js").MetricDef} MetricDef */
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Sport} Sport */
@@ -208,6 +211,28 @@ function playerNames(team) {
         return [];
     }
     return [...team.players].sort((a, b) => Number(b.active) - Number(a.active)).map((player) => player.name);
+}
+
+/**
+ * Tipo de defesa do goleiro ("saved"): o resultado (defesa ou para fora) é perguntado antes do goleiro.
+ * @param {MetricDef | null} def
+ * @returns {boolean}
+ */
+function asksOutcome(def) {
+    return def !== null && def.third === "saved";
+}
+
+/**
+ * A 3ª pessoa aparece quando o tipo tem uma. No tipo de defesa do goleiro, só com o resultado "Defesa do goleiro".
+ * @param {MetricDef | null} def
+ * @param {PlayOutcome} outcome
+ * @returns {boolean}
+ */
+function showsThird(def, outcome) {
+    if (def === null || def.third === "none") {
+        return false;
+    }
+    return def.third !== "saved" || outcome === "saved";
 }
 
 /**
@@ -554,6 +579,8 @@ export function createTagEditor(ctx, onClose) {
     let teams = [];
     let busy = false;
     let thirdTeamPicked = false;
+    /** Resultado do lance de goleiro escolhido nos botões ("" quando nenhum). @type {PlayOutcome} */
+    let outcome = "";
     /** @type {File | null} */
     let videoFile = null;
 
@@ -577,6 +604,12 @@ export function createTagEditor(ctx, onClose) {
     const thirdTeamSelect = h("ui5-select", { "accessible-name": t("tag.editor.newPlayerTeam") });
     const thirdTeamField = field(t("tag.editor.newPlayerTeam"), thirdTeamSelect);
     thirdRole.element.insertBefore(thirdTeamField.element, thirdRole.help);
+    const savedItem = h("ui5-segmented-button-item", {}, [t("tag.outcome.saved")]);
+    const offItem = h("ui5-segmented-button-item", {}, [t("tag.outcome.off")]);
+    const outcomeSwitch = h("ui5-segmented-button", {
+        class: "tag-editor-outcome", "selection-mode": "Multiple", "accessible-name": t("tag.outcome.question")
+    }, [savedItem, offItem]);
+    const outcomeField = field(t("tag.outcome.question"), outcomeSwitch);
     const roles = [playerRole, secondRole, thirdRole];
     const noteInput = h("ui5-textarea", { "accessible-name": t("tag.note"), rows: 3 });
     const saveButton = h("ui5-button", { design: "Emphasized" }, [t("tag.save")]);
@@ -596,7 +629,8 @@ export function createTagEditor(ctx, onClose) {
     ]);
     const body = h("div", { class: "tag-editor-body" }, [
         sportField.element, dateField.element, metricField.element, metricNameField.element, teamField.element,
-        playerRole.element, secondRole.element, thirdRole.element, videoSection, field(t("tag.note"), noteInput).element
+        playerRole.element, secondRole.element, outcomeField.element, thirdRole.element, videoSection,
+        field(t("tag.note"), noteInput).element
     ]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [saveButton, removeButton, cancelButton]);
     const dialog = h("ui5-dialog", { class: "tag-editor", "header-text": t("tag.edit") }, [body, footer]);
@@ -681,7 +715,41 @@ export function createTagEditor(ctx, onClose) {
     }
 
     /**
+     * Botão do resultado que corresponde ao item (defesa do goleiro ou para fora).
+     * @param {HTMLElement} item
+     * @returns {PlayOutcome}
+     */
+    function outcomeOfItem(item) {
+        return item === savedItem ? "saved" : "off";
+    }
+
+    /**
+     * Marca o resultado nos botões ("" deixa os dois desmarcados).
+     * @param {PlayOutcome} next
+     * @returns {void}
+     */
+    function setOutcome(next) {
+        outcome = next;
+        savedItem.toggleAttribute("selected", next === "saved");
+        offItem.toggleAttribute("selected", next === "off");
+    }
+
+    /**
+     * Resultado mudou nos botões. Com seleção múltipla (para desmarcar tocando de novo), fica só o que difere do
+     * resultado anterior; sem nenhum novo, o resultado fica vazio.
+     * @param {Event} event evento "selection-change" do ui5-segmented-button
+     * @returns {void}
+     */
+    function onOutcomeChange(event) {
+        const items = /** @type {CustomEvent<{ selectedItems: HTMLElement[] }>} */ (event).detail.selectedItems;
+        const picked = items.map(outcomeOfItem).find((value) => value !== outcome) ?? "";
+        setOutcome(picked);
+        refreshFields();
+    }
+
+    /**
      * Pergunta da 2ª e da 3ª pessoa só quando o tipo de lance tem uma; sem tipo escolhido, o salvar fica desabilitado.
+     * O resultado do goleiro aparece só no tipo de defesa, e o goleiro só com o resultado "Defesa do goleiro".
      * @returns {void}
      */
     function refreshFields() {
@@ -690,7 +758,8 @@ export function createTagEditor(ctx, onClose) {
         secondRole.label.textContent = question;
         secondRole.select.setAttribute("accessible-name", question);
         setVisible(secondRole.element, question !== "");
-        const thirdText = def ? thirdQuestion(def) : "";
+        setVisible(outcomeField.element, asksOutcome(def));
+        const thirdText = def !== null && showsThird(def, outcome) ? thirdQuestion(def) : "";
         thirdRole.label.textContent = thirdText;
         thirdRole.select.setAttribute("accessible-name", thirdText);
         setVisible(thirdRole.element, thirdText !== "");
@@ -735,9 +804,10 @@ export function createTagEditor(ctx, onClose) {
         const team = selectedTeam();
         const hasSecond = def.second !== "none";
         const hasThird = def.third !== "none";
+        const thirdShown = showsThird(def, outcome);
         const names = allPlayerNames(teams);
-        const third = hasThird ? personName(thirdRole, names) : "";
-        const thirdTeam = thirdTeamOf(teams, playInSport(current.play, sport), third, hasThird ? newThirdTeamId() : null);
+        const third = thirdShown ? personName(thirdRole, names) : "";
+        const thirdTeam = thirdTeamOf(teams, playInSport(current.play, sport), third, thirdShown ? newThirdTeamId() : null);
         return {
             replayId: current.replayId,
             createdAt: withDay(current.createdAt, textOf(dateInput)),
@@ -755,6 +825,7 @@ export function createTagEditor(ctx, onClose) {
             third,
             thirdTeamId: thirdTeam.id,
             thirdTeamName: thirdTeam.name,
+            outcome: asksOutcome(def) ? outcome : "",
             note: textOf(noteInput)
         };
     }
@@ -1105,6 +1176,7 @@ export function createTagEditor(ctx, onClose) {
         dateInput.max = dayKey(Date.now());
         dateInput.value = dayKey(next.createdAt);
         thirdTeamPicked = false;
+        setOutcome(play?.outcome ?? "");
         fillPersonLists(play?.player ?? preset?.player ?? "", play?.second ?? preset?.second ?? "", play?.third ?? preset?.third ?? "");
         for (const role of roles) {
             asUiInput(role.newInput).value = "";
@@ -1170,6 +1242,7 @@ export function createTagEditor(ctx, onClose) {
     thirdTeamSelect.addEventListener("change", () => {
         thirdTeamPicked = true;
     });
+    outcomeSwitch.addEventListener("selection-change", onOutcomeChange);
     chooseVideoButton.addEventListener("click", () => videoPicker.click());
     videoPicker.addEventListener("change", onVideoPicked);
     removeVideoButton.addEventListener("click", clearVideoFile);

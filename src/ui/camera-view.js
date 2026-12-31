@@ -203,13 +203,12 @@ function createStartPanel() {
 }
 
 /**
- * Cria o <video> da prévia com autoplay e playsinline; começa mudo (applyPreviewAudio liga o som, se configurado).
+ * Cria o <video> da prévia: mudo (applyPreviewAudio liga o som, se configurado), sem Picture-in-Picture e sem
+ * controles nativos. Os gestos ficam no palco; o vídeo não recebe toque.
  * @returns {HTMLVideoElement}
  */
 function createPreviewVideo() {
-    const video = /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, playsinline: true }));
-    video.muted = true;
-    return video;
+    return /** @type {HTMLVideoElement} */ (h("video", { autoplay: true, playsinline: true, muted: true, disablepictureinpicture: true }));
 }
 
 /**
@@ -557,6 +556,10 @@ export function createCameraView(ctx) {
      */
     function render() {
         setVisible(layout.startPanel, !state.running);
+        layout.video.classList.toggle("is-idle", !state.running);
+        if (state.running && layout.video.paused) {
+            void layout.video.play().catch(() => undefined);
+        }
         setVisible(layout.errorStrip, state.error !== null);
         layout.errorStrip.textContent = state.error ?? "";
         layout.startButton.textContent = state.error ? t("camera.error.retry") : t("camera.start");

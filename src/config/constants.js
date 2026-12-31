@@ -63,7 +63,7 @@ export const SPORTS = Object.freeze(["generic", "football", "volleyball", "baske
 /** @type {readonly SecondRole[]} */
 export const SECOND_ROLES = Object.freeze(["none", "assist", "pass", "setter", "fouled", "custom"]);
 /** @type {readonly ThirdRole[]} */
-export const THIRD_ROLES = Object.freeze(["none", "conceded", "custom"]);
+export const THIRD_ROLES = Object.freeze(["none", "conceded", "saved", "custom"]);
 /**
  * @param {string} id
  * @param {SecondRole} [second]
@@ -77,7 +77,8 @@ function defaultMetric(id, second = "none", third = "none") {
 export const DEFAULT_METRICS = Object.freeze({
     generic: Object.freeze([defaultMetric("highlight"), defaultMetric("other")]),
     football: Object.freeze([
-        defaultMetric("goal", "assist", "conceded"), defaultMetric("save"), defaultMetric("chance", "pass"),
+        defaultMetric("goal", "assist", "conceded"), defaultMetric("save"), defaultMetric("missed", "none", "saved"),
+        defaultMetric("chance", "pass"),
         defaultMetric("foul", "fouled"), defaultMetric("other")
     ]),
     volleyball: Object.freeze([

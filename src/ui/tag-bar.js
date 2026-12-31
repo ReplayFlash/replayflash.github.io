@@ -13,16 +13,21 @@ import { asUiInput, emit, h, setVisible } from "./dom.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/play-store.js").PlayInput} PlayInput */
+/** @typedef {import("../core/play-store.js").PlayOutcome} PlayOutcome */
 /** @typedef {import("../core/settings.js").MetricDef} MetricDef */
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Team} Team */
 /** @typedef {import("./app-context.js").AppContext} AppContext */
 /** @typedef {{ element: HTMLElement, open(summary: ReplaySummary, message?: string): void, close(): void }} TagBar */
-/** Passos da barra: tipo de lance, quem fez, a 2ª pessoa e a 3ª pessoa (quem sofreu). @typedef {"metric" | "who" | "second" | "third"} Step */
+/**
+ * Passos da barra: tipo de lance, quem fez, a 2ª pessoa, o resultado (só no tipo de defesa do goleiro) e a 3ª pessoa
+ * (quem sofreu ou quem defendeu).
+ * @typedef {"metric" | "who" | "second" | "outcome" | "third"} Step
+ */
 /**
  * Estado da barra: replay em anotação (null quando fechada), passo, tipo e respostas já escolhidas, times de quem fez
- * e da 3ª pessoa, e se está salvando.
- * @typedef {{ summary: ReplaySummary | null, step: Step, metric: MetricDef | null, player: string, second: string, teamId: string, thirdTeamId: string, saving: boolean }} TagBarState
+ * e da 3ª pessoa, resultado escolhido, e se está salvando.
+ * @typedef {{ summary: ReplaySummary | null, step: Step, metric: MetricDef | null, player: string, second: string, teamId: string, thirdTeamId: string, outcome: PlayOutcome, saving: boolean }} TagBarState
  */
 
 const VIEWPORT_MARGIN_PX = 8;
@@ -79,6 +84,9 @@ function stepTitle(step, metric) {
     }
     if (step === "third") {
         return thirdQuestion(metric);
+    }
+    if (step === "outcome") {
+        return t("tag.outcome.question");
     }
     if (metric.id === "goal") {
         return t("tag.bar.title.goal");
@@ -140,7 +148,7 @@ function othersThan(names, name) {
  */
 export function createTagBar(ctx) {
     /** @type {TagBarState} */
-    const state = { summary: null, step: "metric", metric: null, player: "", second: "", teamId: "", thirdTeamId: "", saving: false };
+    const state = { summary: null, step: "metric", metric: null, player: "", second: "", teamId: "", thirdTeamId: "", outcome: "", saving: false };
     /** @type {number | undefined} */
     let timer;
     /** @type {number | undefined} */
@@ -342,20 +350,22 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Zera as respostas do lance em anotação (jogador, 2ª pessoa e time da 3ª pessoa).
+     * Zera as respostas do lance em anotação (jogador, 2ª pessoa, time da 3ª pessoa e resultado).
      * @returns {void}
      */
     function resetAnswers() {
         state.player = "";
         state.second = "";
         state.thirdTeamId = "";
+        state.outcome = "";
     }
 
     /**
-     * Monta a entrada do lance com os nomes resolvidos no momento (o histórico não muda se renomear depois).
+     * Monta a entrada do lance com os nomes resolvidos no momento (o histórico não muda se renomear depois). O resultado
+     * só vale no tipo de defesa do goleiro.
      * @param {ReplaySummary} summary
      * @param {MetricDef} metric
-     * @param {{ player: string, second: string, third: string }} answers
+     * @param {{ player: string, second: string, third: string, outcome: PlayOutcome }} answers
      * @returns {PlayInput}
      */
     function buildInput(summary, metric, answers) {
@@ -381,6 +391,7 @@ export function createTagBar(ctx) {
             third: hasThird ? answers.third : "",
             thirdTeamId: thirdTeam?.id ?? "",
             thirdTeamName: thirdTeam ? teamLabel(thirdTeam) : "",
+            outcome: metric.third === "saved" ? answers.outcome : "",
             note: ""
         };
     }
@@ -390,9 +401,10 @@ export function createTagBar(ctx) {
      * @param {string} player vazio quando o lance não tem jogador
      * @param {string} second vazio quando não há 2ª pessoa
      * @param {string} third vazio quando não há 3ª pessoa
+     * @param {PlayOutcome} [outcome] resultado do lance de goleiro ("" sem resultado)
      * @returns {Promise<void>}
      */
-    async function save(player, second, third) {
+    async function save(player, second, third, outcome = "") {
         const summary = state.summary;
         const metric = state.metric;
         if (summary === null || metric === null || state.saving) {
@@ -400,7 +412,7 @@ export function createTagBar(ctx) {
         }
         state.saving = true;
         try {
-            const updated = await setReplayPlay(summary.id, buildInput(summary, metric, { player, second, third }));
+            const updated = await setReplayPlay(summary.id, buildInput(summary, metric, { player, second, third, outcome }));
             emit(ctx.events, "replay-updated", updated);
             ctx.showToast(t("tag.saved", savedLabel(metric, player)));
             if (state.summary === summary) {
@@ -501,7 +513,7 @@ export function createTagBar(ctx) {
             state.player = "";
             state.second = "";
             state.thirdTeamId = "";
-            showThirdStep();
+            goToThird();
             return;
         }
         void save("", "", "");
@@ -533,8 +545,21 @@ export function createTagBar(ctx) {
     }
 
     /**
+     * Passo anterior ao da 3ª pessoa (e ao do resultado): a 2ª pessoa quando o tipo pergunta e há quem fez; senão "Quem fez?".
+     * @returns {void}
+     */
+    function showBeforeThird() {
+        const metric = state.metric;
+        if (metric !== null && metric.second !== "none" && state.player !== "") {
+            showSecondStep();
+            return;
+        }
+        showWhoStep();
+    }
+
+    /**
      * Quarto passo (só quando o tipo tem 3ª pessoa, ex.: goleiro): time (o adversário por padrão), jogadores ativos
-     * desse time menos quem fez, "Outro nome" e "Ninguém". "Voltar" vai ao passo da 2ª pessoa, ou a "Quem fez?".
+     * desse time menos quem fez, "Outro nome" e "Ninguém". "Voltar" vai ao resultado (tipo de defesa) ou ao passo anterior.
      * @returns {void}
      */
     function showThirdStep() {
@@ -558,12 +583,50 @@ export function createTagBar(ctx) {
         const all = namesOfTeam(settings, state.thirdTeamId);
         renderPersonRow(othersThan(all, state.player), pickThird);
         setVisible(hint, all.length === 0);
-        const back = metric.second !== "none" && state.player !== "" ? showSecondStep : showWhoStep;
+        const back = metric.third === "saved" ? showOutcomeStep : showBeforeThird;
         setFooter(
             { label: t("tag.bar.back"), onClick: back },
-            { label: t("tag.bar.nobody"), onClick: () => void save(state.player, state.second, "") }
+            { label: t("tag.bar.nobody"), onClick: () => void save(state.player, state.second, "", state.outcome) }
         );
         refreshScrollHint();
+    }
+
+    /**
+     * Passo do resultado (tipo de defesa do goleiro, depois da 2ª pessoa): "Defesa do goleiro" segue para o goleiro,
+     * "Para fora" salva na hora, "Sem resultado" salva sem goleiro. "Voltar" vai ao passo anterior à pergunta.
+     * @returns {void}
+     */
+    function showOutcomeStep() {
+        hideOtherForm();
+        state.step = "outcome";
+        state.outcome = "";
+        setStep();
+        setVisible(status, false);
+        setVisible(teamRow, false);
+        setVisible(whoRow, false);
+        setVisible(hint, false);
+        metricRow.replaceChildren(
+            createChip(t("tag.outcome.saved"), () => chooseOutcome("saved")),
+            createChip(t("tag.outcome.off"), () => chooseOutcome("off"))
+        );
+        setVisible(metricRow, true);
+        setFooter(
+            { label: t("tag.bar.back"), onClick: showBeforeThird },
+            { label: t("tag.outcome.none"), onClick: () => void save(state.player, state.second, "", "") }
+        );
+        refreshScrollHint();
+    }
+
+    /**
+     * Depois da 2ª pessoa (ou de "Sem jogador"): o resultado quando o tipo é de defesa do goleiro; senão a 3ª pessoa.
+     * @returns {void}
+     */
+    function goToThird() {
+        if (state.metric?.third === "saved") {
+            showOutcomeStep();
+            return;
+        }
+        showThirdStep();
     }
 
     /**
@@ -632,15 +695,30 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Depois da 2ª pessoa: a 3ª pessoa quando o tipo pergunta; senão salva com o que já foi escolhido.
+     * Depois da 2ª pessoa: resultado ou 3ª pessoa quando o tipo pergunta; senão salva com o que já foi escolhido.
      * @returns {void}
      */
     function continueAfterSecond() {
         if (state.metric !== null && state.metric.third !== "none") {
-            showThirdStep();
+            goToThird();
             return;
         }
         void save(state.player, state.second, "");
+    }
+
+    /**
+     * Escolheu o resultado: "Para fora" salva na hora, sem goleiro; "Defesa do goleiro" segue para a 3ª pessoa.
+     * @param {"saved" | "off"} outcome
+     * @returns {void}
+     */
+    function chooseOutcome(outcome) {
+        restartTimer();
+        if (outcome === "off") {
+            void save(state.player, state.second, "", "off");
+            return;
+        }
+        state.outcome = "saved";
+        showThirdStep();
     }
 
     /**
@@ -650,7 +728,7 @@ export function createTagBar(ctx) {
      */
     function pickThird(name) {
         restartTimer();
-        void save(state.player, state.second, name);
+        void save(state.player, state.second, name, state.outcome);
     }
 
     /**
@@ -818,7 +896,7 @@ export function createTagBar(ctx) {
 
     /**
      * "Pular" do cabeçalho: no tipo de lance fecha sem anotar; em "Quem fez?" salva só o tipo; na 2ª pessoa salva
-     * tipo e jogador; na 3ª pessoa salva tipo, jogador e 2ª pessoa, sem a 3ª.
+     * tipo e jogador; no resultado e na 3ª pessoa salva tipo, jogador e 2ª pessoa, sem a 3ª (com o resultado já escolhido).
      * @returns {void}
      */
     function skipStep() {
@@ -830,7 +908,8 @@ export function createTagBar(ctx) {
             void save("", "", "");
             return;
         }
-        void save(state.player, state.step === "third" ? state.second : "", "");
+        const keepsSecond = state.step === "third" || state.step === "outcome";
+        void save(state.player, keepsSecond ? state.second : "", "", state.outcome);
     }
 
     /**

@@ -691,6 +691,20 @@ ui5-button {
     height: 100%;
     object-fit: contain;
     background: #000;
+    pointer-events: none;
+}
+
+/* Botões nativos de play e pause do iOS (no "Pronto para gravar" e ao tocar na prévia) não aparecem; os gestos ficam no palco. */
+
+.camera-stage video::-webkit-media-controls-start-playback-button,
+.camera-stage video::-webkit-media-controls-overlay-play-button {
+    display: none !important;
+}
+
+/* Sem câmera ligada o <video> fica invisível, mas sem display:none (o autoplay do Safari pode não voltar). */
+
+.camera-stage video.is-idle {
+    visibility: hidden;
 }
 
 /* Prévia: cover preenche a tela (corta as bordas); contain mostra o quadro inteiro. A gravação não muda. */
@@ -2019,5 +2033,18 @@ ui5-button {
     .photo-button,
     .kind-filter-option {
         transition: none;
+    }
+}
+
+/*
+ * Paisagem com a Dynamic Island à esquerda: o conteúdo das abas (Replays, Configurações, Resumo) recua pelo inset
+ * esquerdo. A câmera fica de fora (trata os insets no palco). A barra de abas à direita já cobre o inset direito.
+ * Margem, e não padding: o padding de .replays-view e .settings-view (16px) continua valendo. O .view é flex: 1,
+ * então a margem sai do espaço disponível e não gera rolagem horizontal.
+ */
+
+@media (orientation: landscape) {
+    .view:not(.camera-view) {
+        margin-left: env(safe-area-inset-left, 0px);
     }
 }

@@ -3,14 +3,13 @@
 import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Dialog.js";
 import { playMetricTitle } from "../core/metric-labels.js";
-import { youtubeEmbedUrl, youtubeWatchUrl } from "../core/youtube.js";
+import { YOUTUBE_FRAME_ALLOW, YOUTUBE_REFERRER_POLICY, youtubeEmbedUrl, youtubePageUrl } from "../core/youtube.js";
 import { t } from "../i18n/i18n.js";
-import { h, setVisible } from "./dom.js";
+import { h, openExternal, setVisible } from "./dom.js";
 import { closeDialog, openDialog } from "./settings-controls.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 
-const FRAME_ALLOW = "autoplay; encrypted-media; picture-in-picture; fullscreen";
 const FALLBACK_RATIO = "16 / 9";
 
 /**
@@ -45,9 +44,9 @@ export function createSharedVideoDialog() {
     let videoId = null;
     const frame = h("iframe", {
         class: "player-frame is-hidden",
-        allow: FRAME_ALLOW,
+        allow: YOUTUBE_FRAME_ALLOW,
         allowfullscreen: true,
-        referrerpolicy: "strict-origin-when-cross-origin"
+        referrerpolicy: YOUTUBE_REFERRER_POLICY
     });
     const offline = h("div", { class: "player-offline is-hidden" }, [t("shared.videoOffline")]);
     const body = h("div", { class: "shared-video-body" }, [frame, offline]);
@@ -113,7 +112,7 @@ export function createSharedVideoDialog() {
 
     openButton.addEventListener("click", () => {
         if (videoId !== null) {
-            window.open(youtubeWatchUrl(videoId), "_blank", "noopener");
+            openExternal(youtubePageUrl(videoId));
         }
     });
     closeButton.addEventListener("click", close);

@@ -22,7 +22,7 @@ import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
 import {
     deleteReplay, deleteReplays, filterByKind, getPlaybackStartSeconds, getReplayBlob, getStorageEstimate, listReplays
 } from "../core/replay-store.js";
-import { youtubeEmbedUrl, youtubeWatchUrl } from "../core/youtube.js";
+import { YOUTUBE_FRAME_ALLOW, YOUTUBE_REFERRER_POLICY, youtubeEmbedUrl, youtubeWatchUrl } from "../core/youtube.js";
 import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration, formatTime } from "./format.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
@@ -194,8 +194,9 @@ function createPlayer() {
     const playerFrame = /** @type {HTMLIFrameElement} */ (h("iframe", {
         class: "player-frame is-hidden",
         title: t("youtube.playerTitle"),
-        allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
-        allowfullscreen: true
+        allow: YOUTUBE_FRAME_ALLOW,
+        allowfullscreen: true,
+        referrerpolicy: YOUTUBE_REFERRER_POLICY
     }));
     const playerOffline = h("p", { class: "player-offline is-hidden" }, [t("youtube.offline")]);
     const playerTitle = h("span", { class: "player-title" });
@@ -323,7 +324,7 @@ export function createReplaysView(ctx) {
     const deleteDialog = createConfirmDialog(t("replays.deleteConfirm.title"), t("replays.deleteConfirm.text"));
     const deleteAllDialog = createConfirmDialog(t("replays.deleteAll.title"), "");
     const tagEditor = createTagEditor(ctx, onTagEditorClose);
-    const youtubeDialog = createYoutubeDialog(ctx, { onChanged: onYoutubeChanged });
+    const youtubeDialog = createYoutubeDialog(ctx, { onChanged: onYoutubeChanged, releaseLocalMedia });
     const sharePartsDialog = createSharePartsDialog(ctx, { onZip: saveArchive, onDone: () => { if (selectMode) { exitSelectMode(); } } });
     const liveRegion = h("p", { class: "visually-hidden", "aria-live": "polite" });
     const root = h("section", { class: "view replays-view" }, [
@@ -1060,8 +1061,40 @@ export function createReplaysView(ctx) {
         if (!summary.hasLocalVideo) {
             clearMedia();
             showYoutubeMedia(summary);
+        } else if (selectedBlob === null) {
+            void reloadLocalMedia(summary);
         }
         updateYoutubeAction(summary);
+    }
+
+    /**
+     * Mídia local solta (apagar que falhou): recarrega o blob do banco e volta a tocar a cópia; sem ele, toca pelo YouTube.
+     * @param {ReplaySummary} replay
+     * @returns {Promise<void>}
+     */
+    async function reloadLocalMedia(replay) {
+        const blob = await getReplayBlob(replay.id).catch(() => null);
+        if (selected?.id !== replay.id || !player.hasAttribute("open")) {
+            return;
+        }
+        clearMedia();
+        if (blob === null) {
+            showYoutubeMedia(replay);
+            return;
+        }
+        selectedBlob = blob;
+        showLocalMedia(replay, blob);
+    }
+
+    /**
+     * Pede a soltura da mídia local do replay aberto no player (chamado antes de apagar o arquivo).
+     * @param {string} replayId
+     * @returns {void}
+     */
+    function releaseLocalMedia(replayId) {
+        if (selected?.id === replayId) {
+            clearMedia();
+        }
     }
 
     /**

@@ -27,8 +27,9 @@ import { metricLabel } from "./metric-labels.js";
  */
 
 /**
- * Terceira pessoa do lance (ex.: goleiro que sofreu o gol): "none" não pergunta; "custom" usa thirdLabel.
- * @typedef {"none" | "conceded" | "custom"} ThirdRole
+ * Terceira pessoa do lance (ex.: goleiro que sofreu o gol): "none" não pergunta; "saved" é o goleiro que defendeu (só com o
+ * resultado "Defesa do goleiro" no lance); "custom" usa thirdLabel.
+ * @typedef {"none" | "conceded" | "saved" | "custom"} ThirdRole
  */
 
 /**
