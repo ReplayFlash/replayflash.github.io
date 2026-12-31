@@ -142,6 +142,12 @@
     background: #000;
 }
 
+/* Tela larga (diálogo sem stretch): o iframe não tem largura própria, então damos uma largura ao contêiner para o diálogo não encolher. */
+
+.replay-dialog:not([stretch]) .youtube-frame {
+    width: min(960px, 90vw, calc(70dvh * 16 / 9));
+}
+
 .youtube-frame.is-loading > .player-frame {
     visibility: hidden;
 }
