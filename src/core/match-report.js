@@ -14,6 +14,8 @@ import { sameName } from "./settings.js";
 /** Crédito de uma pessoa num card: chave e título do card e quantas vezes ela aparece nele. @typedef {{ key: string, title: string, count: number }} PlayerCount */
 /** Pessoa na visão "Por jogador": total de créditos e os créditos não zerados, na ordem dos cards. @typedef {{ name: string, team: string, total: number, counts: PlayerCount[] }} PlayerStat */
 /** @typedef {{ name: string, teams: Map<string, number>, counts: Map<string, PlayerCount> }} PlayerBuilder */
+/** Ordem da visão "Por jogador": por nome ou por total de lances. @typedef {"name" | "plays"} PlayerSort */
+/** Estatísticas de uma pessoa para a tela do jogador; keeper é o bloco de goleiro (ou null) e plays os lances dela. @typedef {{ name: string, team: string, total: number, counts: PlayerCount[], keeper: KeeperStat | null, plays: Play[] }} PlayerDetail */
 /**
  * Goleiro no ranking: gols sofridos (3ª pessoa de lances "conceded") e defesas (lances "save" dele, ou 3ª pessoa
  * "saved" com resultado de defesa).
@@ -335,8 +337,8 @@ function toPlayerStat({ name, teams, counts }, cardKeys) {
 
 /**
  * Visão "Por jogador": uma linha por pessoa, com os mesmos créditos dos cards (quem fez, 2ª e 3ª pessoa). Cada pessoa
- * traz só os créditos diferentes de zero, na ordem de cardKeys. Ordena pelo total de créditos (mais primeiro) e depois
- * pelo nome.
+ * traz só os créditos diferentes de zero, na ordem de cardKeys. A lista sai na ordem em que as pessoas aparecem; para
+ * ordenar, use sortPlayerStats.
  * @param {Play[]} plays lances já filtrados
  * @param {string[]} cardKeys chaves dos cards (StatCard.key) na ordem de exibição
  * @returns {PlayerStat[]}
@@ -350,9 +352,58 @@ export function buildPlayerStats(plays, cardKeys) {
             addCredit(people, item);
         }
     }
-    return [...people.values()]
-        .map((person) => toPlayerStat(person, cardKeys))
-        .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+    return [...people.values()].map((person) => toPlayerStat(person, cardKeys));
+}
+
+/**
+ * Ordena a visão "Por jogador": por nome (A–Z, sem diferenciar maiúsculas nem acentos) ou por total de lances (mais
+ * primeiro, depois nome). "(sem nome)" fica sempre por último.
+ * @param {PlayerStat[]} stats
+ * @param {PlayerSort} by
+ * @returns {PlayerStat[]}
+ */
+export function sortPlayerStats(stats, by) {
+    const noName = t("report.noName");
+    const collator = new Intl.Collator(getLanguage() === "pt" ? "pt-BR" : "en-US", { sensitivity: "base" });
+    return [...stats].sort((a, b) => {
+        const unnamed = Number(a.name === noName) - Number(b.name === noName);
+        if (unnamed !== 0) {
+            return unnamed;
+        }
+        if (by === "plays" && a.total !== b.total) {
+            return b.total - a.total;
+        }
+        return collator.compare(a.name, b.name);
+    });
+}
+
+/**
+ * Estatísticas de uma pessoa (tela do jogador): os mesmos créditos da visão "Por jogador" e, quando ela aparece na
+ * tabela de goleiros, o bloco de goleiro. Null quando a pessoa não tem lance nesses lances.
+ * @param {Play[]} plays lances já filtrados por dia e time
+ * @param {string} name nome da pessoa
+ * @param {string[]} [cardKeys] chaves dos cards na ordem de exibição (cards fora da lista vão para o fim)
+ * @returns {PlayerDetail | null}
+ */
+export function buildPlayerDetail(plays, name, cardKeys = []) {
+    const stat = buildPlayerStats(plays, cardKeys).find((item) => sameName(item.name, name));
+    if (!stat) {
+        return null;
+    }
+    const keeper = buildKeeperStats(plays).find((item) => sameName(item.name, name)) ?? null;
+    return { name: stat.name, team: stat.team, total: stat.total, counts: stat.counts, keeper, plays: playsOfPlayer(plays, stat.name) };
+}
+
+/**
+ * Texto do lance para a busca: tipo, nomes das pessoas (com o título do papel), times e observação.
+ * @param {Play} play
+ * @returns {string}
+ */
+export function playSearchText(play) {
+    return [
+        playMetricTitle(play), play.player, playSecondTitle(play), play.second,
+        playThirdTitle(play), play.third, play.teamName, play.thirdTeamName, play.note
+    ].join(" ");
 }
 
 /**

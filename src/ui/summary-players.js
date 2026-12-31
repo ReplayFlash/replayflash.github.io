@@ -15,13 +15,13 @@ function countsText(stat) {
 }
 
 /**
- * Uma pessoa da visão "Por jogador": nome (com o time, se mostrado) e os créditos; tocar abre os lances dela.
+ * Uma pessoa da visão "Por jogador": nome (com o time, se mostrado) e os créditos; tocar abre as estatísticas dela.
  * @param {PlayerStat} stat
  * @param {boolean} showTeam
  * @param {(name: string) => void} onPick
  * @returns {HTMLElement}
  */
-function playerRow(stat, showTeam, onPick) {
+export function playerRow(stat, showTeam, onPick) {
     const head = [h("span", { class: "summary-player-name" }, [stat.name])];
     if (showTeam && stat.team) {
         head.push(h("span", { class: "summary-player-team" }, [stat.team]));
@@ -32,15 +32,4 @@ function playerRow(stat, showTeam, onPick) {
     ]);
     button.addEventListener("click", () => onPick(stat.name));
     return h("li", { class: "summary-player-item" }, [button]);
-}
-
-/**
- * Lista "Por jogador": uma linha por pessoa, na ordem recebida (total de créditos, depois nome).
- * @param {PlayerStat[]} stats
- * @param {boolean} showTeam
- * @param {(name: string) => void} onPick
- * @returns {HTMLElement}
- */
-export function playerList(stats, showTeam, onPick) {
-    return h("ol", { class: "summary-players" }, stats.map((stat) => playerRow(stat, showTeam, onPick)));
 }

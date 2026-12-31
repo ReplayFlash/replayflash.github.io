@@ -42,6 +42,27 @@
     min-width: 0;
 }
 
+/* Cabeçalho do player: nome à esquerda ocupando o espaço; o X encostado na direita, sem sobrepor o nome. */
+
+.player-header .player-heading {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+}
+
+.player-header .player-close {
+    margin-left: auto;
+}
+
+/* Título e "?" juntos, com 8px entre eles; o "Estatísticas" fica à direita, na mesma linha. */
+
+.replays-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
 .replays-title-row .view-title {
     min-width: 0;
     overflow: hidden;

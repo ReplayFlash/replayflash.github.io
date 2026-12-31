@@ -7,13 +7,13 @@ import "@ui5/webcomponents/dist/Icon.js";
 import "@ui5/webcomponents-icons/dist/accept.js";
 import "@ui5/webcomponents-icons/dist/camera.js";
 import "@ui5/webcomponents-icons/dist/chain-link.js";
-import "@ui5/webcomponents-icons/dist/decline.js";
 import "@ui5/webcomponents-icons/dist/play.js";
 import "@ui5/webcomponents-icons/dist/tag.js";
 import "@ui5/webcomponents-icons/dist/upload.js";
 import "@ui5/webcomponents-icons/dist/video.js";
 import { buildReplaysArchive, loadReplayFiles, planShareParts } from "../core/export.js";
-import { dayKey } from "../core/match-report.js";
+import { dayKey, playSearchText } from "../core/match-report.js";
+import { matchesSearch } from "../core/text-search.js";
 import {
     buildArchiveFileName, buildReplayFileName, canShareFile, canShareFiles, downloadBlob, shareFile, shareFiles, shareLink,
     toReplayFile
@@ -27,7 +27,9 @@ import { t } from "../i18n/i18n.js";
 import { formatBytes, formatDateTime, formatDuration, formatTime } from "./format.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { bindLongPress } from "./long-press.js";
+import { createCloseButton } from "./close-button.js";
 import { createHeader, playerAction, setBatchLabels } from "./replays-header.js";
+import { createSearchField } from "./search-list.js";
 import {
     areAllSelected, pruneSelection, selectionTitle, toggleSelectedId
 } from "./replay-selection.js";
@@ -164,6 +166,15 @@ function withYoutubeNote(text, replays) {
 }
 
 /**
+ * Texto em que a busca da aba Replays procura: o lance do replay (tipo, pessoas, times e observação). Sem lance, vazio.
+ * @param {ReplaySummary} replay
+ * @returns {string}
+ */
+function replaySearchText(replay) {
+    return replay.play ? playSearchText(replay.play) : "";
+}
+
+/**
  * Estado vazio: ícone, texto e atalho para a câmera.
  * @returns {{ empty: HTMLElement, emptyTitle: HTMLElement, emptyAction: HTMLElement }}
  */
@@ -195,7 +206,8 @@ function createPlayer() {
     const youtubeFrame = createYoutubeFrame(t("youtube.offline"));
     const playerTitle = h("span", { class: "player-title" });
     const playerTag = h("span", { class: "player-tag" });
-    const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", class: "player-close", tooltip: t("replays.close") });
+    const closeButton = createCloseButton(t("replays.close"));
+    closeButton.classList.add("player-close");
     const header = h("div", { slot: "header", class: "player-header" }, [
         h("div", { class: "player-heading" }, [playerTitle, playerTag]),
         closeButton
@@ -311,6 +323,7 @@ export function createReplaysView(ctx) {
         playFilter = next;
         render();
     }, () => openSummary(dayKey(Date.now())));
+    const search = createSearchField(t("search.plays"), onSearchInput);
     const grid = h("div", { class: "day-list" });
     const { empty, emptyTitle, emptyAction } = createEmptyState();
     const {
@@ -324,7 +337,7 @@ export function createReplaysView(ctx) {
     const sharePartsDialog = createSharePartsDialog(ctx, { onZip: saveArchive, onDone: () => { if (selectMode) { exitSelectMode(); } } });
     const liveRegion = h("p", { class: "visually-hidden", "aria-live": "polite" });
     const root = h("section", { class: "view replays-view" }, [
-        header, liveRegion, grid, empty, player, deleteDialog.dialog, deleteAllDialog.dialog,
+        header, search.element, liveRegion, grid, empty, player, deleteDialog.dialog, deleteAllDialog.dialog,
         tagEditor.element, youtubeDialog.element, sharePartsDialog.element
     ]);
     const narrowScreen = window.matchMedia(NARROW_SCREEN_QUERY);
@@ -641,6 +654,7 @@ export function createReplaysView(ctx) {
      */
     function renderFilter() {
         setVisible(kindFilter.row, allReplays.length > 0);
+        setVisible(search.element, allReplays.length > 0);
         for (const option of kindFilter.buttons) {
             const active = option.value === filter;
             option.element.classList.toggle("is-active", active);
@@ -689,7 +703,8 @@ export function createReplaysView(ctx) {
         revokeThumbnails();
         const byKind = filterByKind(allReplays, filter);
         playFilter = sanitizeFilter(playFilter, byKind);
-        currentReplays = byKind.filter((replay) => matchesPlayFilter(replay, playFilter));
+        const query = search.query();
+        currentReplays = byKind.filter((replay) => matchesPlayFilter(replay, playFilter) && matchesSearch(replaySearchText(replay), query));
         selectedIds = pruneSelection(selectedIds, currentReplays.map((replay) => replay.id));
         if (currentReplays.length === 0) {
             selectMode = false;
@@ -697,8 +712,22 @@ export function createReplaysView(ctx) {
         grid.replaceChildren(...groupReplaysByDay(currentReplays).map(createDayBlock));
         setVisible(grid, currentReplays.length > 0);
         setVisible(empty, currentReplays.length === 0);
-        emptyTitle.textContent = t(EMPTY_TITLE_KEYS[filter]);
+        const searching = query.trim() !== "" && currentReplays.length === 0;
+        emptyTitle.textContent = searching ? t("search.none", query.trim()) : t(EMPTY_TITLE_KEYS[filter]);
+        setVisible(emptyAction, !searching);
         setVisible(batch.row, currentReplays.length > 0);
+    }
+
+    /**
+     * Cada tecla da busca: refaz só a grade, o resumo e a seleção. Não recarrega o estado do filtro nem o render completo,
+     * e o preparo dos arquivos do compartilhamento é adiado (com debounce e descarte de cargas antigas).
+     * @returns {void}
+     */
+    function onSearchInput() {
+        renderList();
+        renderSummary();
+        renderSelection();
+        scheduleSharePrepare();
     }
 
     /**

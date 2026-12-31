@@ -426,6 +426,21 @@ button.summary-play {
     overflow-wrap: anywhere;
 }
 
+/* Cabeçalho do diálogo: título à esquerda ocupando o espaço; o X de fechar encostado na direita, sem sobrepor o título. */
+
+.play-list-header {
+    width: 100%;
+}
+
+.play-list-header .play-list-title {
+    flex: 1 1 auto;
+    text-align: left;
+}
+
+.play-list-header .rf-close-button {
+    margin-left: auto;
+}
+
 .play-list-body {
     display: flex;
     flex-direction: column;
@@ -591,4 +606,187 @@ button.summary-play {
     color: var(--rf-text-muted);
     font-size: 0.9rem;
     overflow-wrap: anywhere;
+}
+
+/* Campos de busca: largura total, e a lista abaixo deles; "Nada encontrado" fica em texto pequeno. */
+
+.search-field {
+    width: 100%;
+    min-width: 0;
+}
+
+.search-list,
+.summary-player-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.search-note {
+    margin: 0;
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+}
+
+/* Ordenação da visão "Por jogador": rótulo e seletor pequeno na mesma linha quando cabe. */
+
+.summary-sort {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.summary-sort-switch {
+    max-width: 100%;
+}
+
+/* Tela do jogador: voltar, avatar com nome e total no topo; estatísticas como itens de lista tocáveis; goleiro; todos os lances. */
+
+.summary-detail {
+    gap: 12px;
+}
+
+.summary-detail-back {
+    align-self: flex-start;
+    min-height: 40px;
+}
+
+.summary-detail-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.summary-avatar {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--rf-yellow);
+    color: var(--rf-on-yellow);
+    font-size: 1rem;
+    font-weight: 800;
+}
+
+.summary-detail-title {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.summary-detail-name {
+    font-size: 1.25rem;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+}
+
+.summary-detail-total {
+    margin: 0;
+    color: var(--rf-text-muted);
+    font-size: 0.9rem;
+}
+
+/* Estatísticas: cada linha tem fundo de card, altura de 48px e feedback ao toque (:active). */
+
+.summary-stats {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.summary-stat-item {
+    margin: 0;
+    padding: 0;
+}
+
+.summary-stat {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 20px;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--rf-border);
+    border-radius: 12px;
+    background: var(--rf-surface);
+    color: var(--rf-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.summary-stat:active {
+    background: var(--rf-surface-2);
+}
+
+.summary-stat:focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+}
+
+.summary-stat-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.summary-stat-count {
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-stat-chevron {
+    color: var(--rf-text-muted);
+}
+
+/* Goleiro: três números lado a lado (sofridos | defesas | % defesa). */
+
+.summary-detail-keeper {
+    margin: 0;
+}
+
+.summary-keeper-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.summary-keeper-figure {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    padding: 8px 4px;
+    border-radius: 10px;
+    background: var(--rf-surface-2);
+    text-align: center;
+}
+
+.summary-keeper-value {
+    font-size: 1.25rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-keeper-label {
+    color: var(--rf-text-muted);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.summary-detail-all {
+    width: 100%;
+    min-height: 44px;
 }

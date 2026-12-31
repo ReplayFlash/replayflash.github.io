@@ -15,8 +15,9 @@ import "@ui5/webcomponents-icons/dist/world.js";
 import { SPORTS } from "../config/constants.js";
 import { buildReplaysArchive } from "../core/export.js";
 import {
-    buildCsv, buildDaySummaryText, buildKeeperStats, buildPlayerStats, buildStats, dayKey, groupPlaysByDay, isConcededCard,
-    parseCardKey, playsOfCard, playsOfEntry, playsOfKeeper, playsOfKeepers, playsOfPlayer, withDay
+    buildCsv, buildDaySummaryText, buildKeeperStats, buildPlayerDetail, buildPlayerStats, buildStats, dayKey, groupPlaysByDay,
+    isConcededCard, parseCardKey, playSearchText, playsOfCard, playsOfEntry, playsOfKeeper, playsOfKeepers, playsOfPlayer,
+    sortPlayerStats, withDay
 } from "../core/match-report.js";
 import { sportLabel } from "../core/metric-labels.js";
 import { deletePlay, listPlays } from "../core/play-store.js";
@@ -31,8 +32,10 @@ import { emit, h } from "./dom.js";
 import { createPlayListDialog } from "./summary-play-dialog.js";
 import { playItem, teamNameOf } from "./summary-play-item.js";
 import { createTagEditor } from "./replay-tag-editor.js";
-import { sectionIndex } from "./summary-index.js";
-import { playerList } from "./summary-players.js";
+import { scrollToSection, sectionIndex } from "./summary-index.js";
+import { playerRow } from "./summary-players.js";
+import { playerDetailView } from "./summary-player-detail.js";
+import { createSearchableList } from "./search-list.js";
 
 /** @typedef {import("../core/settings.js").Settings} Settings */
 /** @typedef {import("../core/settings.js").Sport} Sport */
@@ -45,6 +48,8 @@ import { playerList } from "./summary-players.js";
 /** @typedef {import("../core/match-report.js").PlayerStat} PlayerStat */
 /** @typedef {import("./summary-index.js").IndexEntry} IndexEntry */
 /** Visão da tela: "play" por tipo de lance (cards), "player" por pessoa. @typedef {"play" | "player"} ViewMode */
+/** @typedef {import("../core/match-report.js").PlayerSort} PlayerSort */
+/** @typedef {import("../core/match-report.js").PlayerCount} PlayerCount */
 /**
  * Como desenhar um card de tipo de lance: esporte e time visíveis, lista expandida e ações.
  * @typedef {{ showSport: boolean, showTeam: boolean, expanded: boolean, onToggle: () => void, handlers: CardHandlers }} CardOptions
@@ -101,6 +106,8 @@ const ALL_DAYS = "all";
 const LIST_PARAM = "list";
 const MODE_PLAY = /** @type {ViewMode} */ ("play");
 const MODE_PLAYER = /** @type {ViewMode} */ ("player");
+const SORT_NAME = /** @type {PlayerSort} */ ("name");
+const SORT_PLAYS = /** @type {PlayerSort} */ ("plays");
 const PREVIEW_ROWS = 5;
 const KEEPERS_KEY = "keepers";
 const SPORT_LIST = /** @type {Sport[]} */ ([...SPORTS]);
@@ -270,12 +277,12 @@ function presetName(name) {
 
 /**
  * Valores iniciais de "+ Adicionar" para um card: a pessoa (se houver) entra no papel que o card representa.
- * @param {StatCard} card
+ * @param {string} key chave do card (StatCard.key)
  * @param {string} name nome da pessoa, "" para o card inteiro
  * @returns {PlayPreset}
  */
-function presetFor(card, name) {
-    const { sport, metricId, role } = parseCardKey(card.key);
+function presetFor(key, name) {
+    const { sport, metricId, role } = parseCardKey(key);
     const preset = { sport, metricId, player: "", second: "", third: "" };
     if (role === "second") {
         return { ...preset, second: name };
@@ -545,6 +552,12 @@ export function createSummaryView(ctx, shared = null) {
     let pendingList = null;
     /** Visão escolhida; fica na memória enquanto o app está aberto. @type {ViewMode} */
     let viewMode = MODE_PLAY;
+    /** Ordem da visão "Por jogador"; fica na memória enquanto o app está aberto. @type {PlayerSort} */
+    let playerSort = SORT_NAME;
+    /** Pessoa aberta na tela do jogador; null mostra a lista. @type {string | null} */
+    let detailName = null;
+    const playersSearch = createSearchableList({ placeholder: t("search.players"), className: "summary-players", tag: "ol" });
+    const timelineSearch = createSearchableList({ placeholder: t("search.plays"), className: "summary-plays", tag: "ol" });
     /** Cards com a lista expandida ("Ver mais"), pela chave do card. @type {Set<string>} */
     const expandedCards = new Set();
     const body = h("div", { class: "summary-body" });
@@ -758,7 +771,61 @@ export function createSummaryView(ctx, shared = null) {
     function onViewChange(event) {
         const selected = /** @type {CustomEvent<{ selectedItems: HTMLElement[] }>} */ (event).detail.selectedItems[0];
         viewMode = selected?.dataset.mode === MODE_PLAYER ? MODE_PLAYER : MODE_PLAY;
+        detailName = null;
         render();
+    }
+
+    /**
+     * Abre as estatísticas de uma pessoa (tela do jogador) e leva a tela ao início dos filtros.
+     * @param {string} name
+     * @returns {void}
+     */
+    function openDetail(name) {
+        detailName = name;
+        render();
+        scrollToSection(body);
+    }
+
+    /**
+     * Volta da tela do jogador para a lista de pessoas.
+     * @returns {void}
+     */
+    function closeDetail() {
+        detailName = null;
+        render();
+        scrollToSection(body);
+    }
+
+    /**
+     * Chaves dos cards do escopo na ordem de exibição (tipo de lance, 2ª pessoa, 3ª pessoa).
+     * @param {Scope} scope
+     * @returns {string[]}
+     */
+    function cardKeysOf(scope) {
+        return sortedCards(buildStats(scope.plays).cards, metricOrder(ctx.getSettings())).map((card) => card.key);
+    }
+
+    /**
+     * Ordem da visão "Por jogador" (nome ou mais lances), escolhida no seletor.
+     * @param {Event} event
+     * @returns {void}
+     */
+    function onSortChange(event) {
+        const selected = /** @type {CustomEvent<{ selectedItems: HTMLElement[] }>} */ (event).detail.selectedItems[0];
+        playerSort = selected?.dataset.sort === "plays" ? SORT_PLAYS : SORT_NAME;
+        render();
+    }
+
+    /**
+     * Seletor pequeno "Ordenar: Nome | Mais lances" acima da lista de pessoas.
+     * @returns {HTMLElement}
+     */
+    function sortSwitch() {
+        const byName = h("ui5-segmented-button-item", { "data-sort": SORT_NAME, selected: playerSort === SORT_NAME }, [t("summary.sort.name")]);
+        const byPlays = h("ui5-segmented-button-item", { "data-sort": SORT_PLAYS, selected: playerSort === SORT_PLAYS }, [t("summary.sort.plays")]);
+        const switcher = h("ui5-segmented-button", { class: "summary-sort-switch", "accessible-name": t("summary.sort.label") }, [byName, byPlays]);
+        switcher.addEventListener("selection-change", onSortChange);
+        return h("div", { class: "summary-sort" }, [h("span", { class: "summary-label" }, [t("summary.sort.label")]), switcher]);
     }
 
     /**
@@ -770,9 +837,9 @@ export function createSummaryView(ctx, shared = null) {
             onEntry: (entry) => openPlayList(
                 t("summary.playerPlaysTitle", entry.name, card.title),
                 (all) => playsOfEntry(all, card.key, entry),
-                presetFor(card, presetName(entry.name))
+                presetFor(card.key, presetName(entry.name))
             ),
-            onAll: () => openPlayList(t("summary.allPlaysTitle", card.title), (all) => playsOfCard(all, card.key), presetFor(card, ""))
+            onAll: () => openPlayList(t("summary.allPlaysTitle", card.title), (all) => playsOfCard(all, card.key), presetFor(card.key, ""))
         };
     }
 
@@ -917,14 +984,60 @@ export function createSummaryView(ctx, shared = null) {
     }
 
     /**
-     * Visão "Por jogador": uma linha por pessoa (com os filtros de dia e time), tocar abre os lances dela.
+     * Visão "Por jogador": uma linha por pessoa (com os filtros de dia e time), em ordem de nome ou de lances, com busca.
+     * Tocar numa pessoa abre as estatísticas dela.
      * @param {Scope} scope
      * @returns {HTMLElement}
      */
     function playersSection(scope) {
-        const cardKeys = sortedCards(buildStats(scope.plays).cards, metricOrder(ctx.getSettings())).map((card) => card.key);
-        const stats = buildPlayerStats(scope.plays, cardKeys);
-        return section(t("summary.playersTitle"), playerList(stats, !hasOneTeam(scope.plays), openPlayer));
+        const cardKeys = cardKeysOf(scope);
+        const showTeam = !hasOneTeam(scope.plays);
+        const stats = sortPlayerStats(buildPlayerStats(scope.plays, cardKeys), playerSort);
+        playersSearch.setItems(stats.map((stat) => ({ text: stat.name, node: playerRow(stat, showTeam, openDetail) })), "");
+        return section(t("summary.playersTitle"), h("div", { class: "summary-player-tools" }, [sortSwitch(), playersSearch.element]));
+    }
+
+    /**
+     * Tela do jogador: estatísticas só dele, com "Voltar". Sem lances dele nos filtros, avisa.
+     * @param {Scope} scope
+     * @param {string} name
+     * @returns {HTMLElement[]}
+     */
+    function detailNodes(scope, name) {
+        const back = h("ui5-button", { design: "Transparent", icon: "navigation-left-arrow", class: "summary-detail-back" }, [t("summary.playerBack")]);
+        back.addEventListener("click", closeDetail);
+        const detail = buildPlayerDetail(scope.plays, name, cardKeysOf(scope));
+        if (detail === null) {
+            return [back, h("p", { class: "summary-empty" }, [t("summary.playerNone")])];
+        }
+        const view = playerDetailView(detail, !hasOneTeam(scope.plays), {
+            onStat: (stat) => openPlayerStat(detail.name, stat),
+            onAll: () => openPlayer(detail.name)
+        });
+        return [back, view];
+    }
+
+    /**
+     * Conteúdo da visão "Por jogador": a lista, ou a tela de uma pessoa quando uma foi aberta.
+     * @param {Scope} scope
+     * @returns {HTMLElement[]}
+     */
+    function playerNodes(scope) {
+        return detailName === null ? [playersSection(scope)] : detailNodes(scope, detailName);
+    }
+
+    /**
+     * Lista de lances de uma estatística só dessa pessoa (como "Ver todos os lances", filtrado), com os filtros atuais.
+     * @param {string} name
+     * @param {PlayerCount} stat
+     * @returns {void}
+     */
+    function openPlayerStat(name, stat) {
+        openPlayList(
+            t("summary.playerPlaysTitle", name, stat.title),
+            (all) => playsOfEntry(all, stat.key, { name, team: "", count: 0 }),
+            presetFor(stat.key, name)
+        );
     }
 
     /**
@@ -936,9 +1049,13 @@ export function createSummaryView(ctx, shared = null) {
         const sorted = [...scope.plays].sort((a, b) => a.createdAt - b.createdAt);
         const withDate = scope.day === ALL_DAYS;
         const missingText = shared === null ? null : t("shared.noVideo");
-        const items = sorted.map((play) => h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay, withDate, missingText)]));
+        const items = sorted.map((play) => ({
+            text: playSearchText(play),
+            node: h("li", { class: "summary-play-item" }, [playItem(play, available, openReplay, withDate, missingText)])
+        }));
+        timelineSearch.setItems(items, t("summary.play.empty"));
         const title = withDate ? t("summary.plays") : t("summary.timeline");
-        return section(title, h("ol", { class: "summary-plays" }, items));
+        return section(title, timelineSearch.element);
     }
 
     /**
@@ -1028,7 +1145,7 @@ export function createSummaryView(ctx, shared = null) {
         if (scope.plays.length === 0) {
             return [h("p", { class: "summary-empty" }, [t("summary.filteredEmpty")])];
         }
-        const nodes = viewMode === MODE_PLAYER ? [playersSection(scope)] : byPlayNodes(scope, settings);
+        const nodes = viewMode === MODE_PLAYER ? playerNodes(scope) : byPlayNodes(scope, settings);
         if (scope.untagged > 0) {
             nodes.push(h("p", { class: "summary-note" }, [t("report.untagged", scope.untagged)]));
         }
@@ -1150,6 +1267,7 @@ export function createSummaryView(ctx, shared = null) {
     function onHide() {
         visible = false;
         pendingList = null;
+        detailName = null;
         openList = null;
         playList.close();
         editor?.close();

@@ -4,6 +4,7 @@ import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Input.js";
 import "@ui5/webcomponents/dist/Panel.js";
 import "../styles/help.css";
+import { normalizeForSearch } from "../core/text-search.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
 
@@ -22,15 +23,6 @@ const TOPIC_IDS = Object.freeze([
 ]);
 const ORDERED_LINE = /^(\d+)\.\s+(.*)$/;
 const UNORDERED_LINE = /^-\s+(.*)$/;
-
-/**
- * Texto pronto para comparar na busca: sem acentos e em minúsculas.
- * @param {string} value
- * @returns {string}
- */
-function normalizeForSearch(value) {
-    return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
 
 /**
  * Acrescenta um item a uma lista aberta do mesmo tipo, ou começa uma lista nova.
@@ -161,7 +153,7 @@ export function createHelpView(goBack) {
     const emptyNote = h("p", { class: "card-note help-empty" }, [t("help.empty")]);
     search.addEventListener("input", () => filterTopics(topics, emptyNote, String(asUiInput(search).value)));
     const element = h("section", { class: "view help-view" }, [
-        h("div", { class: "help-header" }, [backButton, title]),
+        h("div", { class: "help-header" }, [h("div", { class: "help-header-inner" }, [backButton, title])]),
         search,
         emptyNote,
         h("div", { class: "help-list" }, topics.map((topic) => topic.panel))
@@ -172,12 +164,11 @@ export function createHelpView(goBack) {
         element,
         onShow(params) {
             const topicId = params.get("topic");
-            if (topicId === null) {
-                return;
-            }
             asUiInput(search).value = "";
             filterTopics(topics, emptyNote, "");
-            openTopic(topics, topicId);
+            if (topicId !== null) {
+                openTopic(topics, topicId);
+            }
         },
         onHide() {}
     };

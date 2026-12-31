@@ -5,13 +5,14 @@ import "@ui5/webcomponents/dist/Dialog.js";
 import "@ui5/webcomponents/dist/SegmentedButton.js";
 import "@ui5/webcomponents/dist/SegmentedButtonItem.js";
 import "@ui5/webcomponents-icons/dist/add.js";
-import "@ui5/webcomponents-icons/dist/decline.js";
 import "@ui5/webcomponents-icons/dist/delete.js";
 import "@ui5/webcomponents-icons/dist/edit.js";
-import { dayKey, formatDayLabel } from "../core/match-report.js";
+import { dayKey, formatDayLabel, playSearchText } from "../core/match-report.js";
 import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
+import { createCloseButton } from "./close-button.js";
 import { closeDialog, openDialog } from "./settings-controls.js";
+import { createSearchableList } from "./search-list.js";
 import { playItem } from "./summary-play-item.js";
 
 /** @typedef {import("../core/play-store.js").Play} Play */
@@ -115,14 +116,14 @@ export function createPlayListDialog(actions) {
     let availableIds = new Set();
 
     const titleText = h("span", { class: "play-list-title" });
-    const closeButton = h("ui5-button", { design: "Transparent", icon: "decline", tooltip: t("replays.close"), "accessible-name": t("replays.close") });
+    const closeButton = createCloseButton(t("replays.close"));
     const header = h("div", { slot: "header", class: "play-list-header" }, [titleText, closeButton]);
     const dayItem = h("ui5-segmented-button-item", { "data-mode": MODE_DAY });
     const allItem = h("ui5-segmented-button-item", { "data-mode": MODE_ALL }, [t("summary.allDays")]);
     const modeSwitch = h("ui5-segmented-button", { class: "play-list-mode", "accessible-name": t("summary.play.modeDay") }, [dayItem, allItem]);
     const countText = h("p", { class: "play-list-count" });
-    const list = h("ol", { class: "play-list-items" });
-    const body = h("div", { class: "play-list-body" }, [modeSwitch, countText, list]);
+    const listSearch = createSearchableList({ placeholder: t("search.plays"), className: "play-list-items", tag: "ol" });
+    const body = h("div", { class: "play-list-body" }, [modeSwitch, countText, listSearch.element]);
     const addButton = h("ui5-button", { design: "Emphasized", icon: "add", class: "play-list-add" }, [t("summary.play.add")]);
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [addButton]);
     const dialogChildren = actions.onAdd ? [header, body, footer] : [header, body];
@@ -219,8 +220,7 @@ export function createPlayListDialog(actions) {
         markMode();
         countText.textContent = t("summary.playsCount", plays.length);
         const withDate = mode === MODE_ALL;
-        const rows = plays.map((play) => playRow(play, withDate));
-        list.replaceChildren(...(rows.length > 0 ? rows : [h("p", { class: "summary-empty" }, [t("summary.play.empty")])]));
+        listSearch.setItems(plays.map((play) => ({ text: playSearchText(play), node: playRow(play, withDate) })), t("summary.play.empty"));
     }
 
     /**

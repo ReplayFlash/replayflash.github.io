@@ -16,7 +16,9 @@ import { cleanName, formatPlayerList, mergePlayers, parsePlayerNames } from "../
 import { sameName } from "../core/settings.js";
 import { canShareFile, downloadBlob, shareFile } from "../core/share.js";
 import { t } from "../i18n/i18n.js";
+import { matchesSearch } from "../core/text-search.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
+import { createSearchField } from "./search-list.js";
 import { createPlayReassignDialog } from "./play-reassign-dialog.js";
 import { closeDialog, fieldBlock, openDialog } from "./settings-controls.js";
 
@@ -28,6 +30,7 @@ import { closeDialog, fieldBlock, openDialog } from "./settings-controls.js";
 /** @typedef {import("./play-reassign-dialog.js").ReassignChoice} ReassignChoice */
 /** @typedef {{ team: Team, players: Player[], playChanges: PlayerChange[] }} Draft */
 
+const SEARCH_MIN_PLAYERS = 8;
 const PLAYERS_FILE_NAME = "jogadores.txt";
 const PLAYERS_FILE_TYPE = "text/plain;charset=utf-8";
 
@@ -121,6 +124,7 @@ export function createTeamEditorDialog(ctx, confirm) {
     let saving = false;
     const nameInput = h("ui5-input", { maxlength: TEAM_NAME_MAX, placeholder: t("team.namePlaceholder"), "accessible-name": t("team.name") });
     const playerInput = h("ui5-input", { maxlength: PLAYER_NAME_MAX, placeholder: t("settings.players.placeholder"), "accessible-name": t("settings.players.placeholder") });
+    const playerSearch = createSearchField(t("search.players"), () => renderPlayers());
     const playerList = h("div", { class: "player-list" });
     const importPanel = createImportPanel(ctx, importText);
     const addPlayerButton = h("ui5-button", { icon: "add" }, [t("settings.players.add")]);
@@ -136,6 +140,7 @@ export function createTeamEditorDialog(ctx, confirm) {
             h("span", { class: "setting-label" }, [t("settings.players")]),
             h("p", { class: "card-note" }, [t("team.playersHelp")]),
             h("div", { class: "team-add-row" }, [playerInput, addPlayerButton]),
+            playerSearch.element,
             playerList,
             h("div", { class: "action-row" }, [importButton, exportButton]),
             importPanel.element
@@ -222,11 +227,19 @@ export function createTeamEditorDialog(ctx, confirm) {
      * @returns {void}
      */
     function renderPlayers() {
+        const searching = draft.players.length > SEARCH_MIN_PLAYERS;
+        setVisible(playerSearch.element, searching);
         if (draft.players.length === 0) {
             playerList.replaceChildren(h("span", { class: "setting-help" }, [t("settings.players.empty")]));
             return;
         }
-        playerList.replaceChildren(...draft.players.map((player) => createPlayerRow(player)));
+        const query = searching ? playerSearch.query().trim() : "";
+        const shown = draft.players.filter((player) => matchesSearch(player.name, query));
+        if (shown.length === 0) {
+            playerList.replaceChildren(h("span", { class: "setting-help" }, [t("search.none", query)]));
+            return;
+        }
+        playerList.replaceChildren(...shown.map((player) => createPlayerRow(player)));
     }
 
     /**
@@ -369,6 +382,7 @@ export function createTeamEditorDialog(ctx, confirm) {
         asUiInput(nameInput).value = team.name;
         setVisible(dangerZone, isSaved(team.id));
         importPanel.reset();
+        playerSearch.reset();
         renderPlayers();
         openDialog(dialog);
     }

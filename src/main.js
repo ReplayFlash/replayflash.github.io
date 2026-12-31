@@ -11,6 +11,7 @@ import "./styles/replays-day.css";
 import "./styles/youtube.css";
 import "./styles/summary.css";
 import "./styles/bubble.css";
+import "./styles/close-button.css";
 import "./styles/publish.css";
 import "./styles/shared.css";
 import { consumeAuthRedirect } from "./core/google-auth.js";

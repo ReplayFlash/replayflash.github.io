@@ -1,0 +1,50 @@
+/* Botão "X" de fechar (ui/close-button.js): redondo, com fundo e borda, sem o quadrado de foco do UI5 no clique. */
+
+.rf-close-button {
+    /* Zera o anel do UI5 (desenhado com :focus-within no desktop); o foco de teclado vem abaixo, em ::part(button).
+       --_ui5_button_focused_border é variável privada do UI5 2.29: se mudar numa atualização, só o anel de foco do
+       clique volta; o foco de teclado continua pelo ::part(button). */
+    --_ui5_button_focused_border: none;
+    box-sizing: border-box;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    border: 1px solid var(--rf-border);
+    border-radius: 50%;
+    background: var(--rf-surface-2);
+    color: var(--rf-text);
+    -webkit-tap-highlight-color: transparent;
+}
+
+.rf-close-button::part(button) {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--rf-text);
+    outline: none;
+}
+
+.rf-close-button::part(icon) {
+    color: var(--rf-text);
+}
+
+.rf-close-button:hover {
+    background: color-mix(in srgb, var(--rf-surface-2) 85%, var(--rf-text));
+}
+
+.rf-close-button:active {
+    background: color-mix(in srgb, var(--rf-surface-2) 75%, var(--rf-text));
+}
+
+/* Anel de foco só com o teclado: redondo, seguindo o raio do botão. */
+
+.rf-close-button::part(button):focus-visible {
+    outline: 2px solid var(--rf-focus);
+    outline-offset: 2px;
+    border-radius: 50%;
+}

@@ -140,7 +140,8 @@ export function createHeader(onFilter, onPlayFilter, onSummary) {
     const title = h("h1", { class: "view-title" }, [t("replays.title")]);
     const summaryButton = h("ui5-button", { design: "Transparent", icon: "document-text", class: "replays-summary-action" }, [t("replays.day.summary")]);
     summaryButton.addEventListener("click", onSummary);
-    const titleRow = h("div", { class: "replays-title-row" }, [title, createHelpButton("tag"), summaryButton]);
+    const titleGroup = h("div", { class: "replays-title-group" }, [title, createHelpButton("storage")]);
+    const titleRow = h("div", { class: "replays-title-row" }, [titleGroup, summaryButton]);
     const storageFill = h("span", { class: "storage-fill" });
     const storageBar = h("div", {
         class: "storage-bar",
