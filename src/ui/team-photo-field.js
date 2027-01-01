@@ -5,13 +5,16 @@ import "@ui5/webcomponents/dist/Input.js";
 import "@ui5/webcomponents-icons/dist/add-photo.js";
 import "@ui5/webcomponents-icons/dist/chain-link.js";
 import "@ui5/webcomponents-icons/dist/delete.js";
-import { isValidPhotoUrl, resizeTeamPhoto } from "../core/team-photo.js";
+import { isValidPhotoUrl, resizePlayerPhoto, resizeTeamPhoto } from "../core/team-photo.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, h, setVisible } from "./dom.js";
-import { teamBadge } from "./team-badge.js";
+import { personAvatar, teamBadge } from "./team-badge.js";
+
+/** @typedef {"team" | "player"} PhotoKind */
 
 const PREVIEW_SIZE = 72;
 const LOAD_TIMEOUT_MS = 10000;
+const TITLE_KEYS = Object.freeze({ team: "team.photo.title", player: "team.player.photo" });
 
 /**
  * Carrega a imagem do link; resolve quando o navegador consegue abri-la.
@@ -36,14 +39,16 @@ function loadImage(url) {
 }
 
 /**
- * Bloco "Foto do time" do editor: pré-visualização, escolher arquivo, colar link ou remover.
+ * Bloco "Foto do time" (ou "Foto do jogador") do editor: pré-visualização, escolher arquivo, colar link ou remover.
  * A foto escolhida é reduzida no aparelho; o link é guardado como texto (não pesa no aparelho).
  * @param {(message: string) => void} onError mostra o aviso ao usuário
+ * @param {PhotoKind} [kind] "team" (padrão) ou "player": texto do bloco, prévia (escudo ou avatar) e redução
  * @returns {{ element: HTMLElement, show: (name: string, photo: string) => void, setName: (name: string) => void, photo: () => string }}
  */
-export function createTeamPhotoField(onError) {
+export function createTeamPhotoField(onError, kind = "team") {
     let name = "";
     let photo = "";
+    const resize = kind === "player" ? resizePlayerPhoto : resizeTeamPhoto;
     const preview = h("div", { class: "team-photo-preview" });
     const fileInput = /** @type {HTMLInputElement} */ (h("input", { type: "file", accept: "image/*", class: "visually-hidden", tabindex: "-1", "aria-hidden": "true" }));
     const chooseButton = h("ui5-button", { icon: "add-photo" }, [t("team.photo.choose")]);
@@ -53,7 +58,7 @@ export function createTeamPhotoField(onError) {
     const useLinkButton = h("ui5-button", { design: "Emphasized" }, [t("team.photo.useLink")]);
     const linkRow = h("div", { class: "action-row is-hidden" }, [linkInput, useLinkButton]);
     const element = h("div", { class: "match-field team-photo-field" }, [
-        h("span", { class: "setting-label" }, [t("team.photo.title")]),
+        h("span", { class: "setting-label" }, [t(TITLE_KEYS[kind])]),
         h("div", { class: "team-photo-row" }, [
             preview,
             h("div", { class: "action-row" }, [chooseButton, linkButton, removeButton])
@@ -64,11 +69,19 @@ export function createTeamPhotoField(onError) {
     ]);
 
     /**
+     * Escudo do time ou avatar do jogador, conforme o tipo do bloco.
+     * @returns {HTMLElement}
+     */
+    function badge() {
+        return kind === "player" ? personAvatar(name, photo, PREVIEW_SIZE) : teamBadge({ name, photo }, PREVIEW_SIZE);
+    }
+
+    /**
      * Desenha a pré-visualização e ajusta o botão de remover.
      * @returns {void}
      */
     function render() {
-        preview.replaceChildren(teamBadge({ name, photo }, PREVIEW_SIZE));
+        preview.replaceChildren(badge());
         removeButton.toggleAttribute("disabled", photo === "");
     }
 
@@ -93,7 +106,7 @@ export function createTeamPhotoField(onError) {
             return;
         }
         try {
-            setPhoto(await resizeTeamPhoto(file));
+            setPhoto(await resize(file));
         } catch {
             onError(t("team.photo.error"));
         }

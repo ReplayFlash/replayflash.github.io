@@ -176,6 +176,13 @@
 }
 
 .summary-rank-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.summary-rank-text {
     min-width: 0;
     overflow-wrap: anywhere;
 }
@@ -659,20 +666,6 @@ button.summary-play {
     align-items: center;
     gap: 12px;
     min-width: 0;
-}
-
-.summary-avatar {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    background: var(--rf-yellow);
-    color: var(--rf-on-yellow);
-    font-size: 1rem;
-    font-weight: 800;
 }
 
 .summary-detail-title {

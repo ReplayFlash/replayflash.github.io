@@ -9,7 +9,7 @@ import "@ui5/webcomponents-icons/dist/delete.js";
 import "@ui5/webcomponents-icons/dist/edit.js";
 import "@ui5/webcomponents-icons/dist/navigation-down-arrow.js";
 import "@ui5/webcomponents-icons/dist/navigation-up-arrow.js";
-import { DEFAULT_METRICS, MAX_METRICS_PER_SPORT, METRIC_LABEL_MAX, SECOND_ROLES, THIRD_ROLES } from "../config/constants.js";
+import { DEFAULT_METRICS, DEFAULT_ROLE_EMOJIS, MAX_METRICS_PER_SPORT, METRIC_LABEL_MAX, SECOND_ROLES, THIRD_ROLES } from "../config/constants.js";
 import { metricLabel, personalName, secondTitle, sportLabel, thirdTitle } from "../core/metric-labels.js";
 import { countMetricPlays, deleteMetricPlays, reassignMetricPlays } from "../core/play-edits.js";
 import { metricsFor, newId, normalizeEmoji, sameName } from "../core/settings.js";
@@ -29,17 +29,18 @@ import { closeDialog, createSelect, fieldBlock, openDialog, settingRow } from ".
 /** @typedef {import("./play-reassign-dialog.js").ReassignChoice} ReassignChoice */
 /** @typedef {{ sport: Sport, metric: MetricDef | null }} FormTarget */
 /**
- * @typedef {{ name: string, emoji: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string }} FormValues
+ * @typedef {{ name: string, emoji: string, askWho: boolean, second: SecondRole, secondLabel: string, secondEmoji: string, third: ThirdRole, thirdLabel: string, thirdEmoji: string }} FormValues
  */
 /**
  * Campo de papel (2ª ou 3ª pessoa): rótulo, opções do papel, prefixo do título padrão do papel (ex.: "tag.second.title",
- * usado como nome padrão do campo), rótulo e placeholder do campo de nome.
+ * usado como nome padrão do campo), rótulo e placeholder do campo de nome. emojiNote: papel sem campo de figurinha (a nota
+ * aparece no lugar) ou null quando todos os papéis têm campo.
  * @template {string} R
- * @typedef {{ label: string, help: string, roles: readonly R[], optionKey: string, titlePrefix: "tag.second.title" | "tag.third.title", nameLabel: string, placeholder: string }} RoleFieldConfig
+ * @typedef {{ label: string, help: string, roles: readonly R[], optionKey: string, titlePrefix: "tag.second.title" | "tag.third.title", nameLabel: string, placeholder: string, emojiNote: { role: R, text: string } | null }} RoleFieldConfig
  */
 /**
  * @template {string} R
- * @typedef {{ elements: HTMLElement[], set: (role: R, name: string) => void, read: () => { role: R, name: string } }} RolePicker
+ * @typedef {{ elements: HTMLElement[], set: (role: R, name: string, emoji: string) => void, read: () => { role: R, name: string, emoji: string } }} RolePicker
  */
 
 /**
@@ -107,8 +108,10 @@ function buildMetric(metric, values) {
         askWho: values.askWho,
         second: values.second,
         secondLabel: personalName(values.second, values.secondLabel, "tag.second.title"),
+        secondEmoji: values.secondEmoji,
         third: values.third,
-        thirdLabel: personalName(values.third, values.thirdLabel, "tag.third.title")
+        thirdLabel: personalName(values.third, values.thirdLabel, "tag.third.title"),
+        thirdEmoji: values.thirdEmoji
     };
 }
 
@@ -138,8 +141,18 @@ function defaultNameOf(config, role) {
 }
 
 /**
- * Papel de uma pessoa do lance (2ª ou 3ª): select e o campo do nome (fica escondido com "none"). O nome vem preenchido
- * com o padrão do papel; se ainda é o padrão (ou vazio) ao trocar o papel, acompanha o papel novo.
+ * Figurinha padrão de um papel ("" quando o papel não tem).
+ * @param {string} role
+ * @returns {string}
+ */
+function defaultEmojiOf(role) {
+    return DEFAULT_ROLE_EMOJIS[role] ?? "";
+}
+
+/**
+ * Papel de uma pessoa do lance (2ª ou 3ª): select e, com papel diferente de "none", nome e figurinha lado a lado com a
+ * ajuda embaixo. O nome vem preenchido com o padrão do papel; se ainda é o padrão (ou vazio) ao trocar o papel, acompanha
+ * o papel novo. A figurinha segue a mesma regra: padrão do papel anterior ou vazia troca para a do papel novo.
  * @template {string} R
  * @param {RoleFieldConfig<R>} config
  * @returns {RolePicker<R>}
@@ -148,7 +161,47 @@ function createRolePicker(config) {
     /** @type {R} */
     let role = config.roles[0];
     const nameInput = h("ui5-input", { maxlength: METRIC_LABEL_MAX, placeholder: config.placeholder, "accessible-name": config.nameLabel });
-    const nameBlock = fieldBlock(config.nameLabel, nameInput, t("metrics.form.nameHelp"));
+    const emojiInput = h("ui5-input", { maxlength: 16, "accessible-name": t("metrics.form.emoji") });
+    const emojiBlock = fieldBlock(t("metrics.form.emoji"), emojiInput);
+    const helpNote = h("p", { class: "card-note metric-emoji-help" }, [t("metrics.form.roleEmojiHelp")]);
+    const savedNote = h("p", { class: "card-note metric-emoji-help" }, [config.emojiNote?.text ?? ""]);
+    const detail = h("div", {}, [
+        h("div", { class: "metric-name-row" }, [fieldBlock(config.nameLabel, nameInput), emojiBlock]),
+        helpNote,
+        savedNote
+    ]);
+
+    /**
+     * Papel que não tem campo de figurinha no editor (a nota aparece no lugar).
+     * @param {R} current
+     * @returns {boolean}
+     */
+    function hasNoEmojiField(current) {
+        return config.emojiNote !== null && config.emojiNote.role === current;
+    }
+
+    /**
+     * Figurinha gravada para o papel atual: "" com "none"; padrão do papel quando não há campo; senão o que foi digitado.
+     * @returns {string}
+     */
+    function readEmoji() {
+        if (role === "none") {
+            return "";
+        }
+        return hasNoEmojiField(role) ? defaultEmojiOf(role) : normalizeEmoji(String(asUiInput(emojiInput).value), "");
+    }
+
+    /**
+     * Mostra o bloco do papel (some com "none") e, conforme o papel, o campo de figurinha ou a nota.
+     * @returns {void}
+     */
+    function showParts() {
+        const noEmoji = hasNoEmojiField(role);
+        setVisible(detail, role !== "none");
+        setVisible(emojiBlock, !noEmoji);
+        setVisible(helpNote, !noEmoji);
+        setVisible(savedNote, noEmoji);
+    }
 
     /**
      * @param {R} next
@@ -161,21 +214,38 @@ function createRolePicker(config) {
         }
     }
 
+    /**
+     * @param {R} next
+     * @returns {void}
+     */
+    function syncDefaultEmoji(next) {
+        const current = String(asUiInput(emojiInput).value).trim();
+        if (current === "" || current === defaultEmojiOf(role)) {
+            asUiInput(emojiInput).value = defaultEmojiOf(next);
+        }
+    }
+
     const select = createSelect(config.label, config.roles.map((value) => ({ value, text: t(`${config.optionKey}.${value}`) })), (value) => {
         const next = config.roles.find((candidate) => candidate === value) ?? config.roles[0];
         syncDefaultName(next);
+        syncDefaultEmoji(next);
         role = next;
-        setVisible(nameBlock, role !== "none");
+        showParts();
     });
     return {
-        elements: [fieldBlock(config.label, select, config.help), nameBlock],
-        set(next, name) {
+        elements: [fieldBlock(config.label, select, config.help), detail],
+        set(next, name, emoji) {
             role = next;
             select.setAttribute("value", next);
             asUiInput(nameInput).value = name || defaultNameOf(config, next);
-            setVisible(nameBlock, next !== "none");
+            asUiInput(emojiInput).value = emoji;
+            showParts();
         },
-        read: () => ({ role, name: String(asUiInput(nameInput).value).trim() })
+        read: () => ({
+            role,
+            name: String(asUiInput(nameInput).value).trim(),
+            emoji: readEmoji()
+        })
     };
 }
 
@@ -188,7 +258,7 @@ function createMetricForm(ctx) {
     /** @type {FormTarget} */
     let target = { sport: "generic", metric: null };
     const nameInput = h("ui5-input", { maxlength: METRIC_LABEL_MAX, placeholder: t("metrics.form.namePlaceholder"), "accessible-name": t("metrics.form.name") });
-    const emojiInput = h("ui5-input", { maxlength: 8, placeholder: "⚽", "accessible-name": t("metrics.form.emoji") });
+    const emojiInput = h("ui5-input", { maxlength: 16, placeholder: "⚽", "accessible-name": t("metrics.form.emoji") });
     const askSwitch = h("ui5-switch", { "accessible-name": t("metrics.form.askWho") });
     const second = createRolePicker({
         label: t("metrics.form.second"),
@@ -197,7 +267,8 @@ function createMetricForm(ctx) {
         optionKey: "tag.secondRole",
         titlePrefix: "tag.second.title",
         nameLabel: t("metrics.form.name"),
-        placeholder: t("metrics.form.customPlaceholder")
+        placeholder: t("metrics.form.customPlaceholder"),
+        emojiNote: null
     });
     const third = createRolePicker({
         label: t("metrics.third"),
@@ -206,7 +277,8 @@ function createMetricForm(ctx) {
         optionKey: "tag.thirdRole",
         titlePrefix: "tag.third.title",
         nameLabel: t("metrics.form.name"),
-        placeholder: ""
+        placeholder: "",
+        emojiNote: { role: "saved", text: t("metrics.form.savedEmojiNote") }
     });
     const deleteButton = h("ui5-button", { design: "Negative", icon: "delete" }, [t("metrics.form.delete")]);
     const cancelButton = h("ui5-button", { design: "Transparent" }, [t("replays.cancel")]);
@@ -238,8 +310,10 @@ function createMetricForm(ctx) {
             askWho: asUiInput(askSwitch).checked,
             second: secondPick.role,
             secondLabel: secondPick.name,
+            secondEmoji: secondPick.emoji,
             third: thirdPick.role,
-            thirdLabel: thirdPick.name
+            thirdLabel: thirdPick.name,
+            thirdEmoji: thirdPick.emoji
         };
     }
 
@@ -252,8 +326,8 @@ function createMetricForm(ctx) {
         asUiInput(nameInput).value = metric === null ? "" : metricLabel(metric);
         asUiInput(emojiInput).value = metric?.emoji ?? "";
         asUiInput(askSwitch).checked = metric === null || metric.askWho;
-        second.set(metric?.second ?? "none", metric?.secondLabel ?? "");
-        third.set(metric?.third ?? "none", metric?.thirdLabel ?? "");
+        second.set(metric?.second ?? "none", metric?.secondLabel ?? "", metric?.secondEmoji ?? "");
+        third.set(metric?.third ?? "none", metric?.thirdLabel ?? "", metric?.thirdEmoji ?? "");
         setVisible(deleteButton, metric !== null);
         deleteButton.toggleAttribute("disabled", metricsFor(ctx.getSettings(), next.sport).length <= 1);
     }

@@ -6,6 +6,7 @@ import { resolvePlays } from "./play-names.js";
 import { listPlays, normalizePlay, upsertPlays } from "./play-store.js";
 import { getReplayBlob, importReplay, listReplays } from "./replay-store.js";
 import { normalizeSettings } from "./settings.js";
+import { loadLinks, mergeLinks, PublicationError, readLinks, saveLinks } from "./publication.js";
 import { parseYoutubeId } from "./youtube.js";
 import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
 
@@ -15,6 +16,7 @@ import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
 /** @typedef {import("./settings.js").ThirdRole} ThirdRole */
 /** @typedef {import("./play-store.js").Play} Play */
 /** @typedef {import("./play-store.js").PlayOutcome} PlayOutcome */
+/** @typedef {import("./publication.js").PublishedLink} PublishedLink */
 /** @typedef {import("./replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("./zip.js").ZipEntry} ZipEntry */
 
@@ -29,14 +31,15 @@ import { createZip, readZip, UNSUPPORTED_ZIP } from "./zip.js";
  */
 
 /**
- * Conteúdo do backup.json (ou do arquivo .json inteiro).
- * @typedef {{ app: "replay-flash", kind: BackupKind, version: 1, exportedAt: number, settings?: Settings, plays?: Play[], replays?: BackupReplayMeta[] }} BackupFile
+ * Conteúdo do backup.json (ou do arquivo .json inteiro). `links` só existe no backup completo ("full").
+ * @typedef {{ app: "replay-flash", kind: BackupKind, version: 1, exportedAt: number, settings?: Settings, plays?: Play[], replays?: BackupReplayMeta[], links?: PublishedLink[] }} BackupFile
  */
 
 /**
  * Backup lido e validado, pronto para confirmação e para applyBackup. Vídeos já vêm com a miniatura; `blob` é null
- * quando o replay só está no YouTube.
- * @typedef {{ kind: BackupKind, settings: Settings | null, plays: Play[], replays: { summary: ReplaySummary, blob: Blob | null, play: Play | null }[] }} BackupContents
+ * quando o replay só está no YouTube. `links` são os links públicos: null quando o arquivo não tem o campo (backup
+ * antigo ou tipo sem links), e nesse caso a lista deste aparelho não é tocada.
+ * @typedef {{ kind: BackupKind, settings: Settings | null, plays: Play[], replays: { summary: ReplaySummary, blob: Blob | null, play: Play | null }[], links: PublishedLink[] | null }} BackupContents
  */
 
 export const INVALID_BACKUP = "invalidBackup";
@@ -295,6 +298,15 @@ function readReplays(value, files, plays) {
 }
 
 /**
+ * Links do arquivo; campo ausente (backup antigo) vira null, para não mexer na lista deste aparelho.
+ * @param {unknown} value
+ * @returns {PublishedLink[] | null}
+ */
+function linksOf(value) {
+    return Array.isArray(value) ? readLinks(value) : null;
+}
+
+/**
  * Confere o que cada tipo de backup precisa e monta o conteúdo validado.
  * @param {Record<string, unknown>} source
  * @param {Map<string, Blob> | null} files
@@ -313,7 +325,7 @@ function toContents(source, files) {
     }
     const plays = readPlays(source.plays);
     const replays = files ? readReplays(source.replays, files, plays) : [];
-    return { kind, settings, plays, replays };
+    return { kind, settings, plays, replays, links: linksOf(source.links) };
 }
 
 /**
@@ -421,6 +433,9 @@ export function describeBackup(contents) {
     }
     if (contents.kind === "full") {
         parts.push(describeVideos(contents.replays));
+        if (contents.links !== null) {
+            parts.push(countText(contents.links.length, "backup.links.one", "backup.links.many"));
+        }
     }
     return parts.join(t("backup.separator"));
 }
@@ -444,7 +459,7 @@ function jsonBlob(file) {
 
 /**
  * @param {BackupKind} kind
- * @param {Partial<Pick<BackupFile, "settings" | "plays" | "replays">>} parts
+ * @param {Partial<Pick<BackupFile, "settings" | "plays" | "replays" | "links">>} parts
  * @returns {BackupFile}
  */
 function envelope(kind, parts) {
@@ -497,17 +512,18 @@ function toBackupMeta(summary, hasBlob) {
 }
 
 /**
- * Backup completo em ZIP (sem compressão): backup.json (lances com os nomes atuais e os ids), media/<id>.<ext> e thumbs/<id>.jpg.
+ * Backup completo em ZIP (sem compressão): backup.json (lances com os nomes atuais e os ids, links públicos), media/<id>.<ext> e thumbs/<id>.jpg.
  * Vídeo sem blob e sem youtubeId fica de fora; vídeo só no YouTube entra com os metadados, a miniatura e sem arquivo de mídia.
  * Com includeMedia false não lê nem grava blob de mídia: só backup.json e as miniaturas (vídeos do YouTube).
+ * options.links são os links públicos gravados; padrão: os links deste aparelho (loadLinks).
  * Propaga Error("archiveTooLarge") se não couber num ZIP.
  * @param {ReplaySummary[]} summaries
  * @param {Play[]} plays
  * @param {Settings} settings
- * @param {{ includeMedia?: boolean }} [options]
+ * @param {{ includeMedia?: boolean, links?: PublishedLink[] }} [options]
  * @returns {Promise<Blob>}
  */
-export async function buildFullBackup(summaries, plays, settings, { includeMedia = true } = {}) {
+export async function buildFullBackup(summaries, plays, settings, { includeMedia = true, links = loadLinks() } = {}) {
     /** @type {ZipEntry[]} */
     const mediaEntries = [];
     /** @type {BackupReplayMeta[]} */
@@ -527,7 +543,7 @@ export async function buildFullBackup(summaries, plays, settings, { includeMedia
             mediaEntries.push({ name: meta.thumb, blob: thumbnail, lastModified: summary.createdAt });
         }
     }
-    const backup = jsonBlob(envelope("full", { settings: portableSettings(settings), plays: resolvePlays(plays, settings), replays }));
+    const backup = jsonBlob(envelope("full", { settings: portableSettings(settings), plays: resolvePlays(plays, settings), replays, links }));
     return createZip([{ name: BACKUP_ENTRY, blob: backup, lastModified: Date.now() }, ...mediaEntries]);
 }
 
@@ -574,14 +590,52 @@ function linkToAvailableReplay(play, local, available) {
 }
 
 /**
+ * Junta os links do backup completo aos deste aparelho, ou troca a lista pela do backup (replace). Sem o campo links
+ * no arquivo (backup antigo ou outro tipo) a lista não é tocada. Se o aparelho não grava (PublicationError "storage"),
+ * não lança: devolve failed true para o resto do backup continuar importado.
+ * @param {BackupContents} contents
+ * @param {boolean} replace
+ * @returns {{ links: number, failed: boolean }} links do backup que não existiam aqui e se a gravação falhou
+ */
+function importLinks(contents, replace) {
+    const incoming = contents.links;
+    if (contents.kind !== "full" || incoming === null) {
+        return { links: 0, failed: false };
+    }
+    const local = loadLinks();
+    const next = replace ? incoming : mergeLinks(local, incoming);
+    try {
+        saveLinks(next);
+    } catch (error) {
+        if (error instanceof PublicationError && error.code === "storage") {
+            return { links: 0, failed: true };
+        }
+        throw error;
+    }
+    return { links: countNewLinks(local, incoming), failed: false };
+}
+
+/**
+ * Links do backup que não existem neste aparelho, nem pelo id nem pelo fileId.
+ * @param {PublishedLink[]} local
+ * @param {PublishedLink[]} incoming
+ * @returns {number}
+ */
+function countNewLinks(local, incoming) {
+    return incoming.filter((link) => !local.some((item) => item.id === link.id || (link.fileId !== null && item.fileId === link.fileId))).length;
+}
+
+/**
  * Grava o backup. Ordem: vídeos primeiro (cada um com o seu lance, via importReplay); depois os lances do
  * histórico (sem vídeo no backup) por id, com replayId null quando o vídeo não existe no aparelho.
  * Vídeo já existente recebe o lance do backup (importReplay "linked"); vídeo existente sem lance no backup fica como está.
+ * Links públicos (backup completo com o campo links): juntados pelo id ou pelo fileId (fica o de publishedAt mais
+ * recente); com options.replaceLinks a lista vira a do backup. Backup sem o campo links não mexe na lista.
  * As configurações NÃO são gravadas aqui: quem chama aplica contents.settings via ctx.updateSettings.
  * options.settings não é usado aqui; existe só para a tela registrar a escolha.
  * @param {BackupContents} contents
- * @param {{ settings: boolean }} options
- * @returns {Promise<{ plays: number, replays: number }>} lances novos e vídeos importados (novos; vínculos não contam)
+ * @param {{ settings: boolean, replaceLinks?: boolean }} options
+ * @returns {Promise<{ plays: number, replays: number, links: number, linksFailed: boolean }>} lances novos, vídeos importados (novos; vínculos não contam), links novos neste aparelho e se os links não couberam (linksFailed)
  */
 export async function applyBackup(contents, options) {
     const localPlays = await listPlays();
@@ -598,8 +652,11 @@ export async function applyBackup(contents, options) {
         .map((play) => linkToAvailableReplay(play, localById.get(play.id), available));
     await upsertPlays(historyPlays);
     const writtenIds = [...videoPlayIds, ...historyPlays.map((play) => play.id)];
+    const linkResult = importLinks(contents, options.replaceLinks === true);
     return {
         plays: new Set(writtenIds.filter((id) => !localIds.has(id))).size,
-        replays: outcomes.filter((outcome) => outcome === "imported").length
+        replays: outcomes.filter((outcome) => outcome === "imported").length,
+        links: linkResult.links,
+        linksFailed: linkResult.failed
     };
 }

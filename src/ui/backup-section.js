@@ -24,6 +24,22 @@ import { closeDialog, openDialog, settingRow, settingsCard } from "./settings-co
 const IMPORT_ACCEPT = ".json,.zip,application/json,application/zip";
 
 /**
+ * Resumo da importação: se os links não couberam, avisa isso; backup sem o campo links (antigo) sem a contagem de links.
+ * @param {BackupContents} contents
+ * @param {{ plays: number, replays: number, links: number, linksFailed: boolean }} result
+ * @returns {string}
+ */
+function importSummaryText(contents, result) {
+    if (result.linksFailed) {
+        return t("backup.links.saveError");
+    }
+    if (contents.links === null) {
+        return t("backup.importedPlays", result.plays, result.replays);
+    }
+    return t("backup.importedLinks", result.plays, result.replays, result.links);
+}
+
+/**
  * Mensagem para um erro de leitura ou importação do backup.
  * @param {unknown} error
  * @returns {string}
@@ -205,7 +221,7 @@ export function createImportDialog(ctx, onImported = () => undefined, options = 
         pending = null;
         closeDialog(dialog);
         try {
-            const result = await applyBackup(contents, { settings: replace });
+            const result = await applyBackup(contents, { settings: replace, replaceLinks: replace });
             if (replace && contents.settings !== null) {
                 ctx.updateSettings(contents.settings);
             }
@@ -213,8 +229,9 @@ export function createImportDialog(ctx, onImported = () => undefined, options = 
             if (result.plays + result.replays > 0) {
                 emit(ctx.events, "plays-changed", null);
             }
+            emit(ctx.events, "publish-changed", null);
             onImported();
-            ctx.showToast(t("backup.imported", result.plays, result.replays));
+            ctx.showToast(importSummaryText(contents, result));
         } catch (error) {
             ctx.showToast(backupErrorText(error));
         } finally {

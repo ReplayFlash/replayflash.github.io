@@ -5,7 +5,7 @@ import { createPublicJsonFile, deleteFile, DriveError, isDriveFileId, readPublic
 import { resolvePlays } from "./play-names.js";
 import { normalizePlay } from "./play-store.js";
 import { newId, normalizeSettings } from "./settings.js";
-import { shrinkPhotoForPublish } from "./team-photo.js";
+import { shrinkPhotoForPublish, shrinkPlayerPhotoForPublish } from "./team-photo.js";
 import { parseYoutubeId } from "./youtube.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
@@ -22,7 +22,8 @@ import { parseYoutubeId } from "./youtube.js";
  * Conteúdo do link público (o arquivo JSON no Drive).
  * @typedef {{ app: "replay-flash", format: 1, title: string, publishedAt: number, metrics: Record<Sport, MetricDef[]>, teams: PublishedTeam[], plays: Play[], videos: PublishedVideo[] }} Publication
  *   (teams: times dos lances, com a foto; links antigos vêm com lista vazia)
- * @typedef {{ id: string, name: string, sport: Sport, photo: string }} PublishedTeam
+ * @typedef {{ id: string, name: string, sport: Sport, photo: string, players: { name: string, photo: string }[] }} PublishedTeam
+ *   (players: só os jogadores com foto, com a foto reduzida; links antigos vêm sem jogadores)
  */
 
 /**
@@ -292,6 +293,15 @@ function readList(value, read) {
 }
 
 /**
+ * Jogadores do time que vão para o link: só os que têm foto, só nome e foto.
+ * @param {{ name: string, photo: string }[]} players
+ * @returns {{ name: string, photo: string }[]}
+ */
+function photoPlayersOf(players) {
+    return players.filter((player) => player.photo !== "").map(({ name, photo }) => ({ name, photo }));
+}
+
+/**
  * Times que aparecem nos lances publicados (como time do lance ou como 3ª pessoa), com a foto para a capa do link.
  * @param {Settings} settings
  * @param {Play[]} plays lances do link
@@ -300,7 +310,7 @@ function readList(value, read) {
 function publishedTeamsOf(settings, plays) {
     return settings.teams
         .filter((team) => plays.some((play) => play.teamId === team.id || play.thirdTeamId === team.id))
-        .map(({ id, name, sport, photo }) => ({ id, name, sport, photo }));
+        .map(({ id, name, sport, photo, players }) => ({ id, name, sport, photo, players: photoPlayersOf(players) }));
 }
 
 /**
@@ -319,7 +329,8 @@ export function coverTeamsOf(publication) {
                 id: play.teamId,
                 name: saved?.name || play.teamName,
                 sport: saved?.sport ?? play.sport,
-                photo: saved?.photo ?? ""
+                photo: saved?.photo ?? "",
+                players: saved?.players ?? []
             });
         }
     }
@@ -328,6 +339,7 @@ export function coverTeamsOf(publication) {
 
 /**
  * Times do JSON do link, conferidos como as configurações (link ou foto válida, nomes limitados); lista ausente vira [].
+ * Jogadores ausentes (links antigos) viram lista vazia; cada foto de jogador passa pela mesma conferência.
  * @param {unknown} value
  * @returns {PublishedTeam[]}
  */
@@ -335,7 +347,7 @@ function readTeams(value) {
     if (!Array.isArray(value)) {
         return [];
     }
-    return normalizeSettings({ teams: value }).teams.map(({ id, name, sport, photo }) => ({ id, name, sport, photo }));
+    return normalizeSettings({ teams: value }).teams.map(({ id, name, sport, photo, players }) => ({ id, name, sport, photo, players: photoPlayersOf(players) }));
 }
 
 /**
@@ -570,10 +582,54 @@ export function loadLinks() {
  * @param {PublishedLink[]} links
  * @returns {void}
  */
-function saveLinks(links) {
+export function saveLinks(links) {
     if (!writeLinks(links)) {
         throw new PublicationError("storage");
     }
+}
+
+/**
+ * Lista de links lida de um JSON (backup); itens inválidos são descartados, ausência vira lista vazia.
+ * @param {unknown} value
+ * @returns {PublishedLink[]}
+ */
+export function readLinks(value) {
+    return readList(value, readLink);
+}
+
+/**
+ * Link mais recente entre dois, pela data de publicação (rascunho conta como o mais antigo). Empate fica com `current`.
+ * @param {PublishedLink} current
+ * @param {PublishedLink} candidate
+ * @returns {PublishedLink}
+ */
+function newerLink(current, candidate) {
+    return (candidate.publishedAt ?? -Infinity) > (current.publishedAt ?? -Infinity) ? candidate : current;
+}
+
+/**
+ * Acrescenta um link à lista. Mesmo id, ou mesmo fileId de um link publicado, é o mesmo link: fica o mais recente.
+ * @param {PublishedLink[]} links
+ * @param {PublishedLink} link
+ * @returns {PublishedLink[]}
+ */
+function addLink(links, link) {
+    const index = links.findIndex((item) => item.id === link.id || (link.fileId !== null && item.fileId === link.fileId));
+    if (index === -1) {
+        return [...links, link];
+    }
+    const winner = newerLink(links[index], link);
+    return links.map((item, i) => (i === index ? winner : item));
+}
+
+/**
+ * Junta os links deste aparelho com os de outra lista (ex.: backup). Nada que existe só de um lado é apagado.
+ * @param {PublishedLink[]} local
+ * @param {PublishedLink[]} incoming
+ * @returns {PublishedLink[]}
+ */
+export function mergeLinks(local, incoming) {
+    return incoming.reduce((links, link) => addLink(links, link), [...local]);
 }
 
 /**
@@ -700,12 +756,17 @@ async function updateExisting(token, fileId, name, publication) {
 }
 
 /**
- * Configurações para o link: a foto de cada time do aparelho vai reduzida (128 px); só o link público muda, o app não.
+ * Configurações para o link: a foto de cada time (128 px) e de cada jogador (64 px) do aparelho vão reduzidas; só o
+ * link público muda, o app não.
  * @param {Settings} settings
  * @returns {Promise<Settings>}
  */
 async function photosForPublish(settings) {
-    const teams = await Promise.all(settings.teams.map(async (team) => ({ ...team, photo: await shrinkPhotoForPublish(team.photo) })));
+    const teams = await Promise.all(settings.teams.map(async (team) => ({
+        ...team,
+        photo: await shrinkPhotoForPublish(team.photo),
+        players: await Promise.all(team.players.map(async (player) => ({ ...player, photo: await shrinkPlayerPhotoForPublish(player.photo) })))
+    })));
     return { ...settings, teams };
 }
 

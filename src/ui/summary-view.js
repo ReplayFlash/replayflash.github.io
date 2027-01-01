@@ -24,6 +24,7 @@ import { emojiOfCard, sportLabel, withEmoji } from "../core/metric-labels.js";
 import { deletePlay, listPlays } from "../core/play-store.js";
 import { resolvePlays, resolveReplays } from "../core/play-names.js";
 import { listReplays } from "../core/replay-store.js";
+import { playerPhotoLookup } from "../core/player-photo.js";
 import { downloadBlob } from "../core/share.js";
 import { metricsFor } from "../core/settings.js";
 import { ARCHIVE_TOO_LARGE } from "../core/zip.js";
@@ -37,7 +38,7 @@ import { createTagEditor } from "./replay-tag-editor.js";
 import { scrollToSection, sectionIndex } from "./summary-index.js";
 import { playerRow } from "./summary-players.js";
 import { playerDetailView } from "./summary-player-detail.js";
-import { teamBadge, teamLookup } from "./team-badge.js";
+import { personAvatar, teamBadge, teamLookup } from "./team-badge.js";
 import { copyWithToast, createCopyButton } from "./copy-button.js";
 import { createSearchableList } from "./search-list.js";
 
@@ -56,7 +57,7 @@ import { createSearchableList } from "./search-list.js";
 /** @typedef {import("../core/match-report.js").PlayerCount} PlayerCount */
 /**
  * Como desenhar um card de tipo de lance: esporte e time visíveis, lista expandida e ações.
- * @typedef {{ showSport: boolean, showTeam: boolean, expanded: boolean, onToggle: () => void, onCopy: () => void, logoOf: (name: string) => HTMLElement, emoji: string, handlers: CardHandlers }} CardOptions
+ * @typedef {{ showSport: boolean, showTeam: boolean, expanded: boolean, onToggle: () => void, onCopy: () => void, logoOf: (name: string) => HTMLElement, photoOf: (name: string, team: string) => string, emoji: string, handlers: CardHandlers }} CardOptions
  */
 /**
  * Como desenhar o card de goleiros: time visível, lista expandida e ações.
@@ -371,23 +372,27 @@ function viewAllButton(onClick) {
     return button;
 }
 
+const RANK_AVATAR_SIZE = 24;
+
 /**
- * Uma linha do ranking, que abre os lances dessa pessoa: posição, nome, time pequeno, contagem e barra proporcional.
+ * Uma linha do ranking, que abre os lances dessa pessoa: posição, avatar, nome, time pequeno, contagem e barra
+ * proporcional.
  * @param {RankingEntry} entry
  * @param {number} index
  * @param {number} total
  * @param {boolean} showTeam
- * @param {(name: string) => HTMLElement} logoOf escudo de 20px do time
+ * @param {Pick<CardLabels, "logoOf" | "photoOf">} labels escudo de 20px do time e foto da pessoa
  * @param {(entry: RankingEntry) => void} onPick
  * @returns {HTMLElement}
  */
-function rankRow(entry, index, total, showTeam, logoOf, onPick) {
-    const name = showTeam && entry.team ? [entry.name, h("span", { class: "summary-rank-team" }, [logoOf(entry.team), entry.team])] : [entry.name];
+function rankRow(entry, index, total, showTeam, labels, onPick) {
+    const name = showTeam && entry.team ? [entry.name, h("span", { class: "summary-rank-team" }, [labels.logoOf(entry.team), entry.team])] : [entry.name];
+    const avatar = personAvatar(entry.name, labels.photoOf(entry.name, entry.team), RANK_AVATAR_SIZE);
     const fill = h("span", { class: "summary-rank-fill" });
     fill.style.width = `${Math.round((entry.count / total) * 100)}%`;
     const button = h("button", { type: "button", class: "summary-rank" }, [
         h("span", { class: "summary-rank-pos" }, [String(index + 1)]),
-        h("span", { class: "summary-rank-name" }, name),
+        h("span", { class: "summary-rank-name" }, [avatar, h("span", { class: "summary-rank-text" }, name)]),
         h("span", { class: "summary-rank-count" }, [String(entry.count)]),
         h("span", { class: "summary-rank-bar" }, [fill])
     ]);
@@ -457,7 +462,7 @@ function statCard(card, options) {
         head.push(h("span", { class: "summary-card-sport" }, [sportLabel(sportOfCard(card))]));
     }
     head.push(h("h3", { class: "summary-card-title" }, [t("summary.cardTitle", withEmoji(options.emoji, card.title), card.total)]));
-    const rows = visibleRows(card.ranking, expanded).map((entry, index) => rankRow(entry, index, card.total, showTeam, options.logoOf, handlers.onEntry));
+    const rows = visibleRows(card.ranking, expanded).map((entry, index) => rankRow(entry, index, card.total, showTeam, options, handlers.onEntry));
     const nodes = [h("div", { class: "summary-card-head-row" }, [...head, createCopyButton(t("copy.buttonLabel", card.title), options.onCopy)]), h("ol", { class: "summary-ranking" }, rows)];
     const more = moreButton(card.ranking.length, expanded, onToggle);
     if (more) {
@@ -972,6 +977,16 @@ export function createSummaryView(ctx, shared = null) {
     }
 
     /**
+     * Foto da pessoa pelo nome e pelo time (ver playerPhotoLookup); "" sem foto.
+     * @param {string} name
+     * @param {string} team
+     * @returns {string}
+     */
+    function photoOf(name, team) {
+        return playerPhotoLookup(ctx.getSettings().teams)(name, team);
+    }
+
+    /**
      * Figurinha do card ou do tipo de lance, pela chave (vazio quando não tem).
      * @param {string} key
      * @returns {string}
@@ -981,7 +996,7 @@ export function createSummaryView(ctx, shared = null) {
     }
 
     /** @type {CardLabels} */
-    const labels = { logoOf, emojiOf };
+    const labels = { logoOf, emojiOf, photoOf };
 
     /**
      * Com um time só, o nome e o escudo dele aparecem uma vez no topo das Estatísticas (as linhas não repetem).
@@ -1016,6 +1031,7 @@ export function createSummaryView(ctx, shared = null) {
                 showTeam,
                 expanded: expandedCards.has(card.key),
                 logoOf,
+                photoOf,
                 emoji: emojiOf(card.key),
                 onToggle: () => toggleExpanded(card.key),
                 onCopy: () => void copyWithToast(ctx, buildCardText(card, periodLabel(scope), showTeam, ctx.getSettings())),

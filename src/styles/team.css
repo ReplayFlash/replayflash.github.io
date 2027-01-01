@@ -63,6 +63,10 @@
     min-width: 0;
 }
 
+.player-edit-dialog ui5-input {
+    width: 100%;
+}
+
 .summary-card-head-row,
 .summary-detail-tools {
     display: flex;
@@ -272,4 +276,10 @@
         margin-left: auto;
         margin-right: auto;
     }
+}
+
+/* Avatar de pessoa (jogador): o mesmo círculo do escudo, centralizado ao lado do nome nas estatísticas. */
+
+.summary-player-head > .team-badge {
+    align-self: center;
 }

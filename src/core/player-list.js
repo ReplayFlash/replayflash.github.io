@@ -167,7 +167,7 @@ export function mergePlayers(current, names, teamId) {
         known.add(name.toLowerCase());
         const id = playerIdFor(teamId, name, taken);
         taken.add(id);
-        players.push({ id, name, active: true });
+        players.push({ id, name, active: true, photo: "" });
         added += 1;
     }
     return { players, added, skipped };

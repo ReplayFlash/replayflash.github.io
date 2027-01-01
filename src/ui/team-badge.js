@@ -53,16 +53,38 @@ export function teamColorOf(name) {
  * @returns {HTMLElement}
  */
 export function teamBadge(team, size) {
-    const label = labelOf(team.name);
+    return avatarOf(labelOf(team.name), team.photo, size);
+}
+
+/**
+ * Avatar de pessoa (jogador): mesmo círculo do escudo, com a foto ou, sem foto (ou se ela falhar ao carregar), as
+ * iniciais sobre a cor derivada do nome.
+ * @param {string} name
+ * @param {string} photo link https ou data URL; "" sem foto
+ * @param {number} size lado do círculo, em pixels
+ * @returns {HTMLElement}
+ */
+export function personAvatar(name, photo, size) {
+    return avatarOf(name, photo, size);
+}
+
+/**
+ * Círculo com a foto ou as iniciais do nome, na cor do nome.
+ * @param {string} label nome que define as iniciais e a cor
+ * @param {string} photo "" sem foto
+ * @param {number | null} size lado em pixels; null deixa o tamanho para a variável --badge-size do CSS
+ * @returns {HTMLElement}
+ */
+function avatarOf(label, photo, size) {
     const badge = h("span", { class: "team-badge", "aria-hidden": "true" }, [initialsNode(label)]);
     if (size !== null) {
         badge.style.setProperty("--badge-size", `${size}px`);
     }
     badge.style.setProperty("--badge-color", teamColorOf(label));
-    if (team.photo !== "") {
-        const photo = h("img", { class: "team-badge-photo", src: team.photo, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
-        photo.addEventListener("error", () => photo.replaceWith(initialsNode(label)));
-        badge.replaceChildren(photo);
+    if (photo !== "") {
+        const image = h("img", { class: "team-badge-photo", src: photo, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+        image.addEventListener("error", () => image.replaceWith(initialsNode(label)));
+        badge.replaceChildren(image);
     }
     return badge;
 }

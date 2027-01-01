@@ -258,7 +258,7 @@ function metricChoices(settings, sport, play) {
     if (play && !defs.some((def) => def.id === play.metricId)) {
         defs.push({
             id: play.metricId, label: playMetricTitle(play), askWho: true, second: play.secondRole, secondLabel: play.secondLabel,
-            third: play.thirdRole, thirdLabel: play.thirdLabel, emoji: ""
+            third: play.thirdRole, thirdLabel: play.thirdLabel, emoji: "", secondEmoji: "", thirdEmoji: ""
         });
     }
     return defs;

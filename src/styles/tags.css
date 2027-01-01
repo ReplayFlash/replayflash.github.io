@@ -225,6 +225,20 @@
     gap: 4px;
 }
 
+.tag-chip-person {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 4px;
+}
+
+.tag-chip-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .player-row {
     display: flex;
     align-items: center;

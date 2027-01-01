@@ -22,8 +22,9 @@ import { matchesSearch } from "../core/text-search.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
 import { createSearchField } from "./search-list.js";
 import { createTeamPhotoField } from "./team-photo-field.js";
+import { personAvatar } from "./team-badge.js";
 import { createPlayReassignDialog } from "./play-reassign-dialog.js";
-import { createPlayerRenameDialog } from "./player-rename-dialog.js";
+import { createPlayerEditDialog } from "./player-edit-dialog.js";
 import { closeDialog, fieldBlock, openDialog } from "./settings-controls.js";
 
 /** @typedef {import("../core/play-edits.js").PlayerChange} PlayerChange */
@@ -38,6 +39,7 @@ import { closeDialog, fieldBlock, openDialog } from "./settings-controls.js";
 const SEARCH_MIN_PLAYERS = 8;
 const PLAYERS_FILE_NAME = "jogadores.txt";
 const PLAYERS_FILE_TYPE = "text/plain;charset=utf-8";
+const PLAYER_AVATAR_SIZE = 28;
 
 /**
  * Jogador como o time o conhece: id e nome.
@@ -172,7 +174,7 @@ export function createTeamEditorDialog(ctx, confirm) {
     const footer = h("div", { slot: "footer", class: "dialog-footer" }, [closeButton, saveButton]);
     const dialog = h("ui5-dialog", { class: "match-dialog team-dialog", "header-text": t("team.editorTitle") }, [body, footer]);
     const playDialog = createPlayReassignDialog();
-    const renameDialog = createPlayerRenameDialog();
+    const editDialog = createPlayerEditDialog((message) => ctx.showToast(message));
 
     /**
      * Jogador como está salvo: o nome gravado para esse id; sem ele no time salvo, o nome do rascunho.
@@ -270,16 +272,16 @@ export function createTeamEditorDialog(ctx, confirm) {
     }
 
     /**
-     * Renomeia o jogador no rascunho (pelo id). Os lances só mudam no Salvar, e mostram o nome novo por id.
+     * Edita nome e foto do jogador no rascunho (pelo id). Os lances só mudam no Salvar, e mostram o nome novo por id.
      * @param {Player} player
      * @returns {Promise<void>}
      */
-    async function renamePlayer(player) {
-        const name = await renameDialog.ask(player.name, (candidate) => nameProblem(candidate, player.id));
-        if (name === null || name === player.name) {
+    async function editPlayer(player) {
+        const edited = await editDialog.ask({ name: player.name, photo: player.photo }, (candidate) => nameProblem(candidate, player.id));
+        if (edited === null) {
             return;
         }
-        draft.players = draft.players.map((item) => (item.id === player.id ? { ...item, name } : item));
+        draft.players = draft.players.map((item) => (item.id === player.id ? { ...item, ...edited } : item));
         renderPlayers();
     }
 
@@ -288,15 +290,16 @@ export function createTeamEditorDialog(ctx, confirm) {
      * @returns {HTMLElement}
      */
     function createPlayerRow(player) {
+        const avatar = personAvatar(player.name, player.photo, PLAYER_AVATAR_SIZE);
         const checkbox = h("ui5-checkbox", { text: player.name, checked: player.active, title: t("settings.players.active") });
         checkbox.addEventListener("change", () => setActive(player.id, asUiInput(checkbox).checked));
-        const renameLabel = t("team.player.rename", player.name);
-        const rename = h("ui5-button", { design: "Transparent", icon: "edit", title: renameLabel, "accessible-name": renameLabel });
-        rename.addEventListener("click", () => void renamePlayer(player));
+        const editLabel = t("team.player.edit", player.name);
+        const edit = h("ui5-button", { design: "Transparent", icon: "edit", title: editLabel, "accessible-name": editLabel });
+        edit.addEventListener("click", () => void editPlayer(player));
         const removeLabel = t("settings.players.remove", player.name);
         const remove = h("ui5-button", { design: "Transparent", icon: "decline", title: removeLabel, "accessible-name": removeLabel });
         remove.addEventListener("click", () => void removePlayer(player));
-        return h("div", { class: "player-row" }, [checkbox, h("div", { class: "player-row-actions" }, [rename, remove])]);
+        return h("div", { class: "player-row" }, [avatar, checkbox, h("div", { class: "player-row-actions" }, [edit, remove])]);
     }
 
     /**
@@ -338,7 +341,7 @@ export function createTeamEditorDialog(ctx, confirm) {
             return;
         }
         const id = playerIdFor(draft.team.id, name, takenIds());
-        draft.players = [...draft.players, { id, name, active: true }];
+        draft.players = [...draft.players, { id, name, active: true, photo: "" }];
         asUiInput(playerInput).value = "";
         renderPlayers();
     }
@@ -498,5 +501,5 @@ export function createTeamEditorDialog(ctx, confirm) {
     deleteButton.addEventListener("click", askDelete);
     closeButton.addEventListener("click", () => closeDialog(dialog));
     saveButton.addEventListener("click", () => void save());
-    return { element: h("div", {}, [dialog, playDialog.element, renameDialog.element]), open };
+    return { element: h("div", {}, [dialog, playDialog.element, editDialog.element]), open };
 }

@@ -4,6 +4,7 @@ import "@ui5/webcomponents/dist/Button.js";
 import "@ui5/webcomponents/dist/Input.js";
 import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, TAG_BAR_TIMEOUT_MS } from "../config/constants.js";
 import { metricLabel, personalName, secondQuestion, teamLabel, thirdQuestion, withEmoji } from "../core/metric-labels.js";
+import { playerPhotoLookup } from "../core/player-photo.js";
 import { isEmptyPersonLabel } from "../core/play-store.js";
 import { cleanName } from "../core/player-list.js";
 import { linkPlayIds } from "../core/play-names.js";
@@ -11,6 +12,7 @@ import { setReplayPlay } from "../core/replay-store.js";
 import { activePlayersOf, metricsFor, opponentTeamId, playingTeams, registeredName, sameName, teamsFor, withMetric, withPlayer } from "../core/settings.js";
 import { t } from "../i18n/i18n.js";
 import { asUiInput, emit, h, setVisible } from "./dom.js";
+import { personAvatar } from "./team-badge.js";
 
 /** @typedef {import("../core/replay-store.js").ReplaySummary} ReplaySummary */
 /** @typedef {import("../core/play-store.js").PlayInput} PlayInput */
@@ -42,6 +44,22 @@ const BLUR_RESUME_MS = 300;
  */
 function createChip(label, onClick) {
     const chip = /** @type {HTMLButtonElement} */ (h("button", { type: "button", class: "tag-chip" }, [label]));
+    chip.addEventListener("click", onClick);
+    return chip;
+}
+
+const PERSON_CHIP_AVATAR_SIZE = 24;
+
+/**
+ * Chip de pessoa: avatar (foto ou iniciais) e o nome; tocar escolhe a pessoa.
+ * @param {string} name
+ * @param {string} photo "" sem foto
+ * @param {() => void} onClick
+ * @returns {HTMLButtonElement}
+ */
+function createPersonChip(name, photo, onClick) {
+    const avatar = personAvatar(name, photo, PERSON_CHIP_AVATAR_SIZE);
+    const chip = /** @type {HTMLButtonElement} */ (h("button", { type: "button", class: "tag-chip tag-chip-person" }, [avatar, h("span", { class: "tag-chip-name" }, [name])]));
     chip.addEventListener("click", onClick);
     return chip;
 }
@@ -107,6 +125,19 @@ function stepTitle(step, metric) {
 function savedLabel(metric, player) {
     const label = withEmoji(metric.emoji, metricLabel(metric));
     return player === "" ? label : `${label} — ${player}`;
+}
+
+/**
+ * Foto de quem está no time indicado, pelo nome do time (como aparece no chip); sem o time, só pelo nome.
+ * @param {Settings} settings
+ * @param {string} teamId
+ * @returns {(name: string) => string}
+ */
+function photosOfTeam(settings, teamId) {
+    const lookup = playerPhotoLookup(settings.teams);
+    const team = findSportTeam(settings, teamId);
+    const label = team ? teamLabel(team) : "";
+    return (name) => lookup(name, label);
 }
 
 /**
@@ -472,13 +503,14 @@ export function createTagBar(ctx) {
     }
 
     /**
-     * Chips de pessoas (jogadores ativos) com "+ Outro nome" no fim.
+     * Chips de pessoas (jogadores ativos), cada um com a foto ou as iniciais, e "+ Outro nome" no fim.
      * @param {string[]} names
      * @param {(name: string) => void} pick
+     * @param {(name: string) => string} photoOf foto de cada pessoa ("" sem foto)
      * @returns {void}
      */
-    function renderPersonRow(names, pick) {
-        whoRow.replaceChildren(...names.map((name) => createChip(name, () => pick(name))), createAddChip(t("tag.bar.otherName"), showOtherForm));
+    function renderPersonRow(names, pick, photoOf) {
+        whoRow.replaceChildren(...names.map((name) => createPersonChip(name, photoOf(name), () => pick(name))), createAddChip(t("tag.bar.otherName"), showOtherForm));
         setVisible(whoRow, true);
     }
 
@@ -497,7 +529,7 @@ export function createTagBar(ctx) {
         const current = activeTeam(settings);
         renderTeamChips(playingTeams(settings), current?.id ?? "", selectTeam);
         const names = namesOfTeam(settings, current?.id ?? "");
-        renderPersonRow(names, choosePlayer);
+        renderPersonRow(names, choosePlayer, photosOfTeam(settings, current?.id ?? ""));
         setVisible(hint, names.length === 0);
         setFooter(
             { label: t("tag.bar.back"), onClick: showMetricStep },
@@ -540,7 +572,7 @@ export function createTagBar(ctx) {
         setVisible(hint, false);
         const settings = ctx.getSettings();
         const current = activeTeam(settings);
-        renderPersonRow(othersThan(namesOfTeam(settings, current?.id ?? ""), state.player), pickSecond);
+        renderPersonRow(othersThan(namesOfTeam(settings, current?.id ?? ""), state.player), pickSecond, photosOfTeam(settings, current?.id ?? ""));
         setFooter(
             { label: t("tag.bar.back"), onClick: showWhoStep },
             { label: t("tag.bar.nobody"), onClick: () => pickSecond("") }
@@ -585,7 +617,7 @@ export function createTagBar(ctx) {
         }
         renderTeamChips(playing, state.thirdTeamId, selectThirdTeam);
         const all = namesOfTeam(settings, state.thirdTeamId);
-        renderPersonRow(othersThan(all, state.player), pickThird);
+        renderPersonRow(othersThan(all, state.player), pickThird, photosOfTeam(settings, state.thirdTeamId));
         setVisible(hint, all.length === 0);
         const back = metric.third === "saved" ? showOutcomeStep : showBeforeThird;
         setFooter(

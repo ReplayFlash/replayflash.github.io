@@ -1,13 +1,13 @@
 // @ts-check
 import {
-    DEFAULT_EMOJIS, DEFAULT_METRICS, DEFAULT_SETTINGS, FLOATING_STYLES, FRAME_RATES, HIGH_FPS_MEMORY_BYTES, HIGH_FRAME_RATE, LIMITS, MAX_BEFORE_SECONDS_4K,
+    DEFAULT_EMOJIS, DEFAULT_METRICS, DEFAULT_ROLE_EMOJIS, DEFAULT_SETTINGS, FLOATING_STYLES, FRAME_RATES, HIGH_FPS_MEMORY_BYTES, HIGH_FRAME_RATE, LIMITS, MAX_BEFORE_SECONDS_4K,
     MAX_METRICS_PER_SPORT, MAX_PLAYERS, MAX_TEAMS, METRIC_LABEL_MAX, RESOLUTIONS, SECOND_ROLES, SETTINGS_STORAGE_KEY, SPORTS,
     TEAM_NAME_MAX, THIRD_ROLES, ZOOM_MODES
 } from "../config/constants.js";
 import { bitrateForSize } from "./bitrate.js";
 import { cleanName, newId, playerIdFor } from "./player-list.js";
 import { metricLabel } from "./metric-labels.js";
-import { normalizeTeamPhoto } from "./team-photo.js";
+import { normalizePlayerPhoto, normalizeTeamPhoto } from "./team-photo.js";
 
 export { newId };
 
@@ -37,13 +37,14 @@ export { newId };
 
 /**
  * Tipo de lance. label "" usa o nome padrão traduzido pelo id. secondLabel e thirdLabel são o nome do papel (vale para
- * qualquer papel diferente de "none"); "" usa o nome padrão traduzido do papel.
- * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string, emoji: string }} MetricDef
+ * qualquer papel diferente de "none"); "" usa o nome padrão traduzido do papel. secondEmoji e thirdEmoji são a figurinha
+ * da 2ª e da 3ª pessoa ("" sem figurinha).
+ * @typedef {{ id: string, label: string, askWho: boolean, second: SecondRole, secondLabel: string, third: ThirdRole, thirdLabel: string, emoji: string, secondEmoji: string, thirdEmoji: string }} MetricDef
  */
 
 /**
  * Jogador do time: id fixo (os lances apontam para ele, então renomear não quebra o vínculo); active = jogando hoje.
- * @typedef {{ id: string, name: string, active: boolean }} Player
+ * Foto do jogador: link https ou data URL pequeno; "" sem foto. @typedef {{ id: string, name: string, active: boolean, photo: string }} Player
  */
 
 /**
@@ -165,8 +166,29 @@ function normalizeTokens(value) {
  * @returns {string}
  */
 export function normalizeEmoji(value, id) {
+    return emojiOr(value, DEFAULT_EMOJIS[id] ?? "");
+}
+
+/**
+ * Figurinha da 2ª ou 3ª pessoa: até um grafema. Campo ausente (config antiga) vale a figurinha padrão do papel; "" gravado
+ * pelo usuário continua "" (sem figurinha).
+ * @param {unknown} value
+ * @param {string} role papel da pessoa, ex.: "assist", "conceded", "saved"
+ * @returns {string}
+ */
+function normalizeRoleEmoji(value, role) {
+    return emojiOr(value, DEFAULT_ROLE_EMOJIS[role] ?? "");
+}
+
+/**
+ * Figurinha gravada: campo ausente vale o padrão dado; senão, o primeiro grafema do texto aparado.
+ * @param {unknown} value
+ * @param {string} fallback
+ * @returns {string}
+ */
+function emojiOr(value, fallback) {
     if (value === undefined) {
-        return DEFAULT_EMOJIS[id] ?? "";
+        return fallback;
     }
     return firstGrapheme(typeof value === "string" ? value.trim() : "");
 }
@@ -188,7 +210,7 @@ function firstGrapheme(text) {
 }
 
 /**
- * @typedef {{ name: string, active: boolean, storedId: string }} PlayerDraft
+ * @typedef {{ name: string, active: boolean, storedId: string, photo: string }} PlayerDraft
  */
 
 /**
@@ -209,7 +231,7 @@ function normalizePlayer(value) {
         return null;
     }
     const storedId = typeof source.id === "string" && ID_PATTERN.test(source.id) ? source.id : "";
-    return { name, active: asBoolean(source.active, true), storedId };
+    return { name, active: asBoolean(source.active, true), storedId, photo: normalizePlayerPhoto(source.photo) };
 }
 
 /**
@@ -258,7 +280,7 @@ function withPlayerIds(players, teamId) {
     return players.map((player, index) => {
         const id = storedIds[index] || playerIdFor(teamId, player.name, taken);
         taken.add(id);
-        return { id, name: player.name, active: player.active };
+        return { id, name: player.name, active: player.active, photo: player.photo };
     });
 }
 
@@ -381,7 +403,9 @@ function normalizeMetric(value, sport) {
         secondLabel: second === "none" ? "" : cleanText(source.secondLabel, METRIC_LABEL_MAX),
         third,
         thirdLabel: third === "none" ? "" : cleanText(source.thirdLabel, METRIC_LABEL_MAX),
-        emoji: normalizeEmoji(source.emoji, id)
+        emoji: normalizeEmoji(source.emoji, id),
+        secondEmoji: normalizeRoleEmoji(source.secondEmoji, second),
+        thirdEmoji: normalizeRoleEmoji(source.thirdEmoji, third)
     };
 }
 
@@ -614,7 +638,9 @@ export function withMetric(settings, sport, name) {
         return { settings, metric: null };
     }
     /** @type {MetricDef} */
-    const metric = { id: newId("m"), label, askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "", emoji: "" };
+    const metric = {
+        id: newId("m"), label, askWho: true, second: "none", secondLabel: "", third: "none", thirdLabel: "", emoji: "", secondEmoji: "", thirdEmoji: ""
+    };
     return { settings: withMetricList(settings, sport, [...list, metric]), metric };
 }
 
@@ -627,7 +653,7 @@ export function withMetric(settings, sport, name) {
 function addActivePlayer(team, name) {
     if (!team.players.some((player) => sameName(player.name, name))) {
         const id = playerIdFor(team.id, name, new Set(team.players.map((player) => player.id)));
-        return { ...team, players: [...team.players, { id, name, active: true }] };
+        return { ...team, players: [...team.players, { id, name, active: true, photo: "" }] };
     }
     return { ...team, players: team.players.map((player) => (sameName(player.name, name) ? { ...player, active: true } : player)) };
 }

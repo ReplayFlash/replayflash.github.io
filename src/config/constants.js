@@ -71,6 +71,8 @@ export const DEFAULT_EMOJIS = Object.freeze({
     goal: "⚽", save: "🧤", chance: "🎯", foul: "🟨", missed: "😩", other: "⭐", highlight: "⭐",
     attack: "🏐", ace: "🚀", block: "🧱", basket: "🏀"
 });
+/** @type {Readonly<Record<string, string>>} Figurinha padrão da 2ª e da 3ª pessoa por papel (papel sem figurinha fica vazio). */
+export const DEFAULT_ROLE_EMOJIS = Object.freeze({ assist: "🅰️", conceded: "🥅", saved: "🧤" });
 /**
  * @param {string} id
  * @param {SecondRole} [second]
@@ -78,7 +80,10 @@ export const DEFAULT_EMOJIS = Object.freeze({
  * @returns {MetricDef}
  */
 function defaultMetric(id, second = "none", third = "none") {
-    return Object.freeze({ id, label: "", askWho: true, second, secondLabel: "", third, thirdLabel: "", emoji: DEFAULT_EMOJIS[id] ?? "" });
+    return Object.freeze({
+        id, label: "", askWho: true, second, secondLabel: "", third, thirdLabel: "", emoji: DEFAULT_EMOJIS[id] ?? "",
+        secondEmoji: DEFAULT_ROLE_EMOJIS[second] ?? "", thirdEmoji: DEFAULT_ROLE_EMOJIS[third] ?? ""
+    });
 }
 /** @type {Readonly<Record<Sport, readonly MetricDef[]>>} */
 export const DEFAULT_METRICS = Object.freeze({

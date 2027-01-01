@@ -8,7 +8,7 @@ import { withEmoji } from "../core/metric-labels.js";
 import { t } from "../i18n/i18n.js";
 import { h } from "./dom.js";
 import { createCopyButton } from "./copy-button.js";
-import { initialsOf } from "./team-badge.js";
+import { personAvatar } from "./team-badge.js";
 
 /** @typedef {import("../core/match-report.js").PlayerDetail} PlayerDetail */
 /** @typedef {import("../core/match-report.js").PlayerCount} PlayerCount */
@@ -17,6 +17,8 @@ import { initialsOf } from "./team-badge.js";
  * Ações da tela do jogador: abrir a lista de uma estatística dele, ou todos os lances dele.
  * @typedef {{ onStat: (stat: PlayerCount) => void, onAll: () => void, onCopy: () => void }} PlayerDetailHandlers
  */
+
+const DETAIL_AVATAR_SIZE = 48;
 
 /**
  * Porcentagem de defesa do goleiro, ou "—" sem defesas anotadas (mesma regra da tabela de goleiros).
@@ -83,7 +85,7 @@ function statRow(stat, onStat, emojiOf) {
  * @returns {HTMLElement}
  */
 export function playerDetailView(detail, showTeam, handlers, labels) {
-    const avatar = h("span", { class: "summary-avatar", "aria-hidden": "true" }, [initialsOf(detail.name)]);
+    const avatar = personAvatar(detail.name, labels.photoOf(detail.name, detail.team), DETAIL_AVATAR_SIZE);
     const titleParts = [h("span", { class: "summary-detail-name" }, [detail.name])];
     if (showTeam && detail.team) {
         titleParts.push(h("span", { class: "summary-player-team" }, [labels.logoOf(detail.team), detail.team]));
