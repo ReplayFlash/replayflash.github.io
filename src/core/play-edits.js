@@ -5,6 +5,7 @@ import { awaitRequest, awaitTransaction } from "./idb.js";
 import { metricLabel, secondTitle, thirdTitle } from "./metric-labels.js";
 import { linkPlayIds } from "./play-names.js";
 import { clearReplayLink, listPlays, normalizePlay } from "./play-store.js";
+import { readPortableThumbnails } from "./portable-blob.js";
 import { sameName } from "./settings.js";
 
 /** @typedef {import("./play-store.js").Play} Play */
@@ -20,32 +21,72 @@ import { sameName } from "./settings.js";
  */
 
 /**
- * Lances que `matches` aceita são trocados por `change`; null apaga o lance (e o replay fica sem anotação).
+ * Miniaturas dos replays cujo lance será apagado, copiadas antes da transação readwrite (ver portable-blob.js).
  * @param {(play: Play) => boolean} matches
  * @param {(play: Play) => Play | null} change
- * @returns {Promise<number>} quantos lances foram alterados
+ * @returns {Promise<Map<string, Blob | null>>}
  */
-async function editPlays(matches, change) {
+async function readThumbnailsOfRemovedLinks(matches, change) {
+    const transaction = await openTransaction([STORE_PLAYS], "readonly");
+    const stored = /** @type {Partial<Play>[]} */ (await awaitRequest(transaction.objectStore(STORE_PLAYS).getAll()));
+    await awaitTransaction(transaction);
+    const replayIds = stored
+        .map(normalizePlay)
+        .filter((play) => matches(play) && change(play) === null)
+        .flatMap((play) => (play.replayId === null ? [] : [play.replayId]));
+    return readPortableThumbnails(replayIds);
+}
+
+/**
+ * Grava as trocas dos lances na transação readwrite. Antes de qualquer put ou delete, confere que toda miniatura
+ * necessária está no mapa copiado; se faltar uma, aborta sem gravar nada e devolve null.
+ * @param {(play: Play) => boolean} matches
+ * @param {(play: Play) => Play | null} change
+ * @param {Map<string, Blob | null>} thumbnails
+ * @returns {Promise<number | null>} quantos lances foram alterados; null se a transação foi abortada
+ */
+async function applyPlayEdits(matches, change, thumbnails) {
     const transaction = await openTransaction([STORE_PLAYS, STORE_REPLAYS], "readwrite");
     const store = transaction.objectStore(STORE_PLAYS);
     const stored = /** @type {Partial<Play>[]} */ (await awaitRequest(store.getAll()));
-    let count = 0;
-    for (const raw of stored) {
-        const play = normalizePlay(raw);
-        if (!matches(play)) {
-            continue;
-        }
-        count += 1;
-        const next = change(play);
+    const edits = stored
+        .map(normalizePlay)
+        .filter((play) => matches(play))
+        .map((play) => ({ play, next: change(play) }));
+    if (edits.some(({ play, next }) => next === null && play.replayId !== null && !thumbnails.has(play.replayId))) {
+        transaction.abort();
+        return null;
+    }
+    for (const { play, next } of edits) {
         if (next === null) {
             store.delete(play.id);
-            await clearReplayLink(transaction, play);
+            const thumbnail = play.replayId === null ? null : (thumbnails.get(play.replayId) ?? null);
+            await clearReplayLink(transaction, play, thumbnail);
         } else {
             store.put(next);
         }
     }
     await awaitTransaction(transaction);
-    return count;
+    return edits.length;
+}
+
+/**
+ * Lances que `matches` aceita são trocados por `change`; null apaga o lance (e o replay fica sem anotação).
+ * A miniatura dos replays que perdem o lance é copiada antes da readwrite (ver blob-copy.js). Se a cópia não estiver
+ * disponível, a transação é abortada e a leitura é refeita uma vez; se faltar de novo, lança Error("staleThumbnails").
+ * @param {(play: Play) => boolean} matches
+ * @param {(play: Play) => Play | null} change
+ * @returns {Promise<number>} quantos lances foram alterados
+ */
+async function editPlays(matches, change) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        const thumbnails = await readThumbnailsOfRemovedLinks(matches, change);
+        const count = await applyPlayEdits(matches, change, thumbnails);
+        if (count !== null) {
+            return count;
+        }
+    }
+    throw new Error("staleThumbnails");
 }
 
 /**

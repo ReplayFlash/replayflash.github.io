@@ -3,6 +3,7 @@ import { SECOND_ROLES, SPORTS, STORE_PLAYS, STORE_REPLAYS, THIRD_ROLES } from ".
 import { translationsOf } from "../i18n/i18n.js";
 import { openTransaction } from "./db.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
+import { readPortableThumbnail } from "./portable-blob.js";
 import { ID_PATTERN } from "./settings.js";
 
 /** @typedef {import("./settings.js").SecondRole} SecondRole */
@@ -248,32 +249,48 @@ export async function savePlay(input, id) {
 
 /**
  * Tira o vínculo do lance com o vídeo do replay (o replay continua, sem anotação). Não faz nada sem vídeo.
+ * A miniatura chega como cópia lida antes da transação (ver portable-blob.js): regravar o Blob do banco quebra no WebKit.
  * @param {IDBTransaction} transaction precisa incluir STORE_REPLAYS
  * @param {Play} play lance que está sendo apagado
+ * @param {Blob | null} thumbnail cópia da miniatura do replay do lance
  * @returns {Promise<void>}
  */
-export async function clearReplayLink(transaction, play) {
+export async function clearReplayLink(transaction, play, thumbnail) {
     if (play.replayId === null) {
         return;
     }
     const replays = transaction.objectStore(STORE_REPLAYS);
     const record = /** @type {{ playId?: string | null } | undefined} */ (await awaitRequest(replays.get(play.replayId)));
     if (record && record.playId === play.id) {
-        replays.put({ ...record, playId: null });
+        replays.put({ ...record, playId: null, thumbnail });
     }
 }
 
 /**
+ * Lê o lance numa transação readonly própria (sem abrir a readwrite ainda).
+ * @param {string} id
+ * @returns {Promise<Play | undefined>}
+ */
+async function readStoredPlay(id) {
+    const transaction = await openTransaction([STORE_PLAYS], "readonly");
+    const play = await getStoredPlay(transaction, id);
+    await awaitTransaction(transaction);
+    return play;
+}
+
+/**
  * Apaga um lance do histórico e tira o vínculo do vídeo (o replay continua, sem lance).
+ * A miniatura do replay é copiada antes da transação readwrite (ver portable-blob.js).
  * @param {string} id
  * @returns {Promise<void>}
  */
 export async function deletePlay(id) {
+    const play = await readStoredPlay(id);
+    const thumbnail = play?.replayId ? await readPortableThumbnail(play.replayId) : null;
     const transaction = await openTransaction([STORE_PLAYS, STORE_REPLAYS], "readwrite");
-    const play = await getStoredPlay(transaction, id);
     transaction.objectStore(STORE_PLAYS).delete(id);
     if (play) {
-        await clearReplayLink(transaction, play);
+        await clearReplayLink(transaction, play, thumbnail);
     }
     await awaitTransaction(transaction);
 }

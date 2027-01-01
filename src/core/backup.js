@@ -1,6 +1,7 @@
 // @ts-check
 import { METRIC_LABEL_MAX, PLAYER_NAME_MAX, SECOND_ROLES, SPORTS, TEAM_NAME_MAX, THIRD_ROLES } from "../config/constants.js";
 import { t } from "../i18n/i18n.js";
+import { portableBlob } from "./blob-copy.js";
 import { resolvePlays } from "./play-names.js";
 import { listPlays, normalizePlay, upsertPlays } from "./play-store.js";
 import { getReplayBlob, importReplay, listReplays } from "./replay-store.js";
@@ -516,13 +517,14 @@ export async function buildFullBackup(summaries, plays, settings, { includeMedia
         if (blob === null && summary.youtubeId === null) {
             continue;
         }
-        const meta = toBackupMeta(summary, blob !== null);
+        const thumbnail = await portableBlob(summary.thumbnail);
+        const meta = toBackupMeta({ ...summary, thumbnail }, blob !== null);
         replays.push(meta);
         if (blob && meta.file) {
             mediaEntries.push({ name: meta.file, blob, lastModified: summary.createdAt });
         }
-        if (summary.thumbnail && meta.thumb) {
-            mediaEntries.push({ name: meta.thumb, blob: summary.thumbnail, lastModified: summary.createdAt });
+        if (thumbnail && meta.thumb) {
+            mediaEntries.push({ name: meta.thumb, blob: thumbnail, lastModified: summary.createdAt });
         }
     }
     const backup = jsonBlob(envelope("full", { settings: portableSettings(settings), plays: resolvePlays(plays, settings), replays }));

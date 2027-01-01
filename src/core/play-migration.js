@@ -1,5 +1,6 @@
 // @ts-check
 import { DEFAULT_METRICS, SPORTS, STORE_PLAYS, STORE_REPLAYS } from "../config/constants.js";
+import { portableBlob } from "./blob-copy.js";
 import { awaitRequest, awaitTransaction } from "./idb.js";
 import { metricLabel, secondTitle } from "./metric-labels.js";
 import { linkPlayIds } from "./play-names.js";
@@ -9,7 +10,7 @@ import { loadSettings } from "./settings.js";
 /** @typedef {import("./play-names.js").PlayPeople} PlayPeople */
 /** @typedef {import("./settings.js").Sport} Sport */
 /** @typedef {{ action: string, player: string, assist: string, note: string }} LegacyTag */
-/** @typedef {{ id: string, createdAt: number, tag?: LegacyTag | null, playId?: string | null }} LegacyRecord */
+/** @typedef {{ id: string, createdAt: number, tag?: LegacyTag | null, playId?: string | null, thumbnail?: Blob | null }} LegacyRecord */
 
 const FALLBACK_METRIC_ID = "other";
 const SPORT_KEYS = /** @type {readonly Sport[]} */ (SPORTS);
@@ -74,27 +75,50 @@ function playFromLegacyTag(record, preferred) {
 }
 
 /**
+ * Cópias das miniaturas dos replays com `tag`, lidas numa transação readonly própria com o `db` recebido.
+ * Não usa openTransaction: a migração roda dentro da abertura do banco e travaria esperando a si mesma.
+ * Ver blob-copy.js sobre o bug do WebKit ao regravar Blob lido do IndexedDB.
+ * @param {IDBDatabase} db
+ * @returns {Promise<Map<string, Blob | null>>}
+ */
+async function copyLegacyThumbnails(db) {
+    const transaction = db.transaction([STORE_REPLAYS], "readonly");
+    const records = /** @type {LegacyRecord[]} */ (await awaitRequest(transaction.objectStore(STORE_REPLAYS).getAll()));
+    await awaitTransaction(transaction);
+    /** @type {Map<string, Blob | null>} */
+    const thumbnails = new Map();
+    for (const record of records.filter((item) => "tag" in item)) {
+        thumbnails.set(record.id, await portableBlob(record.thumbnail ?? null));
+    }
+    return thumbnails;
+}
+
+/**
  * Converte as anotações antigas (campo `tag` do replay) em lances da store de lances. Idempotente:
  * só mexe nos replays que ainda têm `tag`, e o campo some depois da conversão.
+ * As miniaturas são gravadas como cópias lidas antes da transação readwrite; se alguma cópia faltar, nada é gravado
+ * (a transação é abortada e a migração tenta de novo na próxima abertura).
  * @param {IDBDatabase} db
  * @returns {Promise<void>}
  */
 export async function migrateLegacyTags(db) {
+    const thumbnails = await copyLegacyThumbnails(db);
     const transaction = db.transaction([STORE_REPLAYS, STORE_PLAYS], "readwrite");
     const replays = transaction.objectStore(STORE_REPLAYS);
     const plays = transaction.objectStore(STORE_PLAYS);
-    const records = /** @type {LegacyRecord[]} */ (await awaitRequest(replays.getAll()));
+    const records = /** @type {LegacyRecord[]} */ (await awaitRequest(replays.getAll())).filter((item) => "tag" in item);
+    if (records.some((record) => !thumbnails.has(record.id))) {
+        transaction.abort();
+        throw new Error("staleThumbnails");
+    }
     const preferred = loadSettings().sport;
     for (const record of records) {
-        if (!("tag" in record)) {
-            continue;
-        }
         const hasPlay = typeof record.playId === "string";
         const play = !hasPlay && hasContent(record.tag) ? playFromLegacyTag(record, preferred) : null;
         if (play !== null) {
             plays.put(play);
         }
-        const migrated = { ...record, playId: hasPlay ? record.playId : (play?.id ?? null) };
+        const migrated = { ...record, playId: hasPlay ? record.playId : (play?.id ?? null), thumbnail: thumbnails.get(record.id) ?? null };
         delete migrated.tag;
         replays.put(migrated);
     }
